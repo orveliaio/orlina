@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import Link from "next/link";
 import {requireTemplateManager} from "@/lib/auth";
 import {meetingTemplates} from "@/lib/meetings/templates";

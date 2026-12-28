@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { CII, UBL, type GroupSpec } from "./mapping";
 import { cutText, EInvoiceError, readXml, selectNodes, selectValues, type PathContext, type XmlNode } from "./xml";
 

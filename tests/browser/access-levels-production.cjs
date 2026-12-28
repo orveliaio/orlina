@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Real Next server, real sessions/actions and isolated PostgreSQL; no external services.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { Pool } = require('pg');

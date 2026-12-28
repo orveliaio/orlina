@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /** Shared by the server shell (reads the cookie) and the client sidebar (writes it). */
 export type SidebarMode = "auto" | "expanded" | "collapsed";

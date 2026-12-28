@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { and, eq, notInArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boards, cards, cardActivity, cardMeetingLinks, meetingAreas, meetings, meetingTopics, meetingTopicCards, users, type User } from "@/lib/db/schema";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Fiscal years, closing and archive (Migration 0119). Every mutation here is an
 // admin-only, session-bound action; the database triggers enforce the closed and

@@ -1,6 +1,6 @@
 import type { CashbookConfig, CashbookPayment, CashbookFile, CashbookRole, CashbookMeetingSnapshot, CashbookEntryKind } from "@/lib/cashbook-types";
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import type { InvoiceSummary } from "@/lib/e-invoice/summary";
 import type { DefaultTopic } from "@/lib/meetings/presets";

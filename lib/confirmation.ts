@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 export function deleteConfirmationError(value: unknown): { error: string } | undefined {
   // Match DeleteConfirm's existing case-insensitive UI behavior.

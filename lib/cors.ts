@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /**
  * Optionale CORS-Freigabe für die öffentliche API (`/api/public/v1`) und die

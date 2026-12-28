@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {Select} from "@/components/Select";
 import {MeetingActionForm} from "./ActionForm";
 import {DefaultTopicEditor} from "./DefaultTopicEditor";

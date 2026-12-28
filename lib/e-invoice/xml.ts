@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /**
  * Gehärtetes Einlesen der XML-Datei einer E-Rechnung in einen einfachen Baum

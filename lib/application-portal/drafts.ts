@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Entwürfe des Antragsassistenten (docs/ANTRAGSPORTAL_PLAN.md, Phase 4). Ein Entwurf
 // ist nur über seinen Entwurfslink erreichbar; gespeichert wird ausschließlich der

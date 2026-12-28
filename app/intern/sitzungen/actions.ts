@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 "use server";
 import { moveToTrash, TrashError } from "@/lib/trash";
 import { deleteConfirmationError } from "@/lib/confirmation";

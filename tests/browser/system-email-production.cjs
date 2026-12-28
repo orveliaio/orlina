@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Real settings/actions/public HTTP against an isolated local production server.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { Pool } = require('pg');

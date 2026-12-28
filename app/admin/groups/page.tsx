@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { LIST_ROW, LIST_ROW_ACTIONS } from "@/components/ui/action-row";
 import { activeRows } from "@/lib/trash-visibility";

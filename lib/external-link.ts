@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 /**
  * Von Nutzern angegebene externe Links (z. B. ein interner Nextcloud-Dateilink).
  * Orlina speichert nur die Adresse und ruft das Ziel nie selbst ab.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {ExportControls} from "@/components/export/ExportControls";
 import type {ExportColumn} from "@/lib/export-selection";
 export function ExportButtons({fbId,view,columns,label="Export:",className="flex flex-wrap items-center gap-2"}:{fbId:number;view:string;columns:ExportColumn[];label?:string;className?:string}){

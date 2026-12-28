@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {mkdtempSync,writeFileSync,readFileSync}=require('node:fs');const {createServer}=require('node:http');
 const {tmpdir}=require('node:os');const {join,resolve}=require('node:path');const {execFileSync}=require('node:child_process');const assert=require('node:assert/strict');

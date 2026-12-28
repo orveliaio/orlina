@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 "use client";
 
 // Statusseite eines Portal-Antrags: eingereichte Angaben, Fassungen, Bescheid und die

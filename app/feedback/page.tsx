@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { makeFormGuard } from "@/lib/antispam";
 import { listPublicFeedbackAreas } from "@/lib/public-feedback-submission";

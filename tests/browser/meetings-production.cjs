@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {Pool}=require('pg');const {sealData}=require('iron-session');const {PDFDocument}=require('pdf-lib');
 const {randomUUID}=require('node:crypto');const {mkdtempSync,mkdirSync,writeFileSync}=require('node:fs');

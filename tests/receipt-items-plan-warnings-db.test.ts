@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Quittungen je Kostenposition (Migration 0135) und Hinweise auf Überplanung/Überbuchung
 // vor dem Speichern einer Einplanung. Nur gegen eine isolierte, migrierte Testdatenbank
 // mit temporärem Upload-Verzeichnis.

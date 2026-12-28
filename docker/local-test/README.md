@@ -8,7 +8,7 @@ bash docker/local-test/start.sh
 
 Voraussetzungen: Docker Desktop mit laufender Engine und Compose, Python 3,
 Zugriff auf Docker Hub, GHCR und npm. Die erste Ausführung baut den aktuellen
-Orlina-Arbeitsstand und lädt `ghcr.io/leviora-studio/limen:latest`.
+Orlina-Arbeitsstand und lädt `ghcr.io/orveliaio/limen:latest`.
 `LIMEN_TAG` kann in `.env.local` auf eine bestimmte Version gesetzt werden.
 Limen und sein Seed verwenden ausdrücklich `linux/amd64`, da das Registry-Image
 keine ARM64-Version anbietet. Auf Apple Silicon laufen beide per Docker-Emulation;

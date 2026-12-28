@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Agenda} from '@/components/meetings/Agenda';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Explicit integration check. Starts and removes an isolated Keycloak; credentials are synthetic and never printed.
 const {execFileSync}=require('node:child_process');const {randomUUID,randomBytes}=require('node:crypto');const {createServer}=require('node:net');const {pathToFileURL}=require('node:url');const {join}=require('node:path');const assert=require('node:assert/strict');
 let stage='startup';

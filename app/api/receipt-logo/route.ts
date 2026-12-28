@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {getCurrentUser} from "@/lib/auth";
 import {getReceiptBranding,getLocalReceiptBranding,isReceiptScope,type ReceiptScope} from "@/lib/receipt-branding";
 export async function GET(request:Request){

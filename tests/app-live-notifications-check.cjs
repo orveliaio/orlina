@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Run separately on an isolated, freshly migrated database; never on normal app data.
 const {Pool}=require('pg'),{randomUUID}=require('node:crypto'),assert=require('node:assert/strict');
 (async()=>{assert.match(new URL(process.env.DATABASE_URL).pathname,/^\/orlina_workflows_live_test_/);const pool=new Pool({connectionString:process.env.DATABASE_URL}),listener=await pool.connect(),writer=await pool.connect();const received=[];listener.on('notification',m=>received.push(m));const wait=ms=>new Promise(r=>setTimeout(r,ms));

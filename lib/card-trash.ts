@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, pool } from "@/lib/db";
 import { cards, trashEntries, users, type User } from "@/lib/db/schema";

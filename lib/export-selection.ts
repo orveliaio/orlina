@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { z } from "zod";
 import type { Cell, Row, Table } from "@/lib/export";
 import { parseEuroToCents } from "@/lib/money";

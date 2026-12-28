@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /**
  * „Diese Rechnung gibt es schon“: gleicher Rechnungssteller und gleiche

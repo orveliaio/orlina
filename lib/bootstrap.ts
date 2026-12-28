@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { startTrashScheduler } from "@/lib/trash";
 import { startApplicationPortalScheduler } from "@/lib/application-portal/scheduler";

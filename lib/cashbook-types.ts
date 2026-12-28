@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import type { InvoiceSummary } from "./e-invoice/summary";
 import type { NumberingConfig } from "./numbering";
 // Feld für Ort/Datum der zweiten Unterschrift in neu erzeugten Anweisungsformularen.

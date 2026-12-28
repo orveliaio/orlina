@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // The system account (Migration 0120) owns the resources of fiscal years. It never
 // signs in (fixed subject, inactive, rejected by session resolution and JIT provisioning).

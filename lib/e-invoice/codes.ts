@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /** Deutsche Bezeichnungen der gängigen Schlüssel; unbekannte Schlüssel bleiben unverändert sichtbar. */
 const TYPES: Record<string, string> = { "326": "Teilrechnung", "380": "Rechnung", "381": "Gutschrift", "383": "Belastungsanzeige", "384": "Rechnungskorrektur", "386": "Vorauszahlungsrechnung", "389": "Selbst ausgestellte Rechnung (Gutschriftverfahren)", "393": "Factoring-Rechnung", "396": "Factoring-Gutschrift", "751": "Rechnung zu Buchungszwecken", "875": "Abschlagsrechnung (Bauleistung)", "876": "Teilschlussrechnung (Bauleistung)", "877": "Schlussrechnung (Bauleistung)" };

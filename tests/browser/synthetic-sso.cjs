@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Local-only provider for browser fixtures. The app still performs real HTTP introspection.
 const http=require('node:http');
 exports.startSyntheticSso=async()=>{

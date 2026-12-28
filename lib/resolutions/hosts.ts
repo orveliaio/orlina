@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Optionale eigene Domain für das öffentliche Beschlussregister (RESOLUTIONS_BASE_URL,
 // z. B. https://beschlussregister.example.org). Ohne Wert bleibt alles unter einer Origin

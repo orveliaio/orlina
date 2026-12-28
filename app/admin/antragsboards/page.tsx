@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { listTemplateOptions } from "@/lib/board-template-options";
 import {archivedFiscalYearIds} from "@/lib/archive-access";
 import { activeRows } from "@/lib/trash-visibility";

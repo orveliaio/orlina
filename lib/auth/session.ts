@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { getIronSession, type SessionOptions, type IronSession } from "iron-session";
 import { cookies, headers } from "next/headers";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {PDFDocument,StandardFonts,rgb} from "pdf-lib";
 import {winAnsiSafe,wrapText} from "@/lib/pdf";
 import {renderPdf,withPdfFallback} from "@/lib/pdf-render/chromium";

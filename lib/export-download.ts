@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import type {Table} from "@/lib/export";
 import {tablesToPdf,tablesToXlsx} from "@/lib/export";
 import {ExportSelectionError,parseExportSelection,selectExportTable,sortCompleteExportTable} from "@/lib/export-selection";

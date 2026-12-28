@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /**
  * Öffnet fremde PDFs für E-Rechnungen außerhalb des Serverprozesses:

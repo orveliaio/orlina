@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Einstellungen und Standorte des Antragsportals (docs/ANTRAGSPORTAL_PLAN.md).
 import { and, eq, inArray } from "drizzle-orm";

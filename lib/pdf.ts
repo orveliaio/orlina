@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { receiptCopy } from "@/lib/receipt-copy";
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, PDFString } from "pdf-lib";

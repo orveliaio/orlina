@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Schreibende Abläufe des Beschlussregisters. Jede Funktion prüft die aktuelle Person
 // und ihre Rechte erneut (Server Actions rufen nur diese Funktionen auf).

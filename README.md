@@ -234,7 +234,7 @@ docker compose up -d          # startet PostgreSQL (db) + App
 ```
 
 Das App-Image wird **nicht lokal gebaut**, sondern fertig aus der GitHub
-Container Registry gezogen (`ghcr.io/leviora-studio/orlina`, `pull_policy:
+Container Registry gezogen (`ghcr.io/orveliaio/orlina`, `pull_policy:
 always`). Eine bestimmte Version pinnt `ORLINA_TAG`, z. B.
 `ORLINA_TAG=0.9.0 docker compose up -d`; ohne Angabe gilt `:latest`. Wer aus dem
 lokalen Quellstand bauen will, ergänzt einen `build:`-Abschnitt in einer
@@ -317,7 +317,7 @@ ein Netzwerk** zugänglich macht (z. B. als gehostete Web-App), muss den
 **vollständigen Quellcode** dieser Version den Nutzern anbieten.
 
 ```
-Copyright (C) 2026  Leviora Studio
+Copyright (C) 2026  Orvelia
 
 Dieses Programm ist freie Software: Sie können es unter den Bedingungen der GNU
 Affero General Public License, Version 3, wie von der Free Software Foundation

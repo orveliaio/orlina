@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { and as trashAnd, asc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boardTemplates, boardTemplateStatuses } from "@/lib/db/schema";

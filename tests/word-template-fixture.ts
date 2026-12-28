@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {zip} from "../lib/zip";
 export function wordTemplateFixture({lineEndings=false,placeholder=true,numbering=false}:{lineEndings?:boolean;placeholder?:boolean;numbering?:boolean}={}){
  const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main';

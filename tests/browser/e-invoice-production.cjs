@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // E-Rechnungen mit synthetischen Personen gegen einen separaten Produktionsbuild: Upload über den
 // Status-Link und intern, Anzeige, Originaldownload, Hinweis auf Dubletten, Übernahme ins Kassenbuch.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Spaltenauswahl für interne Ansichten OHNE öffentliche Geheimnisse. Der
 // öffentliche Status-Token einer Karte (cards.token) darf intern nie geladen,

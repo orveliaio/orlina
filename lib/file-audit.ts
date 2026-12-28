@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Unveränderliches Dateiprotokoll (Migration 0129). Jede Änderung an Karten- oder
 // Inventaranhängen schreibt hierüber GENAU EINE Zeile — in derselben Transaktion

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { sql, type SQL } from "drizzle-orm";
 import * as s from "@/lib/db/schema";
 const liveBoard = (id:SQL) => sql`exists(select 1 from boards trash_b where trash_b.id=${id} and trash_b.deleted_at is null and (trash_b.inventory_board_id is null or exists(select 1 from inventory_boards trash_i where trash_i.id=trash_b.inventory_board_id and trash_i.deleted_at is null)))`;

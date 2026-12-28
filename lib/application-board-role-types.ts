@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Client-taugliche Konstanten der Spaltenrollen (ohne Datenbankzugriff).
 export const TEMPLATE_ROLES = ["rejected", "withdrawn", "expired", "completed", "receipt_target", "resubmit"] as const;

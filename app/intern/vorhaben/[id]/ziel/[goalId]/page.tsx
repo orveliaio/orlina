@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { ChevronDown } from "lucide-react";
 import { notFound } from "next/navigation";
 import { deleteGoalAction } from "@/app/intern/vorhaben/actions";

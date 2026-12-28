@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Synthetic fixtures only. Never enable SMTP or send mail.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),{Pool}=require('pg'),{sealData}=require('iron-session'),{PDFDocument,PDFName,PDFRawStream}=require('pdf-lib'),{randomUUID}=require('node:crypto'),{spawn}=require('node:child_process'),{createServer}=require('node:net'),{mkdtempSync,writeFileSync}=require('node:fs'),{tmpdir}=require('node:os'),{join}=require('node:path'),assert=require('node:assert/strict'),sharp=require('sharp');
 (async()=>{

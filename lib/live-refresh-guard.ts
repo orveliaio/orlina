@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 const managedSelector = '[data-live-refresh-managed],[data-live-refresh-filter],[data-live-refresh-dirty]';
 /** Client-side draft tracking. Never stores or transmits field values outside this tab. */
 export class LiveRefreshGuard {

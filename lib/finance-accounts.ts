@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Account-based finance model (Migrations 0118/0119): a finance overview and a cashbook
 // each belong to exactly one account and calendar year. Planned amounts belong to the

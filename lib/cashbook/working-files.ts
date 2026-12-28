@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 /**
  * Bearbeitungshilfen: frei hochgeladene Arbeitsdateien oder Links (z. B. ein
  * interner Nextcloud-Dateilink) eines Kassenbuchvorgangs, damit zweite Unterschrift und Bürokraft den

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { MeetingDateTimeField } from "./DateTimeField";
 import { Select } from "@/components/Select";
 import { Icon } from "@/components/ui/Icon";

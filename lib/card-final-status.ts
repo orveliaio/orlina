@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Cards with posted cashbook bookings must not move into the expired or rejected
 // column (Migration 0119 enforces the same rule as a database trigger).

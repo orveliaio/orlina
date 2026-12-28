@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { extraPaths, extraSchemas, cardSearchParameters, paginationSchema } from "@/lib/openapi-v1-extras";
 import { API_TOKEN_PREFIX } from "@/lib/api-token";

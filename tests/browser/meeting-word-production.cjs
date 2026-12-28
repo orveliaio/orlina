@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Run with node --import tsx; see README for isolated environment requirements.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {Pool}=require('pg');const {sealData}=require('iron-session');

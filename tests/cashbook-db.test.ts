@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { validatePdfInteroperability } from "./helpers/pdf-signature-validation";
 import { budgetTitleFixture } from "./helpers/budget-title-fixtures";
 import { test, after } from "node:test";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Rendern und Siegeln der Antrags-PDFs nach dem Commit der Einreichung
 // (docs/ANTRAGSPORTAL_PLAN.md, Phase 5). Die dauerhafte Warteschlange

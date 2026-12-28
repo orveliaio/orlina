@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Links als Sitzungsunterlagen (Migration 0143), z. B. ein interner Nextcloud-Dateilink.
 import "dotenv/config";
 import { after, test } from "node:test";

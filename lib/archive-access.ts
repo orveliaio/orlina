@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Archive visibility (Migration 0119). Kept free of authz imports so that the
 // board, finance and cashbook access checks can use it without import cycles.

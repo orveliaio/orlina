@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Datenmodell des Antragsassistenten (docs/ANTRAGSPORTAL_PLAN.md). Client-tauglich:
 // dieselben Prüfungen laufen im Browser als Hinweis und auf dem Server verbindlich.

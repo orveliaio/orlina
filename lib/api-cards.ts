@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { bookedFinalStatusError } from "@/lib/card-final-status";
 import { moveToTrash } from "@/lib/trash";

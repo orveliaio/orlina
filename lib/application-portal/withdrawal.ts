@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Rückzug eines Antrags durch die Antragstellenden (docs/ANTRAGSPORTAL_PLAN.md, Phase 8).
 // Möglich von der Einreichung bis zur Kartensperre. Offene, noch nicht behandelte

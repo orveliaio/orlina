@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { type FinanceData } from "@/lib/finance-data";
 import { type Cell, type Row, type Table } from "@/lib/export";

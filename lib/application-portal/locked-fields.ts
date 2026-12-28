@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Kartenfelder, die auf Portal-Karten aus dem eingereichten Antrag stammen. Die
 // Einreichung schreibt sie, jede neue Fassung überschreibt sie wieder; intern sind

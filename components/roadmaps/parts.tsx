@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { clsx } from "clsx";
 import { Avatar } from "@/components/Avatar";
 import { StatusPill, type Tone } from "@/components/ui/Badge";

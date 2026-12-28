@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Run with node --import tsx and an isolated migrated test database.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');const {Pool}=require('pg');const {sealData}=require('iron-session');const {randomUUID}=require('node:crypto');const {mkdtempSync,readFileSync}=require('node:fs');const {tmpdir}=require('node:os');const {join}=require('node:path');const {spawn}=require('node:child_process');const {createServer}=require('node:net');const assert=require('node:assert/strict');const {unzipOffice}=require('../../lib/zip.ts');
 (async()=>{

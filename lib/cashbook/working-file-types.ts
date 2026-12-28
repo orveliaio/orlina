@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Ohne Datenbankzugriff, damit Client-Komponenten die erlaubten Endungen kennen.
 
 /** Erlaubte Endungen; die ausgelieferte MIME folgt der Endung, nie dem Browser-Typ. */

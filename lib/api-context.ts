@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import type { ApiContext } from "@/lib/api-token";
 // Only server code can attach a context to this exact Request object. No header,

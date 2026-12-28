@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Synthetic OIDC provider and isolated test users only.
 const assert=require('node:assert/strict');const http=require('node:http');const {spawn}=require('node:child_process');const {randomUUID}=require('node:crypto');const {Pool}=require('pg');const {sealData}=require('iron-session');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');

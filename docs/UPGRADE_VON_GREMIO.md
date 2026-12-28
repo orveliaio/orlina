@@ -86,7 +86,7 @@ Alle Befehle im Installationsordner.
    Die Dateien enthalten Geheimnisse und personenbezogene Daten: geschützt ablegen,
    auch außerhalb des Servers.
 2. **Neue `docker-compose.yml` übernehmen.** Sie zeigt auf
-   `ghcr.io/leviora-studio/orlina`. Das alte Paket `ghcr.io/leviora-studio/gremio`
+   `ghcr.io/orveliaio/orlina`. Das alte Paket `ghcr.io/orveliaio/gremio`
    bekommt keine Updates mehr. Eine eigene `docker-compose.override.yml` bleibt.
 3. **Datenbanknamen festlegen.** Die neue Datei verwendet als Standard `orlina`, die
    vorhandene Datenbank heißt `gremio`. PostgreSQL übernimmt die Namen nur beim
@@ -245,4 +245,4 @@ behalten will, setzt in der `.env` `COMPOSE_PROJECT_NAME=gremio`.
 ### Git-Klon
 
 GitHub leitet die alte Adresse weiter. Dauerhaft umstellen:
-`git remote set-url origin https://github.com/Leviora-Studio/orlina.git`.
+`git remote set-url origin https://github.com/orveliaio/orlina.git`.

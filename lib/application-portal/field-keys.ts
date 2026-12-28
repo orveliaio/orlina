@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Kartenfelder, die auf Portal-Karten aus dem eingereichten Antrag stammen (ohne DB-Import,
 // damit auch Client-Komponenten sie verwenden können). Prüfung: locked-fields.ts.

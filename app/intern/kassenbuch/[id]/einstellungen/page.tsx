@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { isSystemOwned } from "@/lib/system-user";
 import { AutoSettingsLayout } from "@/components/ui/AutoSettingsLayout";
 import { PageHeader } from "@/components/ui/PageHeader";

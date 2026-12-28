@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 const titles: Record<string, string> = {
   created: "Karte erstellt", status: "Status geändert", assignee: "Zuweisung geändert",

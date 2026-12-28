@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Account-based finance overviews (Migration 0118): one account, one calendar
 // year, no source boards. The application list shows every card, on any board,

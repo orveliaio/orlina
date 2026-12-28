@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // E-Rechnungen an Karten und im Kassenbuch (Migration 0142): Upload über Status-Link und intern,
 // Downloads, ZIP, Papierkorb, eigenständige Kassenbuchkopien und Hinweise auf doppelte Rechnungen.
 // Nur gegen eine isolierte, migrierte Testdatenbank mit temporärem Upload-Verzeichnis.

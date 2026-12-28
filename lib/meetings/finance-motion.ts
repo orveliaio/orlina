@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 /** Shared placeholder catalog. No arbitrary expressions or object-property access. */
 export const financeMotionFields = [
  {key:"title",label:"Kartentitel",field:"",example:"Kulturveranstaltung"},

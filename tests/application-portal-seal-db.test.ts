@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Antragssiegel: Zertifikat erzeugen, Zertifizierungssignatur ohne erlaubte Änderungen,
 // Stilllegen, Kompromittiert-Markierung und Unveränderlichkeit. Optional unabhängige
 // Prüfung mit pyHanko (ORLINA_SIGNATURE_VALIDATOR_PYTHON), nur synthetische Zertifikate.

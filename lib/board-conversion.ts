@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Einmalige Umwandlung alter Boards in Antragsboards (Migration 0139). Boards aus der Zeit
 // vor den Boardtypen (Migration 0101, `attachment_fields IS NULL`) waren normale Boards, auch

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Requires an isolated clone of the showcase, copied uploads and a separate build.
 const assert=require('node:assert/strict'),{join}=require('node:path'),{mkdirSync,writeFileSync}=require('node:fs'),{createServer}=require('node:net'),{spawn}=require('node:child_process');
 const {Pool}=require('pg'),{sealData}=require('iron-session'),{PDFDocument,PDFName}=require('pdf-lib');

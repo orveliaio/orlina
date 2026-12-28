@@ -46,7 +46,7 @@ services:
       retries: 30
 
   limen:
-    image: ghcr.io/leviora-studio/limen:${LIMEN_TAG:-latest}
+    image: ghcr.io/orveliaio/limen:${LIMEN_TAG:-latest}
     platform: linux/amd64
     environment:
       NODE_ENV: production
@@ -70,7 +70,7 @@ services:
       start_period: 30s
 
   limen-seed:
-    image: ghcr.io/leviora-studio/limen:${LIMEN_TAG:-latest}
+    image: ghcr.io/orveliaio/limen:${LIMEN_TAG:-latest}
     platform: linux/amd64
     working_dir: /app
     entrypoint: [node, /app/local-test-seed.cjs]

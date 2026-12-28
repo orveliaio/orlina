@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { zip, unzipOffice } from "@/lib/zip";
 import { agendaSections, agendaSectionLabels, type AgendaSettings, type AgendaSection } from "./agenda";

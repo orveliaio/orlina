@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { AFRelationship, PDFDocument } from "pdf-lib";
 
 type Options = { number?: string; type?: string; currency?: string; seller?: string; iban?: string; due?: string; link?: string };

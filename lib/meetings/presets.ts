@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {z} from "zod";
 import {sanitizeSingleLine,sanitizeMultiLine} from "@/lib/text";
 const line=(max:number)=>z.preprocess(sanitizeSingleLine,z.string().max(max));

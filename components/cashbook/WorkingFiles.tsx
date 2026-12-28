@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 "use client";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FileUp, Info, Link2 } from "lucide-react";

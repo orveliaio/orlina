@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Quittungen je Kostenposition (Migration 0135). Antragstellende wählen beim
 // Hochladen einer Quittung die betroffenen Positionen; das ist eine Vorsortierung,

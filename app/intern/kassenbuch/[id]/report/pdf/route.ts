@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { requireCashbook } from "@/lib/cashbook/access";
 import { getCurrentUser } from "@/lib/auth";
 import { buildCashbookReport } from "@/lib/cashbook/report";

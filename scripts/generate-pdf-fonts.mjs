@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 //
 // Bettet die selbst gehosteten IBM-Plex-Schriften (SIL OFL 1.1, app/fonts/)
 // als Base64-@font-face-Regeln für die serverseitige PDF-Erzeugung ein.
@@ -30,6 +30,6 @@ for (const [family, kind, weight, style] of faces) {
 }
 writeFileSync(
   "lib/pdf-render/fonts.generated.ts",
-  `// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright (C) 2026 Leviora Studio\n// Generiert durch scripts/generate-pdf-fonts.mjs — nicht von Hand bearbeiten.\n// Enthält IBM Plex Sans (SIL Open Font License 1.1, siehe app/fonts/OFL.txt).\nexport const PDF_FONT_FACES = ${JSON.stringify(css)};\nexport const PDF_TEMPLATE_FONT_FACES = ${JSON.stringify(template)};\n`,
+  `// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright (C) 2026 Orvelia\n// Generiert durch scripts/generate-pdf-fonts.mjs — nicht von Hand bearbeiten.\n// Enthält IBM Plex Sans (SIL Open Font License 1.1, siehe app/fonts/OFL.txt).\nexport const PDF_FONT_FACES = ${JSON.stringify(css)};\nexport const PDF_TEMPLATE_FONT_FACES = ${JSON.stringify(template)};\n`,
 );
 console.log(`lib/pdf-render/fonts.generated.ts: ${(css.length / 1024).toFixed(0)} KiB`);

@@ -37,7 +37,7 @@ Die App heißt **Orlina** (Claim „Gremienmanagement“). Das vollständige Mar
 - Systemkonto `orlina-system` / Subject `orlina:system` (erkannt über `is_system`).
 - Lokale Testumgebung `docker/local-test` (Projekt `orlina-local-test`, Datenbank `orlina_local_test`, OIDC-Client `orlina-local-test`, Schlüssel `ORLINA_*` in `.env.local`). Test-Umgebungsvariablen heißen `ORLINA_*`, Testdatenbanken `orlina_workflows_*`, temporäre Upload-Ordner `orlina-cashbook-test-*`.
 
-Das GitHub-Repository heißt `Leviora-Studio/orlina`; die CI pusht das Image nach `ghcr.io/leviora-studio/orlina` (`docker-compose.yml`, Version über `ORLINA_TAG`). Nextcloud-Ausweichdateien heißen `Name_Orlina.ext`.
+Das GitHub-Repository heißt `orveliaio/orlina`; die CI pusht das Image nach `ghcr.io/orveliaio/orlina` (`docker-compose.yml`, Version über `ORLINA_TAG`). Nextcloud-Ausweichdateien heißen `Name_Orlina.ext`.
 
 ---
 

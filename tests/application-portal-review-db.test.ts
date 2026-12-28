@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Antragsportal: genehmigte Beträge, Antragsbescheid, Sperre, öffentliche Sicht,
 // Prüffunktion, Pflichtspalten und Sitzungskopplung beim Rückzug.
 // Nur gegen eine isolierte, migrierte Testdatenbank mit temporärem Upload-Verzeichnis.

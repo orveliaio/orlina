@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { z } from "zod";
 export const reportOptionsSchema=z.object({year:z.number().int().min(1900).max(9998).optional(),month:z.number().int().min(1).max(12).nullable(),modules:z.array(z.enum(["ledger","titles","budget","documents","protocols"])).min(1).max(5).refine(items=>new Set(items).size===items.length),financeBoardId:z.number().int().positive().nullable()}).strict();
 export type ReportOptions=z.infer<typeof reportOptionsSchema>;

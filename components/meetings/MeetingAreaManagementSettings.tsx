@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 "use client";
 import { ManagementGrantSettings, type ManagementPerson } from "@/components/ManagementGrantSettings";
 import { setMeetingAreaManagerAction } from "@/app/intern/sitzungen/bereich/[id]/einstellungen/management-actions";

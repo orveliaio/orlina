@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 /** Shared student-facing wording for PDF, plain-text and HTML receipts. */
 export function receiptCopy(kind:"application"|"inventory"|"feedback"){
   return {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Hintergrundarbeit des Antragsportals: ausstehende Antrags-PDFs wiederholen und
 // abgelaufene Entwürfe täglich ab 03:00 Uhr (Europe/Berlin) endgültig löschen.

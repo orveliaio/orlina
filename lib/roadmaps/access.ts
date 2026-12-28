@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Zugriff auf Vorhaben, wie bei normalen Boards: Admins sehen und verwalten alles, Eigentümer
 // verwalten, direkte und Gruppenfreigaben erlauben Lesen oder Lesen und Schreiben (die höchste

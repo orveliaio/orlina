@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Öffentliche Sicht eines Portal-Antrags über den Status-Link (docs/ANTRAGSPORTAL_PLAN.md).
 // Eingereichte Angaben und eingeplante Haushaltstitel je Position sind immer sichtbar

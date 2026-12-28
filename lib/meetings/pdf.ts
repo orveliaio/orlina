@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { PDFDocument, StandardFonts, rgb, PDFHexString } from "pdf-lib";
 import { env } from "@/lib/env";
 import type { User } from "@/lib/db/schema";

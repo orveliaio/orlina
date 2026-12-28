@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import type { CashbookMeetingSnapshot } from "@/lib/cashbook-types";
 import type { Column, Table } from "@/lib/export";
 import type { cashbookEntries } from "@/lib/db/schema";

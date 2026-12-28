@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { exchangeMcpToken } from "@/lib/mcp-oauth";
 import { oauthError, oauthForm, oauthJson, oauthRate } from "@/lib/mcp-http";

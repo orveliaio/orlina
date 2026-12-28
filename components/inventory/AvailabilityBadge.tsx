@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 import { ArrowRightLeft, Ban, CircleCheck } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";

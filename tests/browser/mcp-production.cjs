@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Production HTTP + browser OAuth consent using an isolated DB and local OIDC mock.
 // Never uses real identities, cloud files, or the normal app upload directory.

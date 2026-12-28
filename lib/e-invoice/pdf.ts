@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /** Lesbare PDF-Fassung einer reinen XML-Rechnung (XRechnung) im Orlina-Design. */
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";

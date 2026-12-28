@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Run with node --import tsx, isolated DATABASE_URL, temporary UPLOAD_DIR and a separate production build.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { Pool } = require('pg');

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {mkdtemp,readFile,rm} from "node:fs/promises";

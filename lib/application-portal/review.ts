@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Interne Bearbeitung eingereichter Anträge (docs/ANTRAGSPORTAL_PLAN.md, Phasen 6–7):
 // genehmigte Beträge je Position, Antragsbescheid (Annahme/Ablehnung) und die

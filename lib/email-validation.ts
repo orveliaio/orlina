@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { z } from "zod";
 
 export const emailAddressSchema = z.string({ error: issue => issue.input === undefined ? "Bitte eine E-Mail-Adresse angeben." : "Bitte eine gültige E-Mail-Adresse angeben." }).refine(value => !/[\r\n]/.test(value), "Ungültige E-Mail-Adresse.").transform(value => value.trim()).pipe(z.string().max(254).email("Bitte eine gültige E-Mail-Adresse angeben."));

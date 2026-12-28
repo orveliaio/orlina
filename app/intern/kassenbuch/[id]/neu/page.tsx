@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { requireUser } from "@/lib/auth";
 import { requireCashbook } from "@/lib/cashbook/access";
 import { cashbookCandidates } from "@/lib/cashbook/projection";

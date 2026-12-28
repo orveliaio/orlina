@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Isolated users and original CC0 logo only. Never send external email.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {Pool}=require('pg'),{sealData}=require('iron-session'),{PDFDocument,PDFName,PDFRawStream}=require('pdf-lib');

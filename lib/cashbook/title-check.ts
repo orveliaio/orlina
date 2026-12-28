@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Entries moved into the next year keep their budget title. If the title is missing
 // from that year's household plan, the current state stays marked red until a

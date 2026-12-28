@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // E-Rechnungen lesen und darstellen: Vergleich mit den Ergebnissen der KoSIT für alle 86
 // Beispielrechnungen (siehe tests/fixtures/e-invoice/README.md), Fehlerfälle und ZUGFeRD-PDFs.
 // Ohne Datenbank, ohne Java, ohne Netzwerk.

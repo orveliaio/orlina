@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Schreibzugriffe auf Vorhaben. Jede Änderung sperrt das Vorhaben, prüft Konto und Rechte
 // innerhalb der Transaktion erneut und schreibt ihren Verlaufseintrag gemeinsam mit den Daten.

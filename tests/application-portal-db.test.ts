@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Antragsportal (docs/ANTRAGSPORTAL_PLAN.md): Entwurf → Einreichung → gesiegeltes PDF,
 // Unveränderlichkeit, Änderungsfassung, Neu stellen und Rückzug. Nur gegen eine
 // isolierte, migrierte Testdatenbank mit temporärem Upload-Verzeichnis.

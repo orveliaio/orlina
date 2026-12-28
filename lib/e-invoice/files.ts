@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 /** Dateinamen und Typen rund um E-Rechnungen (browser-tauglich). */
 export const INVOICE_XML_MIME = "application/xml";

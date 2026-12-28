@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 export type AgendaSection = "opening" | "public" | "non_public";
 export type AgendaSettings = { publicNumbering?: "arabic" | "roman"; nonPublicNumbering?: "arabic" | "roman"; firstSection?: "public" | "non_public" };
 export const agendaSectionLabels = { opening: "Begrüßung und Regularien", public: "Öffentlicher Teil", non_public: "Nicht öffentlicher Teil" };

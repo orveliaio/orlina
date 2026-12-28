@@ -28,9 +28,9 @@ services:
 
   app:
     # Vorgebautes Image aus der GitHub Container Registry (ghcr.io, per CI gepusht).
-    # Pfad = GitHub-Repository (Leviora-Studio/orlina).
+    # Pfad = GitHub-Repository (orveliaio/orlina).
     # Tag optional über ORLINA_TAG pinnen (z. B. 1.0.0 oder eine Commit-SHA), sonst :latest.
-    image: ghcr.io/leviora-studio/orlina:${ORLINA_TAG:-latest}
+    image: ghcr.io/orveliaio/orlina:${ORLINA_TAG:-latest}
     pull_policy: always
     restart: unless-stopped
     # Erkennt einen hängenden Container (läuft, aber kaputt) — node bringt fetch

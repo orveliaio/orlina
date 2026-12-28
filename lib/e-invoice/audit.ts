@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import type { StoredFile } from "@/lib/attachments";
 
 /** Angaben zur Originalrechnung für das Dateiprotokoll (die Zeile selbst beschreibt das lesbare PDF). */

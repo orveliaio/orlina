@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Which applications a cashbook may book (CLAUDE.md "Kassenbuch und Antragsübersicht").
 // Cashbooks of an account and year use exactly the application list of that account's

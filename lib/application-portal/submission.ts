@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Verbindliche Einreichung eines Entwurfs (docs/ANTRAGSPORTAL_PLAN.md, Phasen 5 und 8):
 // neuer Antrag, neue Fassung (Änderung) oder neuer Antrag mit Rückzug des alten

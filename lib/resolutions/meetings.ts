@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import type { User } from "@/lib/db/schema";
 import { accessibleMeetings } from "@/lib/meetings/access";
 import { berlinInputDate } from "@/lib/meetings/validation";

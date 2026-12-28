@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Explicit empty-database upgrade check; not part of ordinary npm test.
 const {Pool}=require('pg'),{readMigrationFiles}=require('drizzle-orm/migrator'),assert=require('node:assert/strict');
 (async()=>{const url=process.env.TEST_ACTIVITY_MIGRATION_DATABASE_URL;assert.match(new URL(url).pathname,/^\/orlina_workflows_upgrade_test_activity/);const pool=new Pool({connectionString:url});try{

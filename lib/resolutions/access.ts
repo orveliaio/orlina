@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Zugriff auf Unterregister des Beschlussregisters: Admins dürfen alles; sonst gelten
 // direkte und Gruppenfreigaben (lesend/schreibend), die höchste gewinnt. Unterregister

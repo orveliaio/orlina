@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 export const defaultBookingNumbering = { prefix: "B", digits: 4 };
 export function formatBookingNumber(config: { prefix: string; digits: number; year?:string; code?:string }, counter: number): string {
   const digits = Number.isInteger(config.digits) ? Math.max(1, Math.min(12, config.digits)) : 4;

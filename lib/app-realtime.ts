@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import {Client} from "pg";
 import {EventEmitter} from "node:events";
 import {env} from "@/lib/env";

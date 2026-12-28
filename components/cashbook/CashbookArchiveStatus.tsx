@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { cashbookArchive,cashbookArchiveJobs,cashbookEntries,cashbookSupplementArchives } from "@/lib/db/schema";

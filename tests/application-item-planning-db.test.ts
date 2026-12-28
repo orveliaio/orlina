@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Haushaltstitel je Antragsposition (Migration 0131): Schreiben, Abgleich mit genehmigten
 // Beträgen, Übernahme in neue Fassungen, Bescheid, öffentliche Sicht und Korrektur nach Sperre.
 // Nur gegen eine isolierte, migrierte Testdatenbank mit temporärem Upload-Verzeichnis.

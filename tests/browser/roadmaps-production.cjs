@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Vorhaben mit synthetischen Personen gegen einen separaten Produktionsbuild: anlegen, Ziele,
 // Ziehen (Zeiger und Tastatur), Zeitstrahl, Zieldetails, Freigabe, Lesesicht, PDF, Duplizieren, Löschen.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 // Migration 0142: vorhandene Anhänge (auch gesperrter Karten) bleiben unverändert und gelten nicht
 // als E-Rechnung. Benötigt eine leere Datenbank über TEST_E_INVOICE_MIGRATION_DATABASE_URL.
 import { test } from "node:test";

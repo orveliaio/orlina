@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Reine Anzeige-Helfer für das Dateiprotokoll (ohne DB-/Node-Imports), damit
 // Server- und Client-Komponenten sie gleichermaßen verwenden können.

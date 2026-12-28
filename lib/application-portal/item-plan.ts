@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Leviora Studio
+// Copyright (C) 2026 Orvelia
 
 // Haushaltstitel je Antragsposition (Migration 0131): Bei Portal-Anträgen trägt jede
 // Einplanungszeile optional den Bezug `itemId` auf eine Position der aktuellen Fassung.
