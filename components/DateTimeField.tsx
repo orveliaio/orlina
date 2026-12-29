@@ -3,9 +3,10 @@
 
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import { DatePicker } from "./DatePicker";
 import { Select } from "./Select";
+import { useServerValue } from "./useServerValue";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -28,9 +29,9 @@ export function DateTimeField({
   minuteStep?: number;
 }) {
   const labelId = useId();
-  const [date, setDate] = useState(defaultValue.slice(0, 10));
-  const [hour, setHour] = useState(defaultValue.slice(11, 13) || defaultHour);
-  const [minute, setMinute] = useState(defaultValue.slice(14, 16) || "00");
+  const [date, setDate] = useServerValue(defaultValue.slice(0, 10));
+  const [hour, setHour] = useServerValue(defaultValue.slice(11, 13) || defaultHour);
+  const [minute, setMinute] = useServerValue(defaultValue.slice(14, 16) || "00");
   const plainLabel = label.replace(/\s*\*$/, "");
 
   return (

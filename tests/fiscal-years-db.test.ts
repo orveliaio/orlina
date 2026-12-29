@@ -31,7 +31,7 @@ test("fiscal years: setup, carry-over, ordered closing, complete locks and read-
  assert.match(new URL(process.env.DATABASE_URL!).pathname,/^\/orlina_workflows_test_/);
  const suffix=randomUUID();
  // Years are globally unique; use a fresh pair per run.
- const Y=3000+Math.floor(Math.random()*5000),N=Y+1,P=Y-1;
+ const Y=6000+Math.floor(Math.random()*2000),N=Y+1,P=Y-1;
  const [admin,member,reader,outsider]=await db.insert(s.users).values(["admin","member","reader","outsider"].map(key=>({username:`years-${key}-${suffix}`,role:key==="admin"?"admin" as const:"user" as const}))).returning();
  const [site,other]=await db.insert(s.accounts).values([{name:`Standort ${suffix}`},{name:`Bestand ${suffix}`}]).returning();
 

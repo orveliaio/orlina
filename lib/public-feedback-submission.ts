@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { logUnexpected } from "@/lib/reports/errors";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, eq, isNull, sql } from "drizzle-orm";
@@ -59,18 +60,18 @@ export {
 
 const schema = z.object({
   email: z.preprocess(value=>value===undefined||typeof value==="string"&&!value.trim()?"":value,z.union([z.literal(""),emailAddressSchema])),
-  areaId: z.coerce.number().int().positive("Bitte einen Bereich wählen.").max(MAX_DB_ID, "Bitte einen Bereich wählen."),
+  areaId: z.coerce.number("Bitte einen Bereich wählen.").int("Bitte einen Bereich wählen.").positive("Bitte einen Bereich wählen.").max(MAX_DB_ID, "Bitte einen Bereich wählen."),
   // OPTIONAL: Ohne Angabe wird „Anonym" gespeichert (siehe
   // normalizeSubmitterName). Deshalb kein min(1) — nur die Längenobergrenze,
   // die erst NACH der Normalisierung greift.
   submitterName: z
-    .string()
+    .string("Bitte den Namen als Text angeben.")
     .max(
       SUBMITTER_NAME_MAX_LENGTH,
       `Der Name darf höchstens ${SUBMITTER_NAME_MAX_LENGTH} Zeichen lang sein.`,
     ),
   feedback: z
-    .string()
+    .string("Bitte Feedback eingeben.")
     .trim()
     .min(1, "Bitte Feedback eingeben.")
     .max(
@@ -204,6 +205,15 @@ export async function submitPublicFeedback<T = never>(
             .limit(1)
         )[0]
       : undefined;
+  // Eine bereits angenommene Einreichung bleibt abrufbar, auch wenn der Bereich
+  // inzwischen deaktiviert ist: Sonst verlöre ein Client nach einer verlorenen
+  // Antwort seinen Status-Link endgültig.
+  const replayOr = async (failure: FeedbackFailure): Promise<FeedbackFailure | FeedbackAborted<T>> => {
+    const { preflightTx } = opts;
+    if (!preflightTx) return failure;
+    const early = await db.transaction((tx) => preflightTx(tx, { email: parsed.data.email, areaId: parsed.data.areaId, submitterName, feedback: feedbackText }));
+    return early == null ? failure : { ok: false, reason: "aborted", value: early };
+  };
   const unavailable: FeedbackFailure = {
     ok: false,
     reason: "area",
@@ -219,7 +229,7 @@ export async function submitPublicFeedback<T = never>(
     !area.targetStatusId ||
     !routedStatus
   ) {
-    return unavailable;
+    return replayOr(unavailable);
   }
 
   // --- 3. Zielposition ----------------------------------------------------
@@ -326,7 +336,8 @@ export async function submitPublicFeedback<T = never>(
       }
     }
   } catch (error) {
-    if (error instanceof FeedbackRoutingChangedError) return unavailable;
+    if (error instanceof FeedbackRoutingChangedError) return replayOr(unavailable);
+    logUnexpected("feedback", error);
     return {
       ok: false,
       reason: "internal",

@@ -3,6 +3,7 @@
 
 import { and, eq, sql, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { boardAccess, boardManagers, boardOwners, boards, inventoryBoardAccess, inventoryBoardManagers, inventoryBoardOwners, inventoryBoards, meetingAreas, meetingAreaAccess, meetingAreaManagers, users, type User } from "@/lib/db/schema";
 
 export class BoardManagementError extends Error {}
@@ -31,12 +32,12 @@ async function getManagementPeople(kind: ManagementKind, boardId: number) {
   const candidates = await db.select({ id: users.id, username: users.username, name: users.name }).from(users)
     .where(and(eq(users.isActive, true), sql`${users.role} <> 'admin'`, sql`${users.id} <> ${board.ownerId}`,
       ownersTable ? sql`not exists (select 1 from ${ownersTable} o where o.board_id = ${boardId} and o.user_id = ${users.id})` : undefined, hasWriteGrant(kind, boardId)))
-    .orderBy(users.username);
+    .orderBy(byText(users.username));
   const managers = await db.select({ id: users.id, username: users.username, name: users.name,
     active: sql<boolean>`${users.isActive} and (${hasWriteGrant(kind, boardId)} or ${users.role} = 'admin' or ${users.id} = ${board.ownerId}
       or ${ownersTable ? sql`exists (select 1 from ${ownersTable} o where o.board_id = ${boardId} and o.user_id = ${users.id})` : sql`false`})` })
     .from(managersTable).innerJoin(users, eq(users.id, managersTable.userId))
-    .where(eq(membershipId(kind), boardId)).orderBy(users.username);
+    .where(eq(membershipId(kind), boardId)).orderBy(byText(users.username));
   return { candidates, managers };
 }
 

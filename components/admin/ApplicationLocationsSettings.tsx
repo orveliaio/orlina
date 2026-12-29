@@ -18,7 +18,7 @@ import {ApplicationModuleControl} from "@/components/admin/ApplicationModuleCont
 import {OfferThresholdForm,PortalSettingsForm} from "@/components/admin/PortalSettingsForms";
 import {getApplicationSettings} from "@/lib/application-portal/settings";
 import {applicationRoleIssues} from "@/lib/application-board-roles";
-import {acceptsApplications,NO_APPLICATION_UPLOADS_MESSAGE} from "@/lib/location-board-fields";
+import {CLOSED_BOARD_MESSAGE,acceptsApplications,NO_APPLICATION_UPLOADS_MESSAGE} from "@/lib/location-board-fields";
 
 export async function ApplicationLocationsSettings({module}:{module:ApplicationModule}) {
   // Nicht nur im Layout: Guard in JEDEM Handler (CLAUDE.md) — Layout-Guards
@@ -45,11 +45,11 @@ export async function ApplicationLocationsSettings({module}:{module:ApplicationM
 
   const fieldRows=await db.select().from(boardCardFields);
   // Ungeeignete Boards nur noch zeigen, wenn ein Standort bereits auf sie zeigt.
-  const selectable = allBoards.filter((b) => acceptsApplications(b) || allLocations.some((loc) => loc.targetBoardId === b.id));
+  const selectable = allBoards.filter((b) => acceptsApplications(b) && !b.closedAt || allLocations.some((loc) => loc.targetBoardId === b.id));
   const boardsWithStatuses = selectable.map((b) => ({
     id: b.id,
     name: b.name,
-    unsuitable: acceptsApplications(b) ? undefined : NO_APPLICATION_UPLOADS_MESSAGE,
+    unsuitable: b.closedAt ? CLOSED_BOARD_MESSAGE : acceptsApplications(b) ? undefined : NO_APPLICATION_UPLOADS_MESSAGE,
     missingRequiredFields:[...(module==="finance"&&applicationRoleIssues(b,allStatuses.filter(s=>s.boardId===b.id)).length?["Pflichtspalten (Board-Einstellungen)"]:[]),...APPLICATION_REQUIRED_CARD_FIELD_KEYS.filter(key=>!fieldRows.some(field=>field.boardId===b.id&&field.fieldKey===key&&field.visible)).map(key=>CARD_FIELD_LABELS[key as CardFieldKey])],
     statuses: allStatuses
       .filter((s) => s.boardId === b.id)

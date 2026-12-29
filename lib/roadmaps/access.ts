@@ -6,6 +6,7 @@
 // gewinnt). Gelöschte Gruppen und deaktivierte Konten vermitteln keine Rechte.
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { groups, roadmapAccess, roadmapOwners, roadmaps, userGroups, users, type Roadmap, type User } from "@/lib/db/schema";
 import type { RoadmapPerson } from "./model";
 
@@ -43,7 +44,7 @@ async function levels(user: User, plans: Roadmap[], executor: Executor): Promise
 /** Alle sichtbaren Vorhaben mit der eigenen Zugriffsstufe (alphabetisch). */
 export async function accessibleRoadmaps(user: User): Promise<(Roadmap & { level: RoadmapLevel })[]> {
   if (!user.isActive) return [];
-  const rows = await db.select().from(roadmaps).where(isNull(roadmaps.deletedAt)).orderBy(asc(roadmaps.name), asc(roadmaps.id));
+  const rows = await db.select().from(roadmaps).where(isNull(roadmaps.deletedAt)).orderBy(asc(byText(roadmaps.name)), asc(roadmaps.id));
   const map = await levels(user, rows, db);
   return rows.flatMap((row) => {
     const level = map.get(row.id);
@@ -76,6 +77,6 @@ export async function roadmapMembers(roadmap: Pick<Roadmap, "id" | "ownerId">, e
         sql`exists(select 1 from ${roadmapAccess} join ${userGroups} on ${userGroups.groupId} = ${roadmapAccess.groupId} join ${groups} on ${groups.id} = ${userGroups.groupId} and ${groups.deletedAt} is null where ${roadmapAccess.roadmapId} = ${roadmap.id} and ${userGroups.userId} = ${users.id})`,
       ),
     ))
-    .orderBy(asc(users.username));
+    .orderBy(asc(byText(users.username)));
   return rows.map(({ avatarPath, ...person }) => ({ ...person, avatarUrl: avatarPath ? `/api/avatar/${person.id}` : null }));
 }

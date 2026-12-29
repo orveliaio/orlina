@@ -3,6 +3,7 @@
 
 // PDFs des Antragsportals (docs/ANTRAGSPORTAL_PLAN.md): gebündelter Finanzantrag
 // (Vorschau und Endfassung), Antragsbescheid und Entwurfslink. Nur Chromium.
+import { counted } from "@/lib/plural";
 import QRCode from "qrcode";
 import { PDFDocument } from "pdf-lib";
 import { renderPdf, renderPdfWithBoxes } from "@/lib/pdf-render/chromium";
@@ -119,14 +120,14 @@ export async function renderApplicationPdf(data: ApplicationPdfData): Promise<Ui
 export function applicationHtml(data: ApplicationPdfData): string {
   const a = data.items.filter((item) => item.annex === "A"), b = data.items.filter((item) => item.annex === "B");
   const facts = (rows: [string, string][]) => `<dl class="facts">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
-  const annexA = a.length ? `<div class="page-break"></div><div class="section-title"><h2>Anlage A – Kauf auf Rechnung durch den StuRa</h2><span class="meta">${a.length} Position(en)</span></div>
+  const annexA = a.length ? `<div class="page-break"></div><div class="section-title"><h2>Anlage A – Kauf auf Rechnung durch den StuRa</h2><span class="meta">${counted(a.length, "Position", "Positionen")}</span></div>
     ${annexTable(a, false)}
     ${a.map((item, index) => `<div class="item"><h3><span>${index + 1}. ${esc(item.label)}</span><span class="num">${formatCents(item.requestedCents)}</span></h3>
       ${item.productName ? `<p class="small">Produkt: ${esc(item.productName)}</p>` : ""}
       <div class="links"><div><span class="label">Produktlink</span><br>${link(item.productUrl)}</div>
       ${item.offers.map((offer, offerIndex) => `<div><span class="label">Vergleichsangebot ${offerIndex + 1} · ${formatCents(offer.priceCents)}</span><br>${link(offer.url)}</div>`).join("")}</div>
       ${item.offerReason ? `<p class="small" style="margin-top:4pt"><span class="label">Begründung der Auswahl</span><br>${escLines(item.offerReason)}</p>` : ""}</div>`).join("")}` : "";
-  const annexB = b.length && data.payee ? `<div class="page-break"></div><div class="section-title"><h2>Anlage B – Kauf auf Quittung</h2><span class="meta">${b.length} Position(en)</span></div>
+  const annexB = b.length && data.payee ? `<div class="page-break"></div><div class="section-title"><h2>Anlage B – Kauf auf Quittung</h2><span class="meta">${counted(b.length, "Position", "Positionen")}</span></div>
     ${annexTable(b, false)}
     <h3 class="subhead">Überweisung der Erstattung</h3>
     ${facts([["Kontoinhaber", esc(data.payee.holder)], ["IBAN", `<span class="mono">${esc(groupIban(data.payee.iban))}</span>`], ["Bank", esc(data.payee.bank)], ["Betrag", formatCents(sum(b))], ["Begründung", escLines(data.payee.reason)]])}` : "";
@@ -144,7 +145,7 @@ export function applicationHtml(data: ApplicationPdfData): string {
     <div class="section-title"><h2>Antragsgegenstand</h2></div>
     ${facts([["Name", esc(data.event.title)], ...(data.event.date ? [["Datum der Veranstaltung", esc(dateDe(data.event.date))] as [string, string]] : []), ["Ort", esc(data.event.place)], ...(data.event.participants ? [["Erwartete Teilnehmerzahl", esc(data.event.participants)] as [string, string]] : [])])}
     <h3 class="subhead" style="margin-top:12pt;margin-bottom:0">Beschreibung</h3><div class="description">${esc(data.event.description)}</div>
-    <div class="section-title"><h2>Gesamtübersicht</h2><span class="meta">${data.items.length} Position(en)</span></div>
+    <div class="section-title"><h2>Gesamtübersicht</h2><span class="meta">${counted(data.items.length, "Position", "Positionen")}</span></div>
     ${overviewTable(data.items, false)}
     ${annexA}${annexB}
     <div class="section-title"><h2>Erklärung</h2></div>

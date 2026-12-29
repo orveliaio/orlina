@@ -3,6 +3,7 @@
 
 "use client";
 
+import { actionErrorText } from "@/components/callAction";
 import { Icon } from "@/components/ui/Icon";
 import { Download, FileText, PenLine, TextCursorInput, Type, ZoomIn, ZoomOut } from "lucide-react";
 import {
@@ -13,6 +14,7 @@ import {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
+import { useUnsavedGuard } from "@/components/useUnsavedGuard";
 import { Document, Page, pdfjs } from "react-pdf";
 import {
   savePdfEditsAction,
@@ -182,7 +184,8 @@ export default function PdfEditor({
   // Erhöht sich nach einem Teil-Erfolg: PDF + Felder neu vom Server laden.
   const [reloadKey, setReloadKey] = useState(0);
   const [fieldsError, setFieldsError] = useState(false);
-  const [numPages, setNumPages] = useState(0);
+  // Seitenverhältnis (Höhe/Breite) je Seite, damit auch noch nicht gezeichnete Seiten ihren Platz einnehmen.
+  const [pageRatios, setPageRatios] = useState<number[]>([]);
   const [signatureSlots, setSignatureSlots] = useState<SignatureSlot[]>([]);
   const [existingSigs, setExistingSigs] = useState<NormalizedRect[]>([]);
   const [baseWidth, setBaseWidth] = useState(800);
@@ -332,7 +335,14 @@ export default function PdfEditor({
     }>;
   }) => {
     const seq = ++loadSeqRef.current;
-    setNumPages(pdf.numPages);
+    // Bei sehr langen Dokumenten genügt für die hinteren Seiten das Verhältnis der letzten gemessenen.
+    const measured = await Promise.all(Array.from({ length: Math.min(pdf.numPages, 300) }, (_, index) =>
+      pdf.getPage(index + 1).then((page) => {
+        const { width: w, height: hh } = page.getViewport({ scale: 1 });
+        return w > 0 && hh > 0 ? hh / w : Math.SQRT2;
+      }, () => Math.SQRT2)));
+    if (seq !== loadSeqRef.current) return;
+    setPageRatios(Array.from({ length: pdf.numPages }, (_, index) => measured[index] ?? measured[measured.length - 1]));
     setSignatureSlots([]);
     setExistingSigs([]);
     if (!editable) return;
@@ -422,6 +432,9 @@ export default function PdfEditor({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
+  // Neu laden, Tab schließen oder „Zurück“ verwarfen den Entwurf ohne Rückfrage; `onClose` fragt nach.
+  useUnsavedGuard(dirty, onClose);
+
   async function handleSave() {
     setError(null);
     if (!dirty) {
@@ -485,8 +498,8 @@ export default function PdfEditor({
       } else {
         setError(res.error);
       }
-    } catch {
-      setError("Speichern fehlgeschlagen (Netzwerk?).");
+    } catch (error) {
+      setError(actionErrorText(error, "Speichern fehlgeschlagen. Bitte Verbindung prüfen und erneut versuchen."));
     } finally {
       setSaving(false);
     }
@@ -688,9 +701,10 @@ export default function PdfEditor({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {/* Während des Speicherns gesperrt: Danach schließt der Viewer, spätere Eingaben gingen still verloren. */}
+      <div inert={saving} className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* Seiten */}
-        <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-auto bg-neutral-800 p-4 [scrollbar-gutter:stable] sm:p-6">
+        <div ref={containerRef} data-pdf-pages className="min-h-0 min-w-0 flex-1 overflow-auto bg-neutral-800 p-4 [scrollbar-gutter:stable] sm:p-6">
           {loadError ? (
             <p className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-secondary">
               PDF konnte nicht geladen werden.{" "}
@@ -708,9 +722,10 @@ export default function PdfEditor({
               loading={<p className="p-6 text-center text-sm text-neutral-300">PDF wird geladen…</p>}
               error={<p className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-red-700">Fehler beim Laden.</p>}
             >
-              {Array.from({ length: numPages }, (_, i) => (
+              {pageRatios.map((ratio, i) => (
                 <PageLayer
                   key={i}
+                  ratio={ratio}
                   pageIndex={i}
                   width={width}
                   tool={tool}
@@ -883,6 +898,7 @@ function FieldInput({
 
 function PageLayer({
   pageIndex,
+  ratio: pageRatio,
   width,
   tool,
   texts,
@@ -907,6 +923,7 @@ function PageLayer({
   onRemoveSign,
 }: {
   pageIndex: number;
+  ratio: number;
   width: number;
   tool: Tool;
   texts: TextItem[];
@@ -931,7 +948,21 @@ function PageLayer({
   onRemoveSign: () => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [h, setH] = useState(0);
+  const pageHeight = Math.round(width * pageRatio);
+  const [h, setH] = useState(pageHeight);
+  // Nur Seiten in der Nähe des sichtbaren Bereichs zeichnen: Jede belegt eine eigene Zeichenfläche,
+  // und lange PDFs überschritten damit den Speicher (auf iPhones blieben die Seiten dann leer).
+  const [near, setNear] = useState(pageIndex < 2);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), {
+      root: el.closest("[data-pdf-pages]"),
+      rootMargin: "150% 0px",
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   // Sichtbare Seitenhöhe in pt (pdf.js-Viewport bei Maßstab 1 = CropBox, rotiert).
   const [ptH, setPtH] = useState(0);
   // Während des Aufziehens der Signatur-Box:
@@ -1025,13 +1056,17 @@ function PageLayer({
         onPointerUp={onPointerUp}
         className="relative bg-white"
         style={{
+          width,
+          minHeight: pageHeight,
           cursor: editable && tool !== "none" ? "crosshair" : "default",
           touchAction: tool === "sign" ? "none" : undefined,
         }}
       >
-        <Page
+        {near && <Page
           pageNumber={pageIndex + 1}
           width={width}
+          devicePixelRatio={Math.min(2, window.devicePixelRatio || 1)}
+          loading={null}
           onLoadSuccess={(p) => {
             // Höhe sofort aus dem Seitenverhältnis ableiten (vor dem Canvas-Paint)
             // → kein Springen der Overlays von der 8px-Untergrenze.
@@ -1045,7 +1080,7 @@ function PageLayer({
           // text" hinter den editierbaren Overlays). In der read-only-Ansicht
           // hingegen einbacken, damit Feldwerte sichtbar bleiben.
           renderForms={editFormFields}
-        />
+        />}
 
         {/* Echte Formular-Textfelder — in-place editierbar; jedes Widget eines
             Feldes wird gezeigt (mehrere teilen denselben Wert, wie in Acrobat). */}

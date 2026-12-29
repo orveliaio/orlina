@@ -28,7 +28,7 @@ export function RenameBoardForm({
     <form ref={formRef} action={action} noValidate className="space-y-3">
       <div>
         <label className="block"><span className="label">Name</span>
-        <input name="name" defaultValue={name} className="input" required /></label>
+        <input name="name" defaultValue={name} className="input" maxLength={120} required /></label>
       </div>
       <div>
         <label className="block"><span className="label">Beschreibung</span>
@@ -44,7 +44,7 @@ export function RenameBoardForm({
         <button type="submit" disabled={pending} className="btn-primary">
           {"Speichern"}
         </button>
-        {state.error && <span className="text-sm text-red-600">{state.error}</span>}
+        {state.error && <span role="alert" className="text-sm text-red-600">{state.error}</span>}
         {state.success && (
           <span className="text-sm text-green-600">{state.success}</span>
         )}

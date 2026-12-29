@@ -39,7 +39,7 @@ export function Stepper({ steps, current, label, tone = "brand" }: { steps: Step
         const active = index === current && !done;
         return (
           <Fragment key={`${step.label}-${index}`}>
-            <li className="flex items-start gap-3 sm:min-w-0 sm:flex-1 sm:flex-col sm:items-center sm:gap-2 sm:text-center" aria-current={active ? "step" : undefined}>
+            <li className="flex items-start gap-3 sm:min-w-0 sm:flex-[6] sm:flex-col sm:items-center sm:gap-2 sm:text-center" aria-current={active ? "step" : undefined}>
               <span
                 className={clsx(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
@@ -48,13 +48,13 @@ export function Stepper({ steps, current, label, tone = "brand" }: { steps: Step
               >
                 {done ? <Icon icon={Check} size={14} /> : index + 1}
               </span>
-              <span className="min-w-0 sm:px-1">
-                <span className={clsx("block text-small font-medium", done || active ? "text-primary" : "text-muted")}>{step.label}</span>
-                {step.detail && <span className="mt-0.5 block text-xs text-muted">{step.detail}</span>}
+              <span className="min-w-0 max-w-full">
+                <span className={clsx("block hyphens-auto text-small font-medium", done || active ? "text-primary" : "text-muted")}>{step.label}</span>
+                {step.detail && <span className="mt-0.5 block text-xs text-muted [overflow-wrap:anywhere]">{step.detail}</span>}
               </span>
             </li>
             {index < steps.length - 1 && (
-              <li aria-hidden className={clsx("ml-3 h-4 w-0.5 rounded-full sm:ml-0 sm:mt-3 sm:h-0.5 sm:w-auto sm:min-w-4 sm:flex-1", done && isDone(steps[index + 1], index + 1) ? fill : "bg-neutral-200")} />
+              <li aria-hidden className={clsx("ml-3 h-4 w-0.5 rounded-full sm:ml-0 sm:mt-3 sm:h-0.5 sm:w-auto sm:min-w-2 sm:flex-1", done && isDone(steps[index + 1], index + 1) ? fill : "bg-neutral-200")} />
             )}
           </Fragment>
         );

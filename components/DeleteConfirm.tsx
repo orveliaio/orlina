@@ -66,7 +66,7 @@ export function DeleteConfirm({
         (compact ? (
           <ConfirmInput
             matched={armed}
-            className="w-44"
+            className="w-52 sm:w-44"
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={`${word} eingeben`}

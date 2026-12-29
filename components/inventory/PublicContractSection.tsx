@@ -104,7 +104,7 @@ export function PublicContractSection({
               Hochladen
             </SubmitButton>
           </div>
-          {state.error && <p className="text-xs text-danger-700">{state.error}</p>}
+          {state.error && <p role="alert" className="text-xs text-danger-700">{state.error}</p>}
           {state.ok && (
             <p className="text-xs text-emerald-600">Hochgeladen — danke!</p>
           )}
@@ -151,7 +151,7 @@ export function PublicContractSection({
             </p>
           )}
           {submitState.error && (
-            <p className="text-xs text-danger-700">{submitState.error}</p>
+            <p role="alert" className="text-xs text-danger-700">{submitState.error}</p>
           )}
         </form>
       )}

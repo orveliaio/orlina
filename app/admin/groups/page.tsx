@@ -8,6 +8,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { groups, userGroups } from "@/lib/db/schema";
 import { CreateGroupForm } from "@/components/admin/CreateGroupForm";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
@@ -28,7 +29,7 @@ export default async function GroupsPage() {
     .from(groups)
     .leftJoin(userGroups, trashAnd(activeRows.userGroups, eq(userGroups.groupId, groups.id))).where(activeRows.groups)
     .groupBy(groups.id)
-    .orderBy(groups.name);
+    .orderBy(byText(groups.name));
 
   return (
     <div className="space-y-6">

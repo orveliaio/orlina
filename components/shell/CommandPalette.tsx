@@ -16,9 +16,6 @@ function normalize(value: string) {
   return value.toLocaleLowerCase("de-DE").normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Erst im Browser bekannt; danach gemerkt, damit der Hinweis beim Bereichswechsel nicht umspringt. */
-let onMac = false;
-
 /** Opens the single palette instance from elsewhere (mobile header). */
 export const OPEN_SEARCH_EVENT = "orlina:open-search";
 
@@ -26,18 +23,15 @@ export const OPEN_SEARCH_EVENT = "orlina:open-search";
  * Quick navigation (⌘K / Strg K). Searches only navigation targets already
  * loaded for the current user; no card search and no extra endpoint.
  */
-export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
+export function CommandPalette({ entries, mac }: { entries: PaletteEntry[]; mac: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [mac, setMac] = useState(onMac);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
-    onMac = /Mac|iPhone|iPad/.test(navigator.platform);
-    setMac(onMac);
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();

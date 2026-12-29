@@ -6,6 +6,7 @@
 // Daten, Positionen mit genehmigten Beträgen und Haushaltstitel je Position,
 // Antragsbescheid (docs/ANTRAGSPORTAL_PLAN.md). Die Fassungen stehen in der
 // Seitenspalte (ApplicationVersions).
+import { counted } from "@/lib/plural";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -13,7 +14,7 @@ import { ArrowLeftRight, ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Fi
 import { Callout } from "@/components/ui/Callout";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
-import { callAction } from "@/components/callAction";
+import { actionErrorText, callAction } from "@/components/callAction";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Modal } from "@/components/Modal";
 import { ConfirmFooter, ConfirmLead } from "@/components/ui/ConfirmParts";
@@ -203,7 +204,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
       const result = await saveBudgetPlanAction(props.cardId, savedRevision, payload(), { confirmAccountChange: true, explicitItems: true, ...(correction ? { correction } : {}) });
       if (result.error) { setPlanMessage({ text: result.error, error: true }); return; }
       if (result.revision != null) { setSavedRevision(result.revision); setDirty(false); setCorrecting(false); setReview(false); setReason(""); setConfirmation(""); setPlanMessage({ text: correction ? "Korrektureintrag gespeichert." : "Einplanung gespeichert.", error: false }); router.refresh(); }
-    } catch { setPlanMessage({ text: "Speichern fehlgeschlagen. Dein Entwurf bleibt erhalten.", error: true }); }
+    } catch (error) { setPlanMessage({ text: actionErrorText(error, "Speichern fehlgeschlagen. Dein Entwurf bleibt erhalten."), error: true }); }
     finally { inFlight.current = false; setSaving(false); }
   }
   function previewCorrection() {
@@ -288,7 +289,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
           </div>
           <div className="col-start-2 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 sm:contents">
             <span className="whitespace-nowrap pt-1.5 text-sm tabular-nums text-secondary sm:text-right"><span className="text-xs text-muted sm:hidden">Beantragt </span>{formatCents(item.requestedCents)}</span>
-            <div className="w-32 shrink-0 sm:w-auto">{editable ? <ApprovedInput cardId={props.cardId} item={item} disabled={pending} onSaved={(next, cents) => { setTotals(next); setItems((list) => list.map((entry) => entry.id === item.id ? { ...entry, approvedCents: cents } : entry)); }} /> : <p className="pt-1.5 text-right text-sm font-medium tabular-nums text-primary"><span className="text-xs font-normal text-muted sm:hidden">Genehmigt </span>{item.approvedCents == null ? "offen" : formatCents(item.approvedCents)}</p>}</div>
+            <div className={editable ? "w-32 shrink-0 sm:w-auto" : "shrink-0"}>{editable ? <ApprovedInput cardId={props.cardId} item={item} disabled={pending} onSaved={(next, cents) => { setTotals(next); setItems((list) => list.map((entry) => entry.id === item.id ? { ...entry, approvedCents: cents } : entry)); }} /> : <p className="whitespace-nowrap pt-1.5 text-right text-sm font-medium tabular-nums text-primary"><span className="text-xs font-normal text-muted sm:hidden">Genehmigt </span>{item.approvedCents == null ? "offen" : formatCents(item.approvedCents)}</p>}</div>
           </div>
           <div className="col-start-2 min-w-0 sm:col-span-3">{planning(item, index)}</div>
         </li>)}</ol>
@@ -301,7 +302,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
           <div className={`${amountGrid} pt-1 text-secondary`}><dt className="col-span-2 sm:col-span-2">Eingeplant{titleCount > 1 ? ` (${titleCount} Haushaltstitel)` : ""}</dt><dd className={`col-start-2 tabular-nums sm:col-span-2 sm:col-start-auto sm:text-right ${plannedTotal !== totals.total.approved ? "font-semibold text-red-700" : ""}`}>{formatCents(plannedTotal)}{plannedTotal !== totals.total.approved ? " – weicht vom genehmigten Betrag ab" : ""}</dd></div>
         </dl>
       </div>
-      <p className="text-xs text-muted">Genehmigte Beträge: leer = noch nicht entschieden, 0 € = nicht genehmigt; sie werden beim Verlassen des Feldes gespeichert.{totals.undecided > 0 ? ` Noch offen: ${totals.undecided} Position(en).` : ""}{unplanned > 0 ? ` Ohne Haushaltstitel: ${unplanned} Position(en).` : ""}</p>
+      <p className="text-xs text-muted">Genehmigte Beträge: leer = noch nicht entschieden, 0 € = nicht genehmigt; sie werden beim Verlassen des Feldes gespeichert.{totals.undecided > 0 ? ` Noch offen: ${counted(totals.undecided, "Position", "Positionen")}.` : ""}{unplanned > 0 ? ` Ohne Haushaltstitel: ${counted(unplanned, "Position", "Positionen")}.` : ""}</p>
 
       {flat.length > 0 && <div className="space-y-2 rounded-xl border border-dashed border-subtle p-4">
         <h4 className="text-sm font-semibold text-primary">Bisherige Einplanung ohne Positionsbezug</h4>

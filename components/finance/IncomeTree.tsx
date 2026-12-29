@@ -37,7 +37,7 @@ export function IncomeTree({ income }: { income: IncomeView | null }) {
     <section className="card min-w-0 overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-4 py-3"><h3 className="text-base font-semibold text-success-700">Einnahmen</h3><span className="font-semibold tabular-nums text-primary">{formatCents(received)} von {formatCents(planned)}</span></div>
       {view.rows.length === 0 && view.unmatched.length === 0 ? <p className="border-t border-subtle px-4 py-4 text-small text-muted">Der Haushaltsplan enthält noch keine Einnahmetitel, und es sind keine Einnahmen gebucht.</p> : <div className="overflow-x-auto border-t border-subtle">
-        <table className="w-full min-w-[40rem] border-collapse text-left text-sm">
+        <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
           <thead className="border-b border-default bg-sunken/60 text-xs font-medium text-secondary"><tr>
             <th scope="col" className="px-4 py-2.5 font-medium">Einnahmetitel / Bezeichnung</th>
             <th scope="col" className="w-px whitespace-nowrap px-4 py-2.5 text-right font-medium">Geplant</th>

@@ -43,6 +43,8 @@ export function UserTypeahead({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<U[]>([]);
   const [open, setOpen] = useState(false);
+  // „ändern“ öffnet nur die Suche. Die bisherige Person bleibt eingetragen, bis eine andere gewählt ist.
+  const [replacing, setReplacing] = useState(false);
   // Per Pfeiltasten hervorgehobener Treffer.
   const [active, setActive] = useState(0);
   const activeRef = useRef<HTMLButtonElement>(null);
@@ -52,8 +54,10 @@ export function UserTypeahead({
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node))
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
+        setReplacing(false);
+      }
     };
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
@@ -67,6 +71,7 @@ export function UserTypeahead({
   function pick(u: U) {
     choose(u);
     setOpen(false);
+    setReplacing(false);
     setQuery("");
   }
 
@@ -86,8 +91,9 @@ export function UserTypeahead({
       }
     } else if (e.key === "Escape" && open) {
       // Mit sichtbarer Trefferliste schließt Escape nur sie, nicht den Dialog darum.
-      if (results.length) e.preventDefault();
+      if (results.length || replacing) e.preventDefault();
       setOpen(false);
+      setReplacing(false);
     }
   }
 
@@ -123,35 +129,48 @@ export function UserTypeahead({
   return (
     <div ref={rootRef} className="relative">
       {name && <input type="hidden" name={name} value={selected?.id ?? ""} />}
-      {selected ? (
+      {selected && !replacing ? (
         <div className="flex min-h-9 items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded bg-brand-50 px-2 py-1 text-sm text-brand-700">
+          <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere] rounded bg-brand-50 px-2 py-1 text-sm text-brand-700">
             <Avatar username={label(selected)} src={avatarSrc(selected)} size={20} />
             {label(selected)}
           </span>
           <button
             type="button"
             onClick={() => {
-              choose(null);
+              setQuery("");
+              setReplacing(true);
               setOpen(true);
             }}
             className="text-xs text-muted hover:text-secondary disabled:hidden"
           >
             ändern
           </button>
+          <button
+            type="button"
+            onClick={() => choose(null)}
+            className="text-xs text-muted hover:text-secondary disabled:hidden"
+          >
+            entfernen
+          </button>
         </div>
       ) : (
         <>
           <input
             aria-label={ariaLabel}
+            autoFocus={replacing}
             className="input disabled:placeholder:text-transparent"
-            placeholder="Tippen zum Suchen…"
+            placeholder={selected ? `Bisher ${label(selected)}, tippen zum Suchen…` : "Tippen zum Suchen…"}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
+            onBlur={(e) => {
+              // Mit Tab verlassen: Es bleibt bei der bisherigen Person.
+              if (!rootRef.current?.contains(e.relatedTarget)) setReplacing(false);
+            }}
             onKeyDown={handleKey}
           />
           {open && results.length > 0 && (
@@ -165,6 +184,8 @@ export function UserTypeahead({
                       "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm" +
                       (idx === active ? " bg-brand-50" : " hover:bg-sunken")
                     }
+                    // Safari gibt Schaltflächen beim Klicken keinen Fokus: Ohne das schlösse onBlur die Liste vor dem Klick.
+                    onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setActive(idx)}
                     onClick={() => pick(u)}
                   >

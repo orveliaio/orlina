@@ -4,6 +4,7 @@
 // Verbindliche Einreichung eines Entwurfs (docs/ANTRAGSPORTAL_PLAN.md, Phasen 5 und 8):
 // neuer Antrag, neue Fassung (Änderung) oder neuer Antrag mit Rückzug des alten
 // (Neu stellen). Dateien werden vor der Transaktion geschrieben, das PDF nach dem Commit.
+import { counted } from "@/lib/plural";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { and, eq, max, sql } from "drizzle-orm";
@@ -22,7 +23,7 @@ import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, PUBLIC_
 import { applyTriggerAssignments } from "@/lib/trigger-assignments";
 import { amendmentStatusIds, applicationRoleIssues, loadRoleStatuses } from "@/lib/application-board-roles";
 import { DraftError, closeDraftTx, removeDraftStudentCard, requireDraft, submittedApplication } from "@/lib/application-portal/drafts";
-import { MAX_VERSIONS, blockingIssues, declarationParagraphs, normalizeDraft, sanitizeDraftForSubmission, totals, type DraftData } from "@/lib/application-portal/model";
+import { MAX_VERSIONS, blockingIssues, declarationParagraphs, normalizeDraft, sanitizeDraftForSubmission, totals, withoutHiddenOffers, type DraftData } from "@/lib/application-portal/model";
 import { getApplicationSettings, listPortalLocations, type PortalLocation } from "@/lib/application-portal/settings";
 import { processApplicationPdf } from "@/lib/application-portal/jobs";
 import { renderApplicationPdf } from "@/lib/application-portal/pdf";
@@ -47,6 +48,7 @@ export type DraftState = {
   location: PortalLocation | null;
   locations: PortalLocation[];
   issues: ReturnType<typeof blockingIssues>;
+  thresholdCents: number;
   hash: string;
 };
 
@@ -62,8 +64,9 @@ export async function draftState(token: string): Promise<DraftState> {
     locations = source ? locations.filter((row) => row.boardId === source.boardId) : [];
   }
   const location = locations.find((row) => row.id === draft.locationId) ?? null;
-  const issues = blockingIssues(data, { hasStudentCard: !!draft.studentCardPath, locationValid: !!location, thresholdCents: location?.thresholdCents ?? 3000 });
-  return { draft, data, location, locations, issues, hash: draftDataHash(data, draft.locationId, draft.studentCardSha256) };
+  const thresholdCents = location?.thresholdCents ?? 3000;
+  const issues = blockingIssues(data, { hasStudentCard: !!draft.studentCardPath, locationValid: !!location, thresholdCents });
+  return { draft, data, location, locations, issues, thresholdCents, hash: draftDataHash(data, draft.locationId, draft.studentCardSha256) };
 }
 
 /** Vorschau des Antrags-PDFs (Wasserzeichen „Entwurf“), nur bei vollständigem Entwurf. */
@@ -71,7 +74,7 @@ export async function previewDraftPdf(token: string): Promise<Uint8Array> {
   const state = await draftState(token);
   if (state.issues.length) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
   const settings = await getApplicationSettings();
-  const data = sanitizeDraftForSubmission(state.data), hasReceipts = data.items.some((item) => !item.invoice);
+  const data = withoutHiddenOffers(sanitizeDraftForSubmission(state.data), state.thresholdCents), hasReceipts = data.items.some((item) => !item.invoice);
   // Eine Änderung trägt schon in der Vorschau Antragsnummer und Fassung des eingereichten PDFs.
   const amended = state.draft.mode === "amendment" ? state.draft.sourceCardId : null;
   const [card] = amended != null ? await db.select({ number: cards.number }).from(cards).where(eq(cards.id, amended)) : [];
@@ -130,7 +133,7 @@ async function carryOverItemPlanTx(tx: Tx, cardId: number, oldItems: Application
   const next = carryOverAllocations(plan.allocations, oldItems, newItems);
   await tx.update(cardBudgetPlans).set({ allocations: next, revision: plan.revision + 1 }).where(eq(cardBudgetPlans.cardId, cardId));
   const carried = next.filter((row) => row.itemId != null).length, dropped = plan.allocations.filter((row) => row.itemId != null).length - carried;
-  await tx.insert(cardActivity).values({ cardId, userId: null, type: "budget_plan", detail: `Haushaltstitel-Einplanung an neue Fassung angepasst: ${carried} Position(en) übernommen${dropped ? `, ${dropped} entfallen (Position nicht mehr enthalten oder geändert)` : ""}.` });
+  await tx.insert(cardActivity).values({ cardId, userId: null, type: "budget_plan", detail: `Haushaltstitel-Einplanung an neue Fassung angepasst: ${counted(carried, "Position", "Positionen")} übernommen${dropped ? `, ${dropped} entfallen (Position nicht mehr enthalten oder geändert)` : ""}.` });
 }
 
 async function lockedRoutingTx(tx: Tx, location: PortalLocation): Promise<{ board: Board; statusId: number }> {
@@ -184,7 +187,7 @@ export async function submitDraft(token: string, input: SubmitInput, afterCommit
   if (submitted) return submitted;
   const state = await draftState(token);
   const { draft, location } = state;
-  const data = sanitizeDraftForSubmission(state.data);
+  const data = withoutHiddenOffers(sanitizeDraftForSubmission(state.data), state.thresholdCents);
   if (!input.accepted) throw new SubmissionError("Bitte bestätige die Richtigkeit deiner Angaben.");
   if (draft.revision !== input.revision || state.hash !== input.dataHash) throw new SubmissionError("Deine Angaben haben sich seit der Prüfung geändert. Bitte prüfe den Antrag erneut.");
   if (state.issues.length || !location || !data.event.title || !data.applicant.name) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
@@ -321,6 +324,16 @@ export async function amendmentGateTx(tx: Pick<typeof db, "select">, card: Pick<
   const [count] = await tx.select({ value: sql<number>`count(*)::int` }).from(applicationVersions).where(eq(applicationVersions.cardId, card.id));
   if ((count?.value ?? 0) >= MAX_VERSIONS) return { allowed: false, reason: `Ein Antrag kann höchstens ${MAX_VERSIONS} Fassungen haben. Bitte zieh ihn zurück und stelle einen neuen Antrag.` };
   return { allowed: true };
+}
+
+/**
+ * Wie `amendmentGateTx`, zusätzlich mit erreichbarem Ziel: Eine neue Fassung braucht einen Standort des bisherigen
+ * Boards. Fehlt er (Jahreswechsel, Standort oder Formular abgeschaltet), endete der Entwurf in einer Sackgasse.
+ */
+export async function amendmentGate(card: Parameters<typeof amendmentGateTx>[1], board: Board | undefined, available?: PortalLocation[]): ReturnType<typeof amendmentGateTx> {
+  const gate = await amendmentGateTx(db, card, board);
+  if (!gate.allowed || (available ?? await listPortalLocations()).some((row) => row.boardId === card.boardId)) return gate;
+  return { allowed: false, reason: "Das Gremium nimmt für diesen Antrag gerade keine neuen Fassungen über das Antragsportal an. Bitte wende dich an das Gremium." };
 }
 
 export { DraftError };

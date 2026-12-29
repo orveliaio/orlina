@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { PlanItemRow } from "@/components/finance/PlanItemRow";
 import { SubmitButton } from "@/components/SubmitButton";
 import { centsToInput, formatCents } from "@/lib/money";
@@ -45,9 +46,9 @@ export function PlanTitleCard({
           deleteAction={deleteAction(k.id)}
         />
       ))}
-      <form action={addDavonAction} className="ml-4 sm:ml-6">
+      <ActionForm action={addDavonAction} className="ml-4 sm:ml-6">
         <SubmitButton className="btn-ghost">+ davon-Position</SubmitButton>
-      </form>
+      </ActionForm>
     </div>
   );
 }

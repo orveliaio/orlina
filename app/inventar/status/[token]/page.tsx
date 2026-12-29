@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { Icon } from "@/components/ui/Icon";
 import { Check } from "lucide-react";
 import { notFound } from "next/navigation";
@@ -87,7 +88,7 @@ export default async function InventoryRequestStatusPage({
   const provided = loanDocs
     .filter(
       (d) =>
-        d.uploadedBy != null &&
+        !d.fromBorrower &&
         (d.kind === "loan_contract" || d.kind === "loan_request"),
     )
     .map((d) => ({
@@ -97,7 +98,7 @@ export default async function InventoryRequestStatusPage({
       mime: d.mime,
     }));
   const signed = loanDocs
-    .filter((d) => d.uploadedBy == null && d.kind === "loan_contract")
+    .filter((d) => d.fromBorrower && d.kind === "loan_contract")
     .map((d) => ({ id: d.id, filename: d.filename, mime: d.mime }));
 
   const s = STATUS[loan.status] ?? STATUS.requested;
@@ -265,7 +266,7 @@ export default async function InventoryRequestStatusPage({
         </dl>
 
         {pending && (
-          <form
+          <ActionForm
             action={withdrawRequestAction.bind(null, token)}
             className="border-t border-slate-100 pt-4"
           >
@@ -275,7 +276,7 @@ export default async function InventoryRequestStatusPage({
             >
               Anfrage zurückziehen
             </button>
-          </form>
+          </ActionForm>
         )}
       </div>
 

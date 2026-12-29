@@ -5,6 +5,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, eq, gte } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   inventoryBoards,
   inventoryItems,
@@ -54,14 +55,18 @@ export type OverviewItem = {
   serialNumber: string | null;
   name: string;
   condition: string;
+  quantity: number;
+  /** Einzelpreis in Cent. */
   price: number | null;
+  /** Einzelpreis × Stückzahl. */
+  value: number | null;
   purchaseDate: string | null;
   vendor: string | null;
 };
 
 /**
  * Alle Artikel (einzeln, ohne Summe zwischendrin) aus den einbezogenen Boards
- * mit Preis ≥ Mindestpreis. Für das Anlagenverzeichnis (gesetzliche Nachweise).
+ * mit Einzelpreis ≥ Mindestpreis; der Gesamtwert berücksichtigt die Stückzahl. Für das Anlagenverzeichnis (gesetzliche Nachweise).
  */
 export async function getOverviewItems(): Promise<{
   items: OverviewItem[];
@@ -78,6 +83,7 @@ export async function getOverviewItems(): Promise<{
       serialNumber: inventoryItems.serialNumber,
       name: inventoryItems.name,
       condition: inventoryItems.condition,
+      quantity: inventoryItems.quantity,
       price: inventoryItems.price,
       purchaseDate: inventoryItems.purchaseDate,
       vendor: inventoryItems.vendor,
@@ -93,8 +99,8 @@ export async function getOverviewItems(): Promise<{
         gte(inventoryItems.price, minPrice),
       )),
     )
-    .orderBy(asc(inventoryBoards.name), asc(inventoryItems.name));
+    .orderBy(asc(byText(inventoryBoards.name)), asc(byText(inventoryItems.name)));
 
-  const total = rows.reduce((s, r) => s + (r.price ?? 0), 0);
-  return { items: rows, total, minPrice };
+  const items = rows.map((r) => ({ ...r, value: r.price == null ? null : r.price * r.quantity }));
+  return { items, total: items.reduce((s, r) => s + (r.value ?? 0), 0), minPrice };
 }

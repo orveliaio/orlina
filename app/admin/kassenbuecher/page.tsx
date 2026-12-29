@@ -4,6 +4,7 @@
 import { isYearBound } from "@/lib/fiscal-years";
 import { isAccountYearArchived } from "@/lib/archive-access";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { cashbooks } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
@@ -17,7 +18,7 @@ export default async function AdminCashbooksPage() {
   const readable = await accessibleCashbooks(user);
   const books = [];
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
-  for (const book of await db.select().from(cashbooks).where(activeRows.cashbooks).orderBy(cashbooks.name)) if (!(await isAccountYearArchived(book.accountId, book.year))) books.push({ ...book, yearBound: await isYearBound(book.accountId, book.year) });
+  for (const book of await db.select().from(cashbooks).where(activeRows.cashbooks).orderBy(byText(cashbooks.name))) if (!(await isAccountYearArchived(book.accountId, book.year))) books.push({ ...book, yearBound: await isYearBound(book.accountId, book.year) });
 
   return (
     <div className="max-w-6xl space-y-6">

@@ -4,7 +4,7 @@ import { reportErrorMessage } from "@/lib/reports/errors";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { validatePlannedBudgetTitles } from "./budget-title-catalog";
-import { cardPlanYear } from "./finance-accounts";
+import { cardPlanYear, closedAccountYear } from "./finance-accounts";
 import { yearAccountIds } from "./fiscal-years";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -56,7 +56,12 @@ export async function writeBudgetPlan(user: User, cardId: number, revision: numb
     // Inhaltlicher Vergleich (gespeichertes JSONB ordnet Schlüssel anders als die Eingabe).
     const signature = (rows:BudgetPlanAllocation[]) => JSON.stringify(rows.map(row=>[row.amount,row.budgetTitle,row.accountId ?? null,row.itemId ?? null,row.davonId ?? null]));
     if (signature(allocations)===signature(before)) throw new BudgetPlanError("Bitte mindestens einen Betrag, ein Konto oder einen Haushaltstitel ändern.");
-    try { await validatePlannedBudgetTitles(tx, allocations, before, await cardPlanYear(cardId, tx)); }
+    const planYear = await cardPlanYear(cardId, tx);
+    // Abgeschlossene Haushaltsjahre: Boards ohne Haushaltsjahr könnten sonst nachträglich in deren Finanzübersicht einplanen.
+    const touched = [...new Set([...before, ...allocations].flatMap(row => row.accountId ? [row.accountId] : []))]
+      .filter(accountId => signature(before.filter(row => row.accountId === accountId)) !== signature(allocations.filter(row => row.accountId === accountId)));
+    if (await closedAccountYear(touched, planYear, tx)) throw new BudgetPlanError(`Das Haushaltsjahr ${planYear} ist für dieses Konto abgeschlossen. Bitte das Antragsboard zuerst einem offenen Haushaltsjahr zuordnen.`);
+    try { await validatePlannedBudgetTitles(tx, allocations, before, planYear); }
     catch (error) { throw new BudgetPlanError(reportErrorMessage(error, "Bitte den Haushaltstitel prüfen.", "budget-plan-titles")); }
     const nextRevision = revision + 1;
     if (card.lockedAt) await tx.insert(cardBudgetPlanCorrections).values({cardId,revision:nextRevision,beforeAllocations:before,afterAllocations:allocations,reason,userId:user.id});

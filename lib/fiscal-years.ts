@@ -10,9 +10,10 @@ import { systemUserId } from "@/lib/system-user";
 import { activeRows } from "@/lib/trash-visibility";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   accounts, applicationPdfJobs, applicationVersions, archiveAccess, boardAccounts, boardInstructionForms, boardOwners, boardStatuses, boards, cardActivity, cards, cashbookAccess, cashbookActivity,
-  cashbookArchiveJobs, cashbookDocumentJobs, cashbookEntries, cashbooks, financeBoards, fiscalYearAccounts,
+  cashbookArchive, cashbookArchiveJobs, cashbookDocumentJobs, cashbookEntries, cashbooks, financeBoards, fiscalYearAccounts,
   financeBoardOwners, financePlanItems, fiscalYears, groups, nextcloudArchiveJobs, trashEntries, users, type Board, type User,
 } from "@/lib/db/schema";
 import { isAccountYearArchived } from "@/lib/archive-access";
@@ -63,14 +64,14 @@ export async function fiscalYearOverview(id: number, reader: Reader = db): Promi
   if (!year) return null;
   const accountRows = await reader.select({ accountId: accounts.id, accountName: accounts.name }).from(fiscalYearAccounts)
     .innerJoin(accounts, eq(accounts.id, fiscalYearAccounts.accountId))
-    .where(eq(fiscalYearAccounts.fiscalYearId, id)).orderBy(asc(accounts.position), asc(accounts.name));
+    .where(eq(fiscalYearAccounts.fiscalYearId, id)).orderBy(asc(accounts.position), asc(byText(accounts.name)));
   const ids = accountRows.map(row => row.accountId);
   const books = ids.length ? await reader.select({ id: cashbooks.id, name: cashbooks.name, closedAt: cashbooks.closedAt, accountId: cashbooks.accountId })
     .from(cashbooks).where(and(activeRows.cashbooks, inArray(cashbooks.accountId, ids), eq(cashbooks.year, year.year))) : [];
   const finances = ids.length ? await reader.select({ id: financeBoards.id, name: financeBoards.name, closedAt: financeBoards.closedAt, accountId: financeBoards.accountId })
     .from(financeBoards).where(and(activeRows.financeBoards, inArray(financeBoards.accountId, ids), eq(financeBoards.year, year.year))) : [];
   const yearBoards = await reader.select({ id: boards.id, name: boards.name, closedAt: boards.closedAt, completedStatusId: boards.completedStatusId })
-    .from(boards).where(and(activeRows.boards, eq(boards.fiscalYearId, id))).orderBy(asc(boards.name));
+    .from(boards).where(and(activeRows.boards, eq(boards.fiscalYearId, id))).orderBy(asc(byText(boards.name)));
   const pick = (rows: { id: number; name: string; closedAt: Date | null; accountId: number | null }[], accountId: number) => {
     const row = rows.find(item => item.accountId === accountId);
     return row ? { id: row.id, name: row.name, closedAt: row.closedAt } : null;
@@ -555,7 +556,10 @@ export async function closeCashbook(user: User, cashbookId: number, confirmation
       if (documents.length) problems.push("Buchungsbelege werden noch erzeugt. Bitte kurz warten.");
     }
     const archive = await tx.select({ id: cashbookArchiveJobs.entryId }).from(cashbookArchiveJobs).where(and(eq(cashbookArchiveJobs.cashbookId, book.id), isNull(cashbookArchiveJobs.archivedAt))).limit(1);
-    if (archive.length) problems.push("Nextcloud-Archivierungen dieses Kassenbuchs sind noch nicht abgeschlossen.");
+    if (archive.length) {
+      const [settings] = await tx.select({ enabled: cashbookArchive.enabled }).from(cashbookArchive).where(eq(cashbookArchive.cashbookId, book.id));
+      problems.push(settings?.enabled ? "Nextcloud-Archivierungen dieses Kassenbuchs sind noch nicht abgeschlossen." : "Nextcloud-Archivierungen dieses Kassenbuchs stehen noch aus, die Archivierung ist aber ausgeschaltet. Bitte in den Kassenbuch-Einstellungen wieder einschalten, bis alle übertragen sind.");
+    }
     if (problems.length) throw new FiscalYearError(`Das Kassenbuch kann noch nicht gesperrt werden:\n${problems.join("\n")}`);
     await cashbookActivityEntry(tx, user, book.id, null, "closed", { comment: `Kassenbuch für das Haushaltsjahr ${book.year} gesperrt.` });
     await tx.update(cashbooks).set({ closedAt: new Date(), closedBy: user.id }).where(eq(cashbooks.id, book.id));
@@ -593,6 +597,8 @@ export async function closeFinanceBoard(user: User, financeBoardId: number, conf
     const openBooks = accountIds.length ? await tx.select({ name: cashbooks.name }).from(cashbooks).where(and(activeRows.cashbooks, inArray(cashbooks.accountId, accountIds), eq(cashbooks.year, year.year), isNull(cashbooks.closedAt))) : [];
     const problems: string[] = [];
     if (openBooks.length) problems.push(`Zuerst alle Kassenbücher des Jahres sperren: ${openBooks.map(row => row.name).join(", ")}.`);
+    const booked = new Set((accountIds.length ? await tx.select({ accountId: cashbooks.accountId }).from(cashbooks).where(and(activeRows.cashbooks, inArray(cashbooks.accountId, accountIds), eq(cashbooks.year, year.year))) : []).map(row => row.accountId));
+    if (accountIds.some(id => !booked.has(id))) problems.push("Mindestens ein Konto des Jahres hat kein Kassenbuch. Bitte Konto und Jahr des betreffenden Kassenbuchs in dessen Einstellungen wieder zuordnen.");
     if (data.cashbookUnreadable) problems.push("Das zugehörige Kassenbuch liegt im Papierkorb oder ist für den Eigentümer der Finanzübersicht nicht lesbar. Ohne seine Buchungen wären die Summen falsch.");
     if (differences.length) problems.push(`Live- und tatsächliche Ausgaben weichen noch ab, es gibt also offene Einplanungen oder Fehler:\n${differences.map(row => `HT ${row.title}: live ${formatCents(row.live)}, tatsächlich ${formatCents(row.actual)}`).join("\n")}`);
     if (problems.length) throw new FiscalYearError(`Die Finanzübersicht kann noch nicht gesperrt werden:\n${problems.join("\n")}`);
@@ -611,6 +617,8 @@ export async function archiveFiscalYear(user: User, yearId: number, confirmation
       ...overview.boards.filter(row => !row.closedAt).map(row => `Antragsboard „${row.name}“`),
       ...overview.accounts.flatMap(row => [row.cashbook && !row.cashbook.closedAt ? `Kassenbuch „${row.cashbook.name}“` : null, row.financeBoard && !row.financeBoard.closedAt ? `Finanzübersicht „${row.financeBoard.name}“` : null]).filter((value): value is string => !!value),
     ];
+    const incomplete = overview.accounts.filter(row => !row.cashbook || !row.financeBoard).map(row => `„${row.accountName}“ (${[!row.cashbook && "Kassenbuch", !row.financeBoard && "Finanzübersicht"].filter(Boolean).join(" und ")} fehlt)`);
+    if (incomplete.length) throw new FiscalYearError(`Das Jahr ist unvollständig: ${incomplete.join(", ")}. Bitte Konto und Jahr des betreffenden Kassenbuchs in dessen Einstellungen wieder zuordnen.`);
     if (open.length) throw new FiscalYearError(`Das Jahr kann erst archiviert werden, wenn alles gesperrt ist. Noch offen: ${open.join(", ")}.`);
     await tx.update(fiscalYears).set({ archivedAt: new Date(), archivedBy: user.id }).where(eq(fiscalYears.id, yearId));
   });

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import Link from "next/link";
 import { asc, count, isNull } from "drizzle-orm";
 import { ArrowDown, ArrowUp, ChevronRight, ExternalLink } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { resolutionRegisterAccess, resolutionRegisters, resolutions } from "@/lib/db/schema";
 import { resolutionsPublic } from "@/lib/resolutions/access";
 import { formatResolutionNumber } from "@/lib/resolutions/numbering";
@@ -29,12 +31,12 @@ export default async function AdminResolutionsPage() {
     })
     .from(resolutionRegisters)
     .where(isNull(resolutionRegisters.deletedAt))
-    .orderBy(asc(resolutionRegisters.position), asc(resolutionRegisters.name));
+    .orderBy(asc(resolutionRegisters.position), asc(byText(resolutionRegisters.name)));
   const decisionCounts = new Map((await db.select({ id: resolutions.registerId, total: count() }).from(resolutions).where(isNull(resolutions.deletedAt)).groupBy(resolutions.registerId)).map((row) => [row.id, row.total]));
   const grants = new Map((await db.select({ id: resolutionRegisterAccess.registerId, total: count() }).from(resolutionRegisterAccess).groupBy(resolutionRegisterAccess.registerId)).map((row) => [row.id, row.total]));
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="max-w-3xl space-y-6">
       <div>
         <h2 className="text-lg font-semibold">Beschlussregister</h2>
         <p className="mt-1 text-sm text-secondary">Das Beschlussregister sammelt alle Beschlüsse in Unterregistern, etwa je Standort und für das Gesamtgremium. Unterregister, ihre Beschlussnummern und Freigaben richtest nur du als Admin hier ein. Berechtigte pflegen die Beschlüsse intern unter „Beschlussregister“.</p>
@@ -71,8 +73,8 @@ export default async function AdminResolutionsPage() {
             {registers.map((register, index) => (
               <li key={register.id} className="flex items-center gap-3 py-3">
                 <div className="flex shrink-0 flex-col">
-                  <form action={moveRegisterAction.bind(null, register.id, "up")}><button className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-primary disabled:opacity-30" disabled={index === 0} aria-label={`${register.name} nach oben`}><Icon icon={ArrowUp} size={14} /></button></form>
-                  <form action={moveRegisterAction.bind(null, register.id, "down")}><button className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-primary disabled:opacity-30" disabled={index === registers.length - 1} aria-label={`${register.name} nach unten`}><Icon icon={ArrowDown} size={14} /></button></form>
+                  <ActionForm action={moveRegisterAction.bind(null, register.id, "up")}><button className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-primary disabled:opacity-30" disabled={index === 0} aria-label={`${register.name} nach oben`}><Icon icon={ArrowUp} size={14} /></button></ActionForm>
+                  <ActionForm action={moveRegisterAction.bind(null, register.id, "down")}><button className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-primary disabled:opacity-30" disabled={index === registers.length - 1} aria-label={`${register.name} nach unten`}><Icon icon={ArrowDown} size={14} /></button></ActionForm>
                 </div>
                 <Link href={`/admin/beschlussregister/${register.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg px-2 py-1 hover:bg-surface-hover">
                   <span className="min-w-0">

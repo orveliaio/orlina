@@ -2,30 +2,33 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
+import { useServerSelection, useServerValue } from "@/components/useServerValue";
 import { useRetainedForm } from "@/components/useRetainedForm";
 import { saveBoardAccountsAction } from "@/app/intern/board/[id]/einstellungen/account-actions";
 
 type State = { error?: string; success?: string };
 
 /** Erlaubte Konten für Einplanungen und Standardkonto eines Antragsboards. */
-export function BoardAccountsForm({ boardId, accounts, allowedIds, defaultAccountId, yearScoped = false }: {
+export function BoardAccountsForm({ boardId, accounts, allowedIds, defaultAccountId, yearScoped = false, revision }: {
   boardId: number;
   /** Board gehört zu einem Haushaltsjahr: nur dessen Konten stehen zur Auswahl. */
   yearScoped?: boolean;
   accounts: { id: number; name: string }[];
   allowedIds: number[];
   defaultAccountId: number | null;
+  revision: string;
 }) {
   const [state, action, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => saveBoardAccountsAction(boardId, previous, form)), {});
   const formRef = useRetainedForm();
-  const [selected, setSelected] = useState(allowedIds);
-  const [defaultId, setDefaultId] = useState(defaultAccountId ? String(defaultAccountId) : "");
+  const [selected, setSelected] = useServerSelection(allowedIds);
+  const [defaultId, setDefaultId] = useServerValue(defaultAccountId ? String(defaultAccountId) : "");
   const defaultOptions = selected.length ? accounts.filter((a) => selected.includes(a.id)) : accounts;
   return (
     <form ref={formRef} noValidate action={action} className="space-y-4">
+      <input type="hidden" name="revision" value={revision} />
       <p className="text-sm text-slate-600">
         Auf Karten dieses Boards kann nur auf die ausgewählten Konten eingeplant werden. Die Anträge
         erscheinen in der Finanzübersicht des jeweiligen Kontos und Haushaltsjahres. Ohne Auswahl sind
@@ -37,7 +40,7 @@ export function BoardAccountsForm({ boardId, accounts, allowedIds, defaultAccoun
         <legend className="label">Konten für Einplanungen</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {accounts.map((account) => (
-            <label key={account.id} className="flex gap-2 rounded-lg bg-slate-50 p-3 text-sm">
+            <label key={account.id} className="flex gap-2 rounded-lg bg-slate-50 p-3 text-sm [overflow-wrap:anywhere]">
               <input
                 type="checkbox"
                 name="accountId"

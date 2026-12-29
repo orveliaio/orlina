@@ -32,7 +32,7 @@ export async function GET(
   if (!item) return new Response("Not found", { status: 404 });
   const board = await getInventoryBoardById(item.boardId);
   if (!board || !(await canAccessInventoryBoard(user, board))) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Not found", { status: 404 });
   }
 
   if (att.mime !== "application/pdf") {

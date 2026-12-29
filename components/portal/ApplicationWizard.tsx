@@ -4,6 +4,7 @@
 
 // Antragsassistent (docs/ANTRAGSPORTAL_PLAN.md, Abschnitt 2). Jede Änderung wird
 // automatisch gespeichert; die Seitenleiste springt direkt zu jedem Schritt.
+import { berlinDay } from "@/lib/dates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { unstable_rethrow, useRouter } from "next/navigation";
 import {
@@ -308,11 +309,19 @@ export function ApplicationWizard(props: WizardProps) {
   }, [session]);
 
   useEffect(() => {
-    if (!focusItemId.current) return;
-    const el = document.getElementById(`w-label-${focusItemId.current}`);
+    if (focusItemId.current == null) return;
+    const el = document.getElementById(focusItemId.current ? `w-label-${focusItemId.current}` : "w-add-item");
     focusItemId.current = null;
     el?.focus();
   }, [data.items.length]);
+
+  // Nach einem Schrittwechsel steht der Fokus im neuen Schritt statt auf einer entfernten Schaltfläche.
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    cardRef.current?.focus({ preventScroll: true });
+  }, [step]);
 
   // Änderungen gehen sofort in den Speicherpuffer, damit ein direkt folgendes Speichern
   // (z. B. „Bestätigen und weiter“) den neuen Stand schreibt und nichts verloren geht.
@@ -352,7 +361,7 @@ export function ApplicationWizard(props: WizardProps) {
       const rect = cardRef.current.getBoundingClientRect();
       if (rect.top < 16) {
         const targetTop = Math.max(0, window.scrollY + rect.top - 24);
-        window.scrollTo({ top: targetTop, behavior: "smooth" });
+        window.scrollTo({ top: targetTop, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       }
     }
   };
@@ -472,7 +481,7 @@ export function ApplicationWizard(props: WizardProps) {
   );
 
   const previewUrl = `/antrag/entwurf/${token}/vorschau?h=${hash}`;
-  const expiresFormatted = formatIsoDate(props.expiresAt);
+  const expiresFormatted = formatIsoDate(berlinDay(props.expiresAt));
   const showWelcomeLinkBanner = props.showLinkHint && !linkHintDismissed;
 
   const content = (() => {
@@ -577,6 +586,7 @@ export function ApplicationWizard(props: WizardProps) {
                 }}
                 options={locations.map((row) => ({ value: String(row.id), label: row.name }))}
               />
+              {!locations.length && <Callout tone="warning" className="mt-2" title="Gerade ist kein Standort verfügbar">Dein Entwurf bleibt gespeichert, lässt sich so aber nicht einreichen. Versuche es später erneut oder wende dich an das Gremium.</Callout>}
             </Field>
             {revealedSteps.has("person") && <StepIssues list={issues.person} />}
             {footerNav(nextOf("person"))}
@@ -666,7 +676,7 @@ export function ApplicationWizard(props: WizardProps) {
               <div className="rounded-xl border border-dashed border-strong bg-sunken/40 px-5 py-8 text-center">
                 <p className="text-sm font-medium text-primary">Noch keine Positionen eingetragen</p>
                 <p className="mt-1 text-xs text-muted">Lege für jeden Posten (z. B. Getränke, Snacks, Technik, Deko) eine eigene Position an.</p>
-                <button type="button" className="btn-primary mt-4" onClick={addItem}>
+                <button type="button" id="w-add-item" className="btn-primary mt-4" onClick={addItem}>
                   <Icon icon={Plus} />
                   Erste Position hinzufügen
                 </button>
@@ -711,7 +721,11 @@ export function ApplicationWizard(props: WizardProps) {
                           type="button"
                           className="btn-ghost h-9 w-9 shrink-0 justify-center p-0 text-muted hover:text-danger-700"
                           aria-label={`Position ${index + 1} entfernen`}
-                          onClick={() => update((d) => { d.items = d.items.filter((entry) => entry.id !== item.id); return d; })}
+                          onClick={(event) => {
+                            // Per Tastatur entfernt: Der Fokus geht an die folgende Position, sonst fiele er an den Seitenanfang.
+                            if (event.detail === 0) focusItemId.current = (data.items[index + 1] ?? data.items[index - 1])?.id ?? "";
+                            update((d) => { d.items = d.items.filter((entry) => entry.id !== item.id); return d; });
+                          }}
                         >
                           <Icon icon={Trash2} />
                         </button>
@@ -1431,7 +1445,7 @@ export function ApplicationWizard(props: WizardProps) {
           </div>
         </aside>
 
-        <section ref={cardRef} className="card min-w-0 p-5 sm:p-7">
+        <section ref={cardRef} tabIndex={-1} className="card min-w-0 p-5 outline-none sm:p-7">
           <div className="mb-6 border-b border-subtle pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-brand-700">

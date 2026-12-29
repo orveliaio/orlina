@@ -55,7 +55,7 @@ export function StatusRow({
         <SubmitButton className="btn-secondary max-sm:flex-1">
           Umbenennen
         </SubmitButton>
-        {state.error && <span className="text-sm text-red-600 max-sm:order-last max-sm:w-full">{state.error}</span>}
+        {state.error && <span role="alert" className="text-sm text-red-600 max-sm:order-last max-sm:w-full">{state.error}</span>}
         {state.success && (
           <span className="text-sm text-green-600 max-sm:order-last max-sm:w-full">{state.success}</span>
         )}

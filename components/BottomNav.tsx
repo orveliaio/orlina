@@ -3,6 +3,7 @@
 
 "use client";
 
+import { ActionForm } from "@/components/ActionForm";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -134,7 +135,7 @@ export function BottomNav({
                 })}
               </div>
             ))}
-            <form action={logoutAction} className="mt-3 border-t border-subtle px-3 pt-2.5">
+            <ActionForm action={logoutAction} className="mt-3 border-t border-subtle px-3 pt-2.5">
               <button
                 type="submit"
                 className="flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-danger-700 hover:bg-danger-50"
@@ -142,7 +143,7 @@ export function BottomNav({
                 <Icon icon={LogOut} size={20} />
                 Abmelden
               </button>
-            </form>
+            </ActionForm>
           </div>
         </div>
       )}

@@ -7,9 +7,10 @@ import { test, after } from "node:test";
 import { withFormModule } from "./helpers/form-module";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../lib/db";
 import * as s from "../lib/db/schema";
@@ -204,6 +205,18 @@ test("application portal: draft, sealed submission, immutability, amendment, rep
     await db.execute(sql`update application_drafts set expires_at = now() - interval '1 minute' where token_hash = ${(await import("../lib/application-portal/drafts")).hashDraftToken(stale)}`);
     assert.ok(await purgeExpiredDrafts() >= 1);
     assert.equal(await loadDraft(stale), null);
+
+    // Eine nach einem Serverabbruch liegen gebliebene Ausweiskopie wird entfernt, frische und benutzte Dateien bleiben.
+    const kept = await createDraft(new File([Buffer.from("%PDF-1.4 kept")], "b.pdf", { type: "application/pdf" }));
+    const keptFolder = absPath(dirname((await loadDraft(kept))!.studentCardPath!));
+    const [orphan, fresh] = ["orphan", "fresh"].map((name) => absPath(`drafts/${name}-${randomUUID()}`));
+    for (const folder of [orphan, fresh]) { await mkdir(folder, { recursive: true }); await writeFile(resolve(folder, "ausweis.pdf"), "x"); }
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    for (const folder of [orphan, keptFolder]) await utimes(folder, old, old);
+    await purgeExpiredDrafts();
+    assert.equal(existsSync(orphan), false);
+    assert.equal(existsSync(fresh), true);
+    assert.equal(existsSync(keptFolder), true);
   } finally {
     await db.update(s.locations).set({ enabled: false }).where(eq(s.locations.id, location.id));
   }

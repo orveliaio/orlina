@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
+import { ACTION_FAILED, actionErrorText, callAction, SESSION_EXPIRED_MESSAGE } from "../components/callAction";
+import { SESSION_EXPIRED, SessionExpiredError } from "../lib/auth/session-expired";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { showsTimeline, withTimeline } from "../components/roadmaps/view-cookie";
 import { isBoardView, readBoardView, withBoardView } from "../components/kanban/board-view-cookie";
 import { lockScroll } from "../components/ui/use-dialog";
 import { LiveRefreshGuard } from "../lib/live-refresh-guard";
+import { mergeSelection } from "../components/useServerValue";
 
 test("Board-Ansicht: Cookie merkt sich die Ansicht je Board und Nutzer", () => {
   let cookie = withBoardView(undefined, 7, 3, "table");
@@ -81,4 +85,39 @@ test("Dialoge: die Seite scrollt wieder, sobald der letzte Dialog zu ist, in jed
   assert.equal(style.overflow, "hidden", "der innere Dialog ist noch offen");
   inner();
   assert.equal(style.overflow, "clip", "der vorherige Wert ist wiederhergestellt");
+});
+
+test("the timeline choice of a roadmap is remembered per person, limited and resistant to foreign values", () => {
+  let cookie = withTimeline("kaputt.<script>.7-", 3, 9, true);
+  assert.equal(cookie, "3-9");
+  assert.deepEqual([showsTimeline(cookie, 3, 9), showsTimeline(cookie, 3, 8), showsTimeline(cookie, 33, 9), showsTimeline(undefined, 3, 9)], [true, false, false, false]);
+  for (let id = 100; id < 150; id++) cookie = withTimeline(cookie, id, 9, true);
+  assert.equal(cookie.split(".").length, 40);
+  assert.equal(showsTimeline(cookie, 149, 9), true);
+  assert.equal(showsTimeline(withTimeline(cookie, 149, 9, false), 149, 9), false);
+});
+
+test("Live-Aktualisierung: einzelne Häkchen außerhalb eines Formulars sind kein Entwurf", () => {
+  const guard = new LiveRefreshGuard();
+  const loose = (type: string) => Object.assign(new Form([]), { value: "alt", defaultValue: "alt", closest: () => null, matches: (selector: string) => selector.includes(`[type=${type}]`) });
+  const checkbox = loose("checkbox");
+  guard.change(checkbox as unknown as EventTarget);
+  checkbox.value = "neu";
+  assert.equal(guard.hasDraft(), false, "Anzeigewahl wie „Gruppen auswählen“ hielte die Aktualisierung sonst dauerhaft an");
+});
+
+test("Einstellungen: eigene und fremde Änderungen an derselben Auswahl bleiben beide erhalten", () => {
+  const merge = (base: number[], local: number[], server: number[]) => mergeSelection(base, local, server, (id) => id).sort();
+  assert.deepEqual(merge([1], [1, 91], [1, 90]), [1, 90, 91], "beide haben etwas ergänzt");
+  assert.deepEqual(merge([1, 2], [2], [1, 2, 3]), [2, 3], "hier entfernt, dort ergänzt");
+  assert.deepEqual(merge([1, 2], [1, 2, 4], [1]), [1, 4], "dort entfernt, hier ergänzt");
+  assert.deepEqual(merge([1], [1, 2], [1, 2]), [1, 2], "gerade selbst gespeichert");
+  assert.deepEqual(merge([1, 2], [1, 2], [3]), [3], "hier unverändert folgt der Auswahl des Servers");
+});
+
+test("abgelaufene Anmeldung beim Speichern: eigene Meldung statt Weiterleitung, damit Eingaben stehen bleiben", async () => {
+  assert.deepEqual(await callAction(() => Promise.reject(Object.assign(new Error("An error occurred"), { digest: SESSION_EXPIRED }))), { error: SESSION_EXPIRED_MESSAGE });
+  assert.equal(new SessionExpiredError().digest, SESSION_EXPIRED);
+  assert.deepEqual(await callAction(() => Promise.reject(new Error("Netz weg"))), { error: ACTION_FAILED });
+  assert.equal(actionErrorText(new Error("Netz weg"), "Buchung fehlgeschlagen."), "Buchung fehlgeschlagen.");
 });

@@ -26,7 +26,7 @@ export async function GET(
   const boardId = Number(id);
   const board = await getInventoryBoardById(boardId);
   if (!board || !(await canAccessInventoryBoard(user, board))) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Not found", { status: 404 });
   }
 
   const session = await getSession();

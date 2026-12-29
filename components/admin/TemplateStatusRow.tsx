@@ -53,7 +53,7 @@ export function TemplateStatusRow({
       <form ref={formRef} action={action} className="flex min-w-0 flex-1 items-center gap-2 max-sm:contents">
         <input name="name" aria-label="Spaltenname" defaultValue={status.name} className="input min-w-0 flex-1 max-sm:basis-[calc(100%-2.25rem)]" />
         <SubmitButton className="btn-secondary max-sm:flex-1">Umbenennen</SubmitButton>
-        {state.error && <span className="text-sm text-red-600 max-sm:order-last max-sm:w-full">{state.error}</span>}
+        {state.error && <span role="alert" className="text-sm text-red-600 max-sm:order-last max-sm:w-full">{state.error}</span>}
       </form>
 
       <div className="max-sm:flex-1 max-sm:[&>div>button]:w-full">

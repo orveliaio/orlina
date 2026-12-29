@@ -25,7 +25,7 @@ export function CreateBoardForm({
         <label htmlFor="b-name" className="label">
           Board-Name
         </label>
-        <input id="b-name" name="name" className="input" required autoFocus />
+        <input id="b-name" name="name" className="input" maxLength={120} required autoFocus />
       </div>
       <div>
         <label htmlFor="b-desc" className="label">

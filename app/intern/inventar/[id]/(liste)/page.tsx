@@ -171,6 +171,11 @@ export default async function InventoryBoardPage({
                           {lc.itemName}
                         </span>
                         <span className="text-secondary"> · {lc.borrower}</span>
+                        {lc.contractArrived && (
+                          <span className="mt-0.5 block text-2xs font-medium text-warning-800">
+                            Unterschriebener Vertrag eingegangen
+                          </span>
+                        )}
                         {lc.endDate && (
                           <span className="mt-0.5 block text-2xs tabular-nums text-muted">
                             bis {fmtDate(lc.endDate)}

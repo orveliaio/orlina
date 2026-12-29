@@ -7,6 +7,7 @@
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boardStatuses, type Board } from "@/lib/db/schema";
+import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 export { TEMPLATE_ROLES, ROLE_LABELS, suggestRole, type TemplateRole } from "@/lib/application-board-role-types";
 
 export type RoleBoard = Pick<Board, "isApplicationBoard" | "attachmentFields" | "completedStatusId" | "expiredStatusId" | "rejectedStatusId" | "withdrawnStatusId" | "receiptToStatusId" | "resubmitStatusId">;
@@ -27,6 +28,12 @@ export function amendmentStatusIds(board: Pick<Board, "resubmitStatusId" | "comp
 /** Abschlussspalten: Karten dort gelten als erledigt (Jahresabschluss, Übertrag, Live-Ausgaben). */
 export function finalStatusIds(board: Pick<Board, "completedStatusId" | "expiredStatusId" | "rejectedStatusId" | "withdrawnStatusId">): number[] {
   return [board.completedStatusId, board.expiredStatusId, board.rejectedStatusId, board.withdrawnStatusId].filter((id): id is number => id != null);
+}
+
+/** Spalten, in denen eine Karte erledigt ist: Done-Spalte normaler Boards, Abschlussspalten der Antragsboards. Dort ist nichts mehr überfällig. */
+export function closedStatusIds(board: Pick<Board, "isApplicationBoard" | "inventoryBoardId" | "doneStatusId" | "completedStatusId" | "expiredStatusId" | "rejectedStatusId" | "withdrawnStatusId">): number[] {
+  const done = effectiveDoneStatusId(board);
+  return [...(done != null ? [done] : []), ...(board.isApplicationBoard ? finalStatusIds(board) : [])];
 }
 
 /** Spalten, deren Karten nicht in die Live-Ausgaben eingeplant werden. */

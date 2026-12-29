@@ -6,6 +6,7 @@ import { getSession, saveSession } from "@/lib/auth/session";
 import { buildAuthorizeUrl, pkceChallenge, randomToken } from "@/lib/oidc";
 import { env } from "@/lib/env";
 import { allowRequest } from "@/lib/rate-limit";
+import { safeNextPath } from "@/lib/auth/next-path";
 
 export const dynamic = "force-dynamic";
 
@@ -23,15 +24,7 @@ export async function GET(req: NextRequest) {
   if (!(await allowRequest("oidc-login", 30, 60_000))) {
     return new NextResponse("Zu viele Anfragen.", { status: 429 });
   }
-  const nextParam = req.nextUrl.searchParams.get("next") || "/intern";
-  // Nur app-interne Pfade zulassen. "//host" und "/\host" sind protokoll-
-  // relative URLs → Open-Redirect-Gefahr, daher ablehnen.
-  const next =
-    nextParam.startsWith("/") &&
-    !nextParam.startsWith("//") &&
-    !nextParam.startsWith("/\\")
-      ? nextParam
-      : "/intern";
+  const next = safeNextPath(req.nextUrl.searchParams.get("next")) ?? "/intern";
 
   const redirectUri = `${appOrigin()}/api/auth/callback`;
   const state = randomToken();

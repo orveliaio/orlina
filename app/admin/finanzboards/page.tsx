@@ -7,6 +7,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { financeBoards, users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
@@ -30,7 +31,7 @@ export default async function AdminFinanceBoardsPage() {
     })
     .from(financeBoards)
     .leftJoin(users, eq(users.id, financeBoards.ownerId)).where(activeRows.financeBoards)
-    .orderBy(financeBoards.name);
+    .orderBy(byText(financeBoards.name));
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
   const rows = [];
   for (const row of allRows) if (!(await isAccountYearArchived(row.accountId, row.year))) rows.push({ ...row, yearBound: await isYearBound(row.accountId, row.year) });
@@ -58,7 +59,7 @@ export default async function AdminFinanceBoardsPage() {
             element: (
               <div className="card p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
                     <Link
                       href={`/finanzen/${b.id}`}
                       className="font-medium text-brand-600 hover:underline"

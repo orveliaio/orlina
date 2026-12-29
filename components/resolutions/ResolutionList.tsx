@@ -64,7 +64,7 @@ export function ResolutionList({
     <div className="space-y-3">
       <p className="text-small text-muted" aria-live="polite">{total === 1 ? "1 Beschluss" : `${total} Beschlüsse`}{pages > 1 ? ` · Seite ${page} von ${pages}` : ""}</p>
 
-      <div className="card hidden overflow-x-auto md:block">
+      <div className="card hidden overflow-x-auto lg:block">
         <table className="w-full text-sm">
           <thead className="border-b border-default bg-sunken/65 text-left text-xs font-semibold text-secondary">
             <tr>
@@ -98,7 +98,7 @@ export function ResolutionList({
         </table>
       </div>
 
-      <ul className="card divide-y divide-subtle md:hidden">
+      <ul className="card divide-y divide-subtle lg:hidden">
         {rows.map((row) => (
           <li key={row.id}>
             <Link href={detailHref(row)} className="block space-y-1 px-4 py-3 hover:bg-surface-hover focus-visible:shadow-focus focus-visible:outline-none">

@@ -234,7 +234,7 @@ export default async function InternHome() {
   const weekAhead = new Date(`${today}T12:00:00Z`);
   weekAhead.setUTCDate(weekAhead.getUTCDate() + 7);
   const weekLimit = weekAhead.toISOString().slice(0, 10);
-  const dueDates = [...taskData.cards.map((card) => card.deadline), ...myGoals.map((goal) => goal.due)].filter((date): date is string => date != null);
+  const dueDates = [...taskData.cards.filter((card) => !card.closed).map((card) => card.deadline), ...myGoals.map((goal) => goal.due)].filter((date): date is string => date != null);
   const overdueCount = dueDates.filter((date) => date < today).length;
   const dueSoonCount = dueDates.filter((date) => date >= today && date <= weekLimit).length;
 

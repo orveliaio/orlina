@@ -52,9 +52,9 @@ export default async function Home() {
                   href={`/api/form-document/${d.id}`}
                   target="_blank"
                   rel="noopener"
-                  className="inline-flex items-center gap-2 text-link hover:underline"
+                  className="inline-flex max-w-full items-start gap-2 text-link hover:underline"
                 >
-                  <Icon icon={FileText} className="text-muted" /> {d.filename}
+                  <Icon icon={FileText} className="mt-0.5 text-muted" /> <span className="min-w-0 [overflow-wrap:anywhere]">{d.filename}</span>
                 </a>
               </li>
             ))}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
+import { actionErrorText } from "@/components/callAction";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -67,7 +68,7 @@ export function BudgetPlanEditor({ cardId, initial, revision, readOnly, locked, 
       const result=await saveBudgetPlanAction(cardId,savedRevision,rows,{confirmAccountChange:true,...(locked?{correction:{reason,confirmation}}:{})});
       if(result.error){setError(true);setMessage(result.error);return;}
       if(result.revision!=null){setRevision(result.revision);setDirty(false);setReview(false);setOpen(false);setReason("");setMessage(locked?"Korrektureintrag gespeichert.":"Einplanung gespeichert.");router.refresh();}
-    }catch{setError(true);setMessage("Speichern fehlgeschlagen. Dein Entwurf bleibt erhalten.");}
+    }catch(problem){setError(true);setMessage(actionErrorText(problem,"Speichern fehlgeschlagen. Dein Entwurf bleibt erhalten."));}
     finally{inFlight.current=false;setSaving(false);}
   }
   function cancel() {
@@ -122,7 +123,7 @@ export function BudgetPlanEditor({ cardId, initial, revision, readOnly, locked, 
     {message&&!open&&<p role={error?"alert":"status"} className={`whitespace-pre-wrap text-sm ${error?"text-red-700":"text-secondary"}`}>{message}</p>}
     {open&&!locked&&message&&<p role={error?"alert":"status"} className="text-sm text-red-700">{message}</p>}
     <ConfirmDialog open={startCorrection} title="Korrektureintrag anlegen" message="Die Karte bleibt gesperrt. Du kannst ausschließlich die eingeplanten Beträge, Konten und Haushaltstitel korrigieren. Die bisherigen Werte bleiben mit Begründung und Person nachvollziehbar erhalten." confirmLabel="Korrektur vorbereiten" onClose={()=>setStartCorrection(false)} onConfirm={()=>{setStartCorrection(false);begin();}}/>
-    <Modal portal manageFocus open={open&&locked&&!readOnly&&!review} onClose={()=>{if(!saving)setOpen(false);}} title="Einplanung korrigieren" maxWidth="max-w-6xl">
+    <Modal portal manageFocus open={open&&locked&&!readOnly&&!review} onClose={cancel} title="Einplanung korrigieren" maxWidth="max-w-6xl">
       <div className="space-y-6">
         <p className="text-sm leading-relaxed text-secondary">Vergleiche die bisherige Einplanung mit deinen neuen Angaben. Die gesperrte Karte und der bisherige Stand bleiben erhalten. Anschließend prüfst und bestätigst du die Änderungen.</p>
         <div className="grid min-w-0 gap-6 lg:grid-cols-[2fr_3fr]">

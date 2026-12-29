@@ -25,7 +25,7 @@ export function GoalDialog({ roadmapId, sections, members, onClose }: { roadmapI
     run(() => createGoalAction(roadmapId, { title, description, sectionId: section ? Number(section) : null, targetDate: date, assigneeIds: people.map(Number) }), { onError: setError, onSuccess: () => { toast("Ziel angelegt."); onClose(); } });
   }
   return (
-    <Modal portal manageFocus open busy={pending} onClose={onClose} title="Neues Ziel">
+    <Modal portal manageFocus guardInput open busy={pending} onClose={onClose} title="Neues Ziel">
       <form onSubmit={submit} noValidate>
         <div className="space-y-4">
           <div><label htmlFor="goal-title" className="label">Was soll erreicht werden?</label><input id="goal-title" className="input" autoFocus maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="z. B. Neue Website veröffentlichen" /></div>

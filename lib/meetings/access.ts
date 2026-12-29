@@ -4,6 +4,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { meetings, meetingAreas, meetingAreaAccess, meetingAreaManagers, meetingTopics, userGroups, users, type User } from "@/lib/db/schema";
 import { projectFinanceTopics } from "./finance-projection";
 export class MeetingError extends Error {}
@@ -57,7 +58,7 @@ export async function lockAreaSettings(tx: Parameters<Parameters<typeof db.trans
 }
 export async function accessibleAreas(user: User) {
   if(!user.isActive)return [];
-  return db.select().from(meetingAreas).where(and(activeRows.meetingAreas,user.role==="admin"?undefined:or(eq(meetingAreas.ownerId,user.id),sql`exists(select 1 from meeting_area_access a where a.area_id=${meetingAreas.id} and (a.user_id=${user.id} or a.group_id in(select ug.group_id from user_groups ug join groups g on g.id=ug.group_id and g.deleted_at is null where ug.user_id=${user.id})))`))).orderBy(asc(meetingAreas.name));
+  return db.select().from(meetingAreas).where(and(activeRows.meetingAreas,user.role==="admin"?undefined:or(eq(meetingAreas.ownerId,user.id),sql`exists(select 1 from meeting_area_access a where a.area_id=${meetingAreas.id} and (a.user_id=${user.id} or a.group_id in(select ug.group_id from user_groups ug join groups g on g.id=ug.group_id and g.deleted_at is null where ug.user_id=${user.id})))`))).orderBy(asc(byText(meetingAreas.name)));
 }
 export async function accessibleMeetings(user: User) {
   const areas=await accessibleAreas(user);

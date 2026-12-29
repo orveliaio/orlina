@@ -33,7 +33,7 @@ export function CreateFinanceTemplateForm() {
         Anlegen
       </button>
       {state.error && (
-        <p className="text-sm text-red-600 sm:col-span-3">{state.error}</p>
+        <p role="alert" className="text-sm text-red-600 sm:col-span-3">{state.error}</p>
       )}
     </form>
   );

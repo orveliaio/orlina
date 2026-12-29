@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 
@@ -73,6 +74,6 @@ export async function updatePriorityAction(
 export async function deletePriorityAction(id: number, confirmation?: unknown): Promise<{ error?: string } | void> {
   const user=await requireAdmin();
   try { await moveToTrash(user, "priority", id, confirmation); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "admin/priorities")}; }
   revalidatePath("/admin/priorities"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }

@@ -53,9 +53,9 @@ export default async function AntragsformularPage() {
                   href={`/api/form-document/${d.id}`}
                   target="_blank"
                   rel="noopener"
-                  className="min-w-0 truncate text-sm text-brand-600 hover:underline"
+                  className="flex min-w-0 items-center gap-2 text-sm text-brand-600 hover:underline"
                 >
-                  <span className="inline-flex items-center gap-2"><Icon icon={FileText} className="text-muted" /> {d.filename}</span>
+                  <Icon icon={FileText} className="shrink-0 text-muted" /><span className="min-w-0 [overflow-wrap:anywhere]">{d.filename}</span>
                 </a>
                 <div className="flex shrink-0 items-center gap-3">
                   <span className="text-xs text-muted">{fmtSize(d.size)}</span>

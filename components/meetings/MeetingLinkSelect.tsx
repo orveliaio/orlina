@@ -3,11 +3,12 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { actionErrorText } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { linkCardMeetingAction, setCashbookMeetingAction } from "@/app/intern/sitzungen/document-actions";
 export function MeetingLinkSelect({kind,id,revision,currentId,currentLabel,options,canWrite,hasProtocol,legacyDate,embedded}:{kind:"card"|"cashbook";id:number;revision:number;currentId:number|null;currentLabel:string|null;options:{id:number;label:string}[];canWrite:boolean;hasProtocol?:boolean;legacyDate?:string|null;embedded?:boolean}){
  const router=useRouter(),[pending,setPending]=useState(false),[error,setError]=useState("");
- async function save(value:string){if(pending)return;setPending(true);setError("");try{const result=await (kind==="card"?linkCardMeetingAction:setCashbookMeetingAction)(id,value?Number(value):null,revision);if(result.error)setError(result.error);else router.refresh();}catch{setError("Die Sitzung konnte nicht verknüpft werden.");}finally{setPending(false);}}
+ async function save(value:string){if(pending)return;setPending(true);setError("");try{const result=await (kind==="card"?linkCardMeetingAction:setCashbookMeetingAction)(id,value?Number(value):null,revision);if(result.error)setError(result.error);else router.refresh();}catch(problem){setError(actionErrorText(problem,"Die Sitzung konnte nicht verknüpft werden."));}finally{setPending(false);}}
  const select=canWrite&&<Select searchable portal ariaLabel="Sitzung verknüpfen" disabled={pending} value={currentId?String(currentId):""} onChange={value=>void save(value)} options={[{value:"",label:kind==="cashbook"?"Aus dem Antrag übernehmen":"Keine Sitzung verknüpft"},...options.map(m=>({value:String(m.id),label:m.label}))]}/>;
  const legacyHint=legacyDate?`Bisheriges Sitzungsdatum: ${legacyDate.split("-").reverse().join(".")}. Bitte die passende Sitzung auswählen.`:"";
  // Seitenleiste der Kartendetails: kompakt wie die übrigen Gruppen (Label 12/500

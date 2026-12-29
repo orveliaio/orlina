@@ -43,6 +43,14 @@ export async function accountFinanceBoardId(accountId: number, year: number, rea
   return row?.id ?? null;
 }
 
+/** Ob die Finanzübersicht eines dieser Konten für das Jahr endgültig gesperrt ist. */
+export async function closedAccountYear(accountIds: number[], year: number, reader: Reader = db): Promise<boolean> {
+  if (!accountIds.length) return false;
+  const rows = await reader.select({ id: financeBoards.id }).from(financeBoards)
+    .where(and(activeRows.financeBoards, inArray(financeBoards.accountId, accountIds), eq(financeBoards.year, year), isNotNull(financeBoards.closedAt))).for("share");
+  return rows.length > 0;
+}
+
 /** Title catalog of an account for a plan year; falls back to the account's former catalog setting. */
 export async function accountCatalogFinanceBoardId(account: { id: number; financeBoardId: number | null }, year: number, reader: Reader = db, lock = false): Promise<number | null> {
   return (await accountFinanceBoardId(account.id, year, reader, lock)) ?? account.financeBoardId;

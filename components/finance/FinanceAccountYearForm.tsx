@@ -12,7 +12,7 @@ export function FinanceAccountYearForm({ accountName, year, isAdmin }: { account
         Kassenbuch dieses Kontos und Jahres, unabhängig vom Antragsboard. Ihr Haushaltsplan liefert die Haushaltstitel
         für Einplanungen und Buchungen auf diesem Konto im selben Jahr.
       </p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="text-secondary">Konto</dt><dd className="font-medium text-primary">{accountName}</dd>
         <dt className="text-secondary">Haushaltsjahr</dt><dd className="font-medium tabular-nums text-primary">{year}</dd>
       </dl>

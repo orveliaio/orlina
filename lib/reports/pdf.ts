@@ -211,9 +211,9 @@ function applicationHtml(op: Extract<Op, { type: "facts" }>): string {
   const amounts = APPLICATION_AMOUNTS.filter((label) => map.has(label))
     .map((label) => `<div class="amount"><span class="label">${esc(label)}</span><span class="value${map.get(label) === "Nicht freigegeben" ? " muted-value" : ""}">${esc(map.get(label))}</span></div>`)
     .join("");
-  const titles = (map.get("Haushaltstitel") ?? "").split(";").map((entry) => entry.trim()).filter(Boolean);
+  const titles = (map.get("Haushaltstitel") ?? "").split("\n").map((entry) => entry.trim()).filter(Boolean);
   const rest = op.facts.filter(([label]) => !used.has(label));
-  const files = (map.get("Unterlagen") ?? "").split(";").map((file) => file.trim()).filter(Boolean);
+  const files = (map.get("Unterlagen") ?? "").split("\n").map((file) => file.trim()).filter(Boolean);
   const noFiles = !files.length || map.get("Unterlagen") === "Keine freigegebenen Antragsunterlagen vorhanden";
   return `<div class="facts-page application">
     <div class="app-head"><div><span class="chip info">Antrag</span><h1>${esc(title)}</h1><p class="sub">${esc(op.subtitle)}</p></div>${number ? `<div class="number">${esc(number)}</div>` : ""}</div>
@@ -226,6 +226,7 @@ function applicationHtml(op: Extract<Op, { type: "facts" }>): string {
 
 const VOUCHER_KNOWN = new Set([
   "Buchungstag", "Betrag", "Haushaltstitel", "Antrag / Geschäftsbedarf", "Kontoinhaber", "IBAN", "Bank", "Verwendungszweck",
+  "Art", "Einnahmetitel", "Erhalten von", "Gebucht von", "Gebucht am", "Verfahren",
   "Sitzung", "Buchungsstand", "Angelegt von", "Angelegt am", "Anweisung erteilt", "Erste Unterschrift", "Zweite Unterschrift", "Unterlagen",
 ]);
 
@@ -250,13 +251,18 @@ function voucherHtml(op: Extract<Op, { type: "facts" }>): string {
   const correction = state.startsWith("Korrektur zu");
   const stateShort = correction ? state.slice(0, state.indexOf(". ") > 0 ? state.indexOf(". ") : state.length) : state || "—";
   const reason = correction && state.indexOf(". ") > 0 ? state.slice(state.indexOf(". ") + 2) : "";
-  const steps: [string, { person: string; time: string } | { note: string }][] = [
+  // Einnahmen haben weder Bankverbindung noch Anweisung; leere Felder dafür sähen nach fehlenden Angaben aus.
+  const income = map.get("Art") === "Einnahme";
+  const steps: [string, { person: string; time: string } | { note: string }][] = income ? [
+    ["Gebucht", { person: value("Gebucht von"), time: value("Gebucht am") }],
+    ["Verfahren", { note: value("Verfahren") }],
+  ] : [
     ["Angelegt", { person: value("Angelegt von"), time: value("Angelegt am") }],
     ["Erste Unterschrift", splitSignature(map.get("Erste Unterschrift"))],
     ["Zweite Unterschrift", splitSignature(map.get("Zweite Unterschrift"))],
     ["Anweisung erteilt", { person: "", time: value("Anweisung erteilt") }],
   ];
-  const files = (map.get("Unterlagen") ?? "").split(";").map((file) => file.trim()).filter(Boolean);
+  const files = (map.get("Unterlagen") ?? "").split("\n").map((file) => file.trim()).filter(Boolean);
   const noFiles = !files.length || map.get("Unterlagen") === "Keine Unterlagen";
   const rest = op.facts.filter(([label]) => !VOUCHER_KNOWN.has(label));
   const field = (label: string, content: string, wide = false, numeric = false) =>
@@ -272,11 +278,14 @@ function voucherHtml(op: Extract<Op, { type: "facts" }>): string {
     </header>
     ${correction ? `<p class="callout warning vch-note"><strong>Korrekturbuchung.</strong> ${esc(stateShort)}${reason ? ` · Begründung: ${esc(reason)}` : ""}</p>` : ""}
     <section class="vch-strip">
-      <div><span class="l">Auszahlungsbetrag</span><span class="v">${esc(value("Betrag"))}</span></div>
-      <div><span class="l">Haushaltstitel</span><span class="v2 num">${esc(value("Haushaltstitel"))}</span></div>
-      <div><span class="l">Antrag / Geschäftsbedarf</span><span class="v2 num">${esc(value("Antrag / Geschäftsbedarf"))}</span></div>
+      <div><span class="l">${income ? "Eingegangener Betrag" : "Auszahlungsbetrag"}</span><span class="v">${esc(value("Betrag"))}</span></div>
+      <div><span class="l">${income ? "Einnahmetitel" : "Haushaltstitel"}</span><span class="v2 num">${esc(value(income ? "Einnahmetitel" : "Haushaltstitel"))}</span></div>
+      <div><span class="l">${income ? "Art" : "Antrag / Geschäftsbedarf"}</span><span class="v2 num">${esc(value(income ? "Art" : "Antrag / Geschäftsbedarf"))}</span></div>
     </section>
-    <section class="vch-sec">
+    ${income ? `<section class="vch-sec">
+      <h2>Einnahme</h2>
+      <dl class="vch-grid">${field("Erhalten von", value("Erhalten von"), true)}${field("Verwendungszweck", value("Verwendungszweck"), true)}${rest.map(([label, content]) => field(label, content || "—", true)).join("")}</dl>
+    </section>` : `<section class="vch-sec">
       <h2>Zahlungsempfänger</h2>
       <dl class="vch-grid">
         ${field("Kontoinhaber", value("Kontoinhaber"))}
@@ -288,9 +297,9 @@ function voucherHtml(op: Extract<Op, { type: "facts" }>): string {
     <section class="vch-sec">
       <h2>Bezug</h2>
       <dl class="vch-grid">${field("Sitzung", value("Sitzung"), true)}${rest.map(([label, content]) => field(label, content || "—", true)).join("")}</dl>
-    </section>
+    </section>`}
     <section class="vch-sec">
-      <h2>Anweisung und Freigabe</h2>
+      <h2>${income ? "Buchung" : "Anweisung und Freigabe"}</h2>
       <table class="vch-steps">
         <thead><tr><th>Schritt</th><th>Person</th><th>Zeitpunkt</th></tr></thead>
         <tbody>${steps.map(([label, entry]) => `<tr><th scope="row">${esc(label)}</th>${"note" in entry ? `<td colspan="2" class="muted">${esc(entry.note)}</td>` : `<td>${esc(entry.person || "—")}</td><td class="num">${esc(entry.time)}</td>`}</tr>`).join("")}</tbody>

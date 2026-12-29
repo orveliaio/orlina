@@ -3,6 +3,7 @@
 
 import { and, count, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { UserRow } from "@/components/admin/UserRow";
@@ -11,7 +12,7 @@ import { FilterableList } from "@/components/FilterableList";
 export default async function UsersPage() {
   const me = await requireAdmin();
   // Das Systemkonto (Eigentümer der Haushaltsjahre) ist kein Nutzer und wird nicht verwaltet.
-  const allUsers = await db.select().from(users).where(eq(users.isSystem, false)).orderBy(users.username);
+  const allUsers = await db.select().from(users).where(eq(users.isSystem, false)).orderBy(byText(users.username));
   const [adminRow] = await db
     .select({ c: count() })
     .from(users)

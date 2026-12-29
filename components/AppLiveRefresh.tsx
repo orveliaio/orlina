@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LiveRefreshGuard } from "@/lib/live-refresh-guard";
 import { registerRefreshCoordinator } from "@/lib/live-refresh-client";
+import { PAGE_LEAVE_MS, retryWhileLeaving } from "@/lib/page-leave";
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // lib/app-realtime.ts bündelt DB-Benachrichtigungen mit 750 ms Verzögerung;
@@ -47,6 +48,7 @@ export function AppLiveRefresh() {
     let lastInput = 0;
     let inFlightMutations = 0;
     let selfEchoUntil = 0;
+    let leavingAt = -Infinity;
 
     let channel: BroadcastChannel | null = null;
     try {
@@ -78,7 +80,16 @@ export function AppLiveRefresh() {
     if (originalFetch) {
       try {
         window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-          if (!isMutatingFetch(input, init)) return originalFetch.call(window, input, init);
+          if (!isMutatingFetch(input, init)) {
+            if (!new Headers(init?.headers).has("rsc")) return originalFetch.call(window, input, init);
+            return retryWhileLeaving(async (attempt) => {
+              // Beim Verlassen bricht Next.js sein Signal selbst ab; eine Wiederholung darf es nicht erben.
+              const response = await originalFetch.call(window, input, attempt ? { ...init, signal: undefined } : init);
+              // Auch die Übertragung kann abbrechen: erst weitergeben, wenn alles da ist (die App streamt keine Seitenteile).
+              await response.clone().arrayBuffer();
+              return response;
+            }, () => Date.now() - leavingAt < PAGE_LEAVE_MS);
+          }
           inFlightMutations++;
           markSelfMutation();
           const result = originalFetch.call(window, input, init);
@@ -168,6 +179,7 @@ export function AppLiveRefresh() {
         resetTimers.add(resetTimer);
       }
     };
+    const leave = () => { leavingAt = Date.now(); };
     const visible = () => {
       if (document.visibilityState === "visible") queue(false);
     };
@@ -184,6 +196,7 @@ export function AppLiveRefresh() {
     window.addEventListener("focus", visible);
     window.addEventListener("blur", up);
     window.addEventListener("online", visible);
+    window.addEventListener("beforeunload", leave);
 
     return () => {
       unregister();
@@ -213,6 +226,7 @@ export function AppLiveRefresh() {
       window.removeEventListener("focus", visible);
       window.removeEventListener("blur", up);
       window.removeEventListener("online", visible);
+      window.removeEventListener("beforeunload", leave);
     };
   }, [router]);
 

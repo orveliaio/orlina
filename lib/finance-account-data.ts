@@ -97,22 +97,27 @@ export async function accountFinanceProjection(fb: FinanceBoard): Promise<Accoun
     const booked = paidYear.has(id);
     if (!plannedInYear && !booked) continue;
     const planned = new Map<string, number>();
-    for (const row of onAccount) add(planned, row.budgetTitle, row.amount);
+    // Gesperrte Übersichten bleiben, wie sie abgeschlossen wurden: Zahlungen und Einplanungen des Folgejahres (übertragene Anträge) zählen dort nicht mit.
+    if (plannedInYear || !fb.closedAt) for (const row of onAccount) add(planned, row.budgetTitle, row.amount);
     // Amounts show right away; only cashbook selection requires a locked card (lib/cashbook/eligibility.ts).
-    const paid = paidAll.get(id) ?? new Map<string, number>();
+    const paid = (fb.closedAt ? paidYear : paidAll).get(id) ?? new Map<string, number>();
     // Open applications count at least their plan per title; overpayments and
     // payments of completed, expired or rejected applications stay as booked.
-    if (plannedInYear && card && board && !noForecastStatusIds(board).includes(card.statusId)) {
+    const open = !fb.closedAt && plannedInYear && !!card && !!board && !noForecastStatusIds(board).includes(card.statusId);
+    if (open) {
       for (const [title, value] of planned) { const missing = value - (paid.get(title) ?? 0); if (missing > 0) add(live, title, missing); }
     }
     const titles = [...new Set([...planned.keys(), ...paid.keys()])];
-    const breakdown = titles.map(title => ({ title, approved: planned.get(title) ?? 0, paid: paid.get(title) ?? 0, outstanding: Math.max(0, (planned.get(title) ?? 0) - (paid.get(title) ?? 0)) }));
+    const breakdown = titles.map(title => ({ title, approved: planned.get(title) ?? 0, paid: paid.get(title) ?? 0,
+      // Wie die Live-Ausgaben: Abgeschlossene, verfallene, abgelehnte und zurückgezogene Anträge erhalten nichts mehr;
+      // zählt die Einplanung zu einem anderen Haushaltsjahr, steht der offene Betrag dort.
+      outstanding: open ? Math.max(0, (planned.get(title) ?? 0) - (paid.get(title) ?? 0)) : 0 }));
     const visible = !!card && readableBoards.has(card.boardId);
     const sourceEntry = entries.find(entry => entry.data.cardId === id);
     const number = card?.number ?? sourceEntry?.data.number ?? String(id);
     cardRows.push({
       id, number, title: visible ? card!.title : `Antrag ${number}`, applicant: visible ? card!.applicant : "",
-      budgetTitle: titles.join(", "), decisionRef: visible ? card!.decisionRef : null,
+      budgetTitle: titles.join(", "),
       instructionDate: visible ? card!.instructionDate : null, transferDate: visible ? card!.transferDate : null,
       accountId, approvedAmount: breakdown.reduce((sum, row) => sum + row.outstanding, 0),
       actualAmount: breakdown.reduce((sum, row) => sum + row.paid, 0), breakdown,

@@ -9,6 +9,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { typedConfirmationError } from "@/lib/confirmation";
 import { APPLICATION_BOARD_CARD_FIELD_KEYS } from "@/lib/constants";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { boardCardFields, boards, users, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 
@@ -19,7 +20,7 @@ const convertible = and(activeRows.boards, eq(boards.isApplicationBoard, false),
 
 /** Alte Boards, die noch umgewandelt werden können. */
 export async function listConvertibleBoards(): Promise<{ id: number; name: string }[]> {
-  return db.select({ id: boards.id, name: boards.name }).from(boards).where(convertible).orderBy(asc(boards.name), asc(boards.id));
+  return db.select({ id: boards.id, name: boards.name }).from(boards).where(convertible).orderBy(asc(byText(boards.name)), asc(boards.id));
 }
 
 /**

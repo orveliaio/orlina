@@ -5,7 +5,7 @@ import { env } from "@/lib/env";
 import type { User } from "@/lib/db/schema";
 import { requireMeeting, visibleTopics } from "./access";
 import { exportDocuments } from "./documents";
-import { agendaTopics, agendaSections, agendaSectionLabels } from "./agenda";
+import { agendaMinutes, agendaTopics, agendaSections, agendaSectionLabels } from "./agenda";
 import { topicKinds,topicStates } from "./validation";
 import { formatDateTime } from "@/lib/dates";
 import { winAnsiSafe, wrapText } from "@/lib/pdf";
@@ -42,12 +42,12 @@ async function chromiumMeetingAgendaPdf(user: User, id: number): Promise<Uint8Ar
   const sections: string[] = [];
   for (const section of agendaSections(meeting)) {
     const sectionTopics = topics.filter(topic => topic.section === section);
-    const minutes = sectionTopics.reduce((sum, topic) => sum + topic.durationMinutes, 0);
+    const minutes = sectionTopics.reduce((sum, topic) => sum + agendaMinutes(topic), 0);
     // Haupt-TOP und seine direkt folgenden Unter-TOPs teilen sich eine Karte.
     const groups: { mainId: number; blocks: string[] }[] = [];
     for (const topic of sectionTopics) {
-      const time = meeting.startsAt ? fmtTime(new Date(meeting.startsAt.getTime()+elapsed*60000)) : "";
-      elapsed += topic.durationMinutes;
+      const time = meeting.startsAt && agendaMinutes(topic) ? fmtTime(new Date(meeting.startsAt.getTime()+elapsed*60000)) : "";
+      elapsed += agendaMinutes(topic);
       const meta = [time ? `${time} Uhr` : "", `${topic.durationMinutes} Minuten`, topicKinds[topic.kind], topic.presenter ? `Verantwortlich: ${topic.presenter}` : ""].filter(Boolean).join(" · ");
       const tone = stateTone(topic.state);
       const docs = await exportDocuments(topic.id);
@@ -158,9 +158,9 @@ async function legacyBuildMeetingAgendaPdf(user: User, id: number): Promise<Uint
     if(y<170){page=pdf.addPage([W,H]);y=TOP;}
     line(`TOP ${topic.number}: ${topic.title}`,true,topic.parentId==null?14:12);
     line(`${topicStates[topic.state]}${topic.transferred?" · Weitergegeben":""}`,true,10,undefined,["deferred","withdrawn"].includes(topic.state)?danger:topic.state==="treated"?success:muted);
-    const time=meeting.startsAt?new Date(meeting.startsAt.getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";
+    const time=meeting.startsAt&&agendaMinutes(topic)?new Date(meeting.startsAt.getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";
     line(`${time?`${time} Uhr | `:""}${topic.durationMinutes} Minuten | ${topicKinds[topic.kind]}`,false,10,undefined,muted);
-    elapsed+=topic.durationMinutes;
+    elapsed+=agendaMinutes(topic);
     if(topic.presenter)line(`Verantwortlich: ${topic.presenter}`,false,10,undefined,muted);
     if(topic.isFinanceItem&&topic.financeDetails){
       const details=topic.financeDetails;

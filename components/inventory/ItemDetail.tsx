@@ -3,6 +3,7 @@
 
 "use client";
 
+import { ActionForm } from "@/components/ActionForm";
 import { DateTimeField } from "@/components/DateTimeField";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
 import { Icon } from "@/components/ui/Icon";
@@ -10,7 +11,7 @@ import { Pencil, TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { InventoryAttachment } from "@/lib/db/schema";
+import type { ListedAttachment } from "@/lib/inventory-attachment-kinds";
 import type { InventoryItemView } from "@/lib/inventory-items";
 import type { DefectView, InternalInventoryLoan } from "@/lib/inventory-loans";
 import {
@@ -157,7 +158,7 @@ export function ItemDetail({
   numberingEnabled: boolean;
   loans: InternalInventoryLoan[];
   defects: DefectView[];
-  attachments: Record<InventoryAttachmentKind, InventoryAttachment[]>;
+  attachments: Record<InventoryAttachmentKind, ListedAttachment[]>;
   hasCert: boolean;
 }) {
   const router = useRouter();
@@ -307,7 +308,7 @@ export function ItemDetail({
       {/* Mängel — bewusst über den Vorgängen */}
       <section className="card p-5">
         <h2 className="mb-3 text-base font-semibold text-primary">Mängel</h2>
-        {canEdit && <form action={createDefectAction} className="mb-4 flex flex-wrap items-end gap-2">
+        {canEdit && <ActionForm action={createDefectAction} className="mb-4 flex flex-wrap items-end gap-2">
           <input type="hidden" name="itemId" value={item.id} />
           <div className="min-w-[12rem] flex-1">
             <label className="block"><span className="label">Mangel melden</span>
@@ -319,7 +320,7 @@ export function ItemDetail({
             /></label>
           </div>
           <SubmitButton className="btn-primary">Melden</SubmitButton>
-        </form>}
+        </ActionForm>}
 
         {defects.length === 0 ? (
           <p className="text-sm text-muted">Keine Mängel erfasst.</p>
@@ -349,18 +350,18 @@ export function ItemDetail({
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
-                  {canEdit && <form action={toggleDefectAction}>
+                  {canEdit && <ActionForm action={toggleDefectAction}>
                     <input type="hidden" name="defectId" value={d.id} />
                     <SubmitButton className="btn-ghost btn-sm text-link">
                       {d.resolvedAt ? "wieder öffnen" : "behoben"}
                     </SubmitButton>
-                  </form>}
-                  {canEdit && <form action={deleteDefectAction}>
+                  </ActionForm>}
+                  {canEdit && <ActionForm action={deleteDefectAction}>
                     <input type="hidden" name="defectId" value={d.id} />
                     <SubmitButton className="btn-ghost btn-sm text-muted hover:text-danger-700">
                       löschen
                     </SubmitButton>
-                  </form>}
+                  </ActionForm>}
                 </span>
               </li>
             ))}

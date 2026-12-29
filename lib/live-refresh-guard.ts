@@ -38,7 +38,9 @@ export class LiveRefreshGuard {
   if (form && !this.baselines.has(form)) this.baselines.set(form, this.snapshot(form));
  }
  change(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement) || target.closest(managedSelector) || target.matches('input[type=search]') || target.closest('form')) return;
+  // Häkchen außerhalb eines Formulars sind Anzeigewahl oder gehören zu einem Editor mit eigener Markierung.
+  // Sie als Entwurf zu zählen hielt die Live-Aktualisierung bis zum Neuladen der Seite an.
+  if (!(target instanceof HTMLElement) || target.closest(managedSelector) || target.matches('input[type=search],input[type=checkbox],input[type=radio]') || target.closest('form')) return;
   if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable) && !this.loose.has(target)) {
    this.loose.set(target, target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.defaultValue : target.textContent ?? '');
   }

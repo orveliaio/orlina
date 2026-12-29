@@ -487,6 +487,9 @@ async function applyPdfEditsToDocument(doc: PDFDocument, edits: PdfEdits): Promi
           borderWidth: 0,
           rotate: degrees(g.rot),
         });
+        // `rect` ist schon das fertige Rechteck der gedrehten Seite; addToPage verschiebt und
+        // vertauscht es für die Drehung ein zweites Mal.
+        tf.acroField.getWidgets()[0].setRectangle(rect);
         tf.setFontSize(size);
         tf.setText(value);
         markAppText(tf);

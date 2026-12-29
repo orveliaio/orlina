@@ -6,6 +6,7 @@
 // öffentliche zeigt nur als öffentlich markierte Beschlüsse aktiver Unterregister.
 import { and, asc, count, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { resolutionRegisters, resolutions } from "@/lib/db/schema";
 import { todayInBerlin } from "@/lib/dates";
 import { sanitizeSingleLine } from "@/lib/text";
@@ -122,9 +123,10 @@ export async function listResolutions(scope: ResolutionScope, filters: Resolutio
   const order = {
     decided_desc: [sql`${resolutions.decidedOn} desc nulls last`, desc(resolutions.id)],
     decided_asc: [sql`${resolutions.decidedOn} asc nulls last`, asc(resolutions.id)],
-    number_desc: [asc(resolutionRegisters.position), asc(resolutionRegisters.name), desc(resolutions.id)],
-    number_asc: [asc(resolutionRegisters.position), asc(resolutionRegisters.name), asc(resolutions.id)],
-    title_asc: [sql`lower(${resolutions.title}) asc`, asc(resolutions.id)],
+    // Nach der Nummer selbst: Der Zähler lässt sich zurücksetzen, um ältere Beschlüsse nachzutragen.
+    number_desc: [asc(resolutionRegisters.position), asc(byText(resolutionRegisters.name)), desc(byText(resolutions.number)), desc(resolutions.id)],
+    number_asc: [asc(resolutionRegisters.position), asc(byText(resolutionRegisters.name)), asc(byText(resolutions.number)), asc(resolutions.id)],
+    title_asc: [asc(byText(resolutions.title)), asc(resolutions.id)],
   }[filters.sort];
   const [{ total }] = await db.select({ total: count() }).from(resolutions).innerJoin(resolutionRegisters, eq(resolutionRegisters.id, resolutions.registerId)).where(where);
   const pages = Math.max(1, Math.ceil(total / RESOLUTION_PAGE_SIZE));
@@ -169,5 +171,5 @@ export async function getPublicResolution(id: number) {
 
 /** Aktive Unterregister für die öffentliche Filterauswahl. */
 export async function publicRegisters() {
-  return db.select({ id: resolutionRegisters.id, name: resolutionRegisters.name }).from(resolutionRegisters).where(isNull(resolutionRegisters.deletedAt)).orderBy(asc(resolutionRegisters.position), asc(resolutionRegisters.name));
+  return db.select({ id: resolutionRegisters.id, name: resolutionRegisters.name }).from(resolutionRegisters).where(isNull(resolutionRegisters.deletedAt)).orderBy(asc(resolutionRegisters.position), asc(byText(resolutionRegisters.name)));
 }

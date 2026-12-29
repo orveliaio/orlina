@@ -13,7 +13,7 @@ after(()=>pool.end());
 
 test("an account leaves a fiscal year only while its cashbook and finance overview are still empty",async()=>{
  assert.match(new URL(process.env.DATABASE_URL!).pathname,/^\/orlina_workflows_test_/);
- const suffix=randomUUID(),Y=3000+Math.floor(Math.random()*5000);
+ const suffix=randomUUID(),Y=3000+Math.floor(Math.random()*1000);
  const [admin,member]=await db.insert(s.users).values([{username:`remove-admin-${suffix}`,role:"admin" as const},{username:`remove-member-${suffix}`,role:"user" as const}]).returning();
  const [empty,planned,booked,used]=await db.insert(s.accounts).values(["leer","plan","buchung","board"].map(name=>({name:`${name} ${suffix}`}))).returning();
  const yearId=await createFiscalYear(admin,Y);
@@ -51,7 +51,7 @@ test("an account leaves a fiscal year only while its cashbook and finance overvi
 
 test("a year application board can be deleted only while it is still completely empty",async()=>{
  assert.match(new URL(process.env.DATABASE_URL!).pathname,/^\/orlina_workflows_test_/);
- const suffix=randomUUID(),Y=3000+Math.floor(Math.random()*5000);
+ const suffix=randomUUID(),Y=4100+Math.floor(Math.random()*800);
  const [admin,member]=await db.insert(s.users).values([{username:`board-remove-admin-${suffix}`,role:"admin" as const},{username:`board-remove-member-${suffix}`,role:"user" as const}]).returning();
  const yearId=await createFiscalYear(admin,Y);
  const exists=async(id:number)=>(await db.select({id:s.boards.id}).from(s.boards).where(eq(s.boards.id,id))).length===1;

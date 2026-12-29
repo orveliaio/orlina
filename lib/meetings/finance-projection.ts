@@ -28,6 +28,11 @@ export async function projectFinanceTopics<T extends {title:string;isFinanceItem
       const accountRows=accountIds.length?await db.select({name:accounts.name}).from(accounts).where(trashAnd(activeRows.accounts, inArray(accounts.id,accountIds))):[];
       const [plan] = board.isApplicationBoard ? await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, card.id))) : [];
       const planValues = budgetPlanMotionValues(plan?.allocations ?? []);
+      // Konto und Haushaltstitel stehen auf Antragsboards in der Einplanung. Die alten Kartenfelder gibt es
+      // auf neuen Boards nicht mehr; ohne Einplanung ist dort noch nichts zugeordnet.
+      const planned = plan?.allocations.length ? plan.allocations : null, plannedOnly = board.isApplicationBoard && !board.legacyFinanceFields;
+      const plannedIds = [...new Set((planned ?? []).flatMap((row) => row.accountId ?? []))];
+      const plannedAccounts = plannedIds.length ? await db.select({ id: accounts.id, name: accounts.name }).from(accounts).where(inArray(accounts.id, plannedIds)) : [];
       const values:Record<string,string>={};
       for(const field of financeMotionFields){
         let value="";
@@ -53,8 +58,8 @@ export async function projectFinanceTopics<T extends {title:string;isFinanceItem
       }
       result.set(card.id,{values,title:[fields.has("number")?card.number:null,card.title].filter(Boolean).join(" "),financeDetails:{cardId:card.id,
         applicant:fields.has("applicant")?card.applicant||"—":"Nicht freigegeben",
-        account:fields.has("account")?accountRows.map(a=>a.name).join(", ")||"—":"Nicht freigegeben",
-        budgetTitle:fields.has("budget_title")?[...new Set(positions.length?positions.map(p=>p.budgetTitle):[card.budgetTitle])].filter(Boolean).join(", ")||"—":"Nicht freigegeben",
+        account:planned?plannedIds.flatMap(id=>plannedAccounts.find(a=>a.id===id)?.name??[]).join(", ")||"—":plannedOnly?"—":fields.has("account")?accountRows.map(a=>a.name).join(", ")||"—":"Nicht freigegeben",
+        budgetTitle:planned?[...new Set(planned.map(row=>row.budgetTitle))].filter(Boolean).join(", ")||"—":plannedOnly?"—":fields.has("budget_title")?[...new Set(positions.length?positions.map(p=>p.budgetTitle):[card.budgetTitle])].filter(Boolean).join(", ")||"—":"Nicht freigegeben",
         amount:fields.has("requested_amount")?formatCents(card.requestedAmount)||"—":"Nicht freigegeben"}});
     }
   }

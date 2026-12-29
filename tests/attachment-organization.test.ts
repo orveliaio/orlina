@@ -47,6 +47,15 @@ test("archives preserve folders, empty folders, and every colliding legacy attac
   assert.throws(() => attachmentArchiveLayout(folders, [{ id: 17, filename: "Lost.pdf", folderId: 99 }]), /Unknown attachment folder/);
 });
 
+test("lange Dateinamen behalten in ZIP und Nextcloud ihre Endung und bleiben unterscheidbar", () => {
+  const stem = "Bestellbestätigung der Firma Beispiel GmbH & Co. KG – Veranstaltungstechnik und Zubehör für das Sommerfest, Kundennummer 99887766 Kopie";
+  const layout = attachmentArchiveLayout([], [".pdf", ".xml", ".pdf"].map((extension, index) => ({ id: index + 1, filename: `${stem}${extension}`, folderId: null })));
+  assert.deepEqual(layout.files.map(file => file.name.slice(-4)), [".pdf", ".xml", ".pdf"]);
+  assert.equal(new Set(layout.files.map(file => file.name)).size, 3);
+  for (const file of layout.files) assert.ok(file.name.startsWith("Bestellbestätigung der Firma Beispiel GmbH & Co. KG") && file.name.length <= 130, file.name);
+  assert.equal(attachmentArchiveLayout([], [{ id: 1, filename: `${"Satz. ".repeat(30)}Ende ohne Endung`, folderId: null }]).files[0].name.length, 120);
+});
+
 test("archive collision names stay within filesystem limits even with long legacy extensions", () => {
   const filename = `a.${"€".repeat(100)}`;
   const layout = attachmentArchiveLayout([], [
@@ -86,10 +95,16 @@ test("Nextcloud uploader creates empty subfolders and writes each file to its pl
   const uploaded: { path: string; content: Buffer }[] = [];
   const stored = new Map<string, Buffer>();
   let stalled = false;
+  let raced = "";
+  let clientOptions: { headers?: Record<string, string> } = {};
   const context = globalThis as unknown as { __folderTestWebdav?: unknown };
   context.__folderTestWebdav = {
+    seen: (options: typeof clientOptions) => { clientOptions = options; },
     exists: async (path: string) => directories.has(path),
-    createDirectory: async (path: string) => { directories.add(path); created.push(path); },
+    createDirectory: async (path: string) => {
+      directories.add(path); created.push(path);
+      if (path === raced) throw new Error("Invalid response: 405 Method Not Allowed");
+    },
     putFileContents: async (path: string, content: Buffer, options: { overwrite: boolean }) => {
       assert.equal(options.overwrite, false, "uploads must never overwrite an existing archive");
       if (stored.has(path)) return false;
@@ -102,7 +117,7 @@ test("Nextcloud uploader creates empty subfolders and writes each file to its pl
       builder.onResolve({ filter: /^webdav$/ }, () => ({ path: "webdav", namespace: "test" }));
       builder.onResolve({ filter: /^node:fs\/promises$/ }, () => ({ path: "fs", namespace: "test" }));
       builder.onResolve({ filter: /^@\/lib\/attachments$/ }, () => ({ path: "paths", namespace: "test" }));
-      builder.onLoad({ filter: /.*/, namespace: "test" }, ({ path }) => ({ contents: path === "webdav" ? 'export const createClient=()=>globalThis.__folderTestWebdav; export const getPatcher=()=>({patch(){}});' : path === "paths" ? 'export const absPath=path=>path;' : 'export const readFile=async path=>Buffer.from(path);', loader: "js" }));
+      builder.onLoad({ filter: /.*/, namespace: "test" }, ({ path }) => ({ contents: path === "webdav" ? 'export const AuthType={None:"none"}; export const createClient=(url,options)=>{globalThis.__folderTestWebdav.seen(options);return globalThis.__folderTestWebdav}; export const getPatcher=()=>({patch(){}});' : path === "paths" ? 'export const absPath=path=>path;' : 'export const readFile=async path=>Buffer.from(path);', loader: "js" }));
     } }] });
     const loaded = new Module(entry, module); loaded.filename = entry; loaded.paths = module.paths;
     loaded._compile(await readFile(entry, "utf8"), entry);
@@ -150,6 +165,11 @@ test("Nextcloud uploader creates empty subfolders and writes each file to its pl
     const beforeNumberedRetry = uploaded.length;
     await loaded.exports.uploadAntragArchive(options);
     assert.equal(uploaded.length, beforeNumberedRetry, "numbered fallback files are reused on retry");
+
+    // Zwei Karten gleichen Titels legen denselben neuen Ordner gleichzeitig an: Der zweite MKCOL erhält 405.
+    raced = "/Archive/Gleichzeitig";
+    assert.equal(await loaded.exports.uploadAntragArchive({ ...options, creds: { ...options.creds, username: "käthe", password: "Pässwort€" }, subfolder: "Gleichzeitig", folders: [], files: [] }), raced);
+    assert.equal(Buffer.from(clientOptions.headers!.Authorization.replace("Basic ", ""), "base64").toString("utf8"), "käthe:Pässwort€", "Zugangsdaten gehen als UTF-8 an die Nextcloud");
 
     const reservedFolder = "/Archive/Reserved paths";
     stored.set(`${reservedFolder}/Antrag.pdf`, Buffer.from("Foreign content"));

@@ -8,6 +8,7 @@ import { clsx } from "clsx";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Icon } from "./ui/Icon";
 import { AnchoredPopover } from "./AnchoredPopover";
+import { useServerValue } from "./useServerValue";
 
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const MONTHS = [
@@ -81,7 +82,7 @@ export function DatePicker({
   maxDate?:string;
 }) {
   const isControlled = value !== undefined;
-  const [internal, setInternal] = useState(defaultValue ?? "");
+  const [internal, setInternal] = useServerValue(defaultValue ?? "");
   const current = isControlled ? (value as string) : internal;
   const [open, setOpen] = useState(false);
   const valueId = useId();

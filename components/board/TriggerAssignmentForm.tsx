@@ -3,9 +3,10 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import { UserMultiTypeahead } from "@/components/antrag/UserMultiTypeahead";
 import { callAction } from "@/components/callAction";
+import { useServerSelection, useServerValue } from "@/components/useServerValue";
 import { useRetainedForm } from "@/components/useRetainedForm";
 
 type State = { error?: string; success?: string };
@@ -23,6 +24,7 @@ export function TriggerAssignmentForm({
   initialClear,
   initialUsers,
   assigneeVisible,
+  revision,
 }: {
   action: (prev: State, formData: FormData) => Promise<State>;
   boardId: number;
@@ -30,15 +32,17 @@ export function TriggerAssignmentForm({
   initialClear: boolean;
   initialUsers: U[];
   assigneeVisible: boolean;
+  revision: string;
 }) {
   const [state, formAction, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => action(previous, form)), {});
-  const [clear, setClear] = useState(initialClear);
-  const [selected, setSelected] = useState<U[]>(initialUsers);
+  const [clear, setClear] = useServerValue(initialClear);
+  const [selected, setSelected] = useServerSelection<U>(initialUsers, (user) => user.id);
   const formRef = useRetainedForm();
 
   return (
     <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3">
       <form ref={formRef} action={formAction} className="space-y-2">
+        <input type="hidden" name="revision" value={revision} />
         <p className="text-xs font-semibold text-slate-600">
           Zuweisungen beim Auslösen
         </p>
@@ -65,7 +69,8 @@ export function TriggerAssignmentForm({
             <UserMultiTypeahead
               ariaLabel="Zusätzlich zuweisen zu"
               boardId={boardId}
-              initial={initialUsers}
+              // Die Anzeige folgt der hier gehaltenen Auswahl, nicht dem Serverstand.
+              initial={selected}
               onChange={setSelected}
             />
             {selected.map((u) => (
@@ -80,9 +85,9 @@ export function TriggerAssignmentForm({
           Speichern
         </button>
       </form>
-      {state.error && <p className="mt-2 text-sm text-red-600">{state.error}</p>}
+      {state.error && <p role="alert" className="mt-2 text-sm text-red-600">{state.error}</p>}
       {state.success && (
-        <p className="mt-2 text-sm text-green-600">{state.success}</p>
+        <p role="status" className="mt-2 text-sm text-green-600">{state.success}</p>
       )}
     </div>
   );

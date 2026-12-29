@@ -11,7 +11,7 @@ import {getVisibleFieldKeys} from "@/lib/board-fields";
 import {sanitizeMultiLine} from "@/lib/text";
 import {financeMotionFields,validFinanceMotion} from "./finance-motion";
 import { touchMeeting } from "./service";
-import { scheduleFinancialCard,finishFinancialMove } from "./finance-status";
+import { lockFinanceMeetings,scheduleFinancialCard,finishFinancialMove } from "./finance-status";
 
 export async function saveFinanceConfiguration(user:User,areaId:number,boardId:number|null,sourceIds:number[],targetId:number|null,motionTemplate?:string) {
   const previous=await requireArea(user,areaId,"settings");
@@ -60,6 +60,7 @@ export async function planFinanceCard(user:User,topicId:number,cardId:number,rev
   if(!meeting||!topic.isFinanceTopic||!["scheduled","treated"].includes(topic.state))throw new MeetingError("Bitte einen eingeplanten Finanzanträge-TOP wählen.");
   if(!meeting.startsAt)throw new MeetingError("Bitte zuerst das Sitzungsdatum festlegen.");
   const result=await db.transaction(async tx=>{
+    await lockFinanceMeetings(tx,cardId,meeting);
     await touchMeeting(tx,meeting.id,revision);
     const [parent]=await tx.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.id,topicId)));
     if(!parent?.isFinanceTopic||parent.parentId!=null||!["scheduled","treated"].includes(parent.state))throw new MeetingError("Der Finanzanträge-TOP wurde geändert. Bitte neu laden.");

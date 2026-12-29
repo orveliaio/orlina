@@ -23,14 +23,15 @@ export function validatePayment(value: unknown): CashbookPayment {
     }
     return result.data;
 }
-const incomeSchema = z.object({ amount: z.number().int().min(1).max(MAX_AMOUNT_CENTS), budgetTitle: text(200), holder: text(200), purpose: text(1000, false).default("") }).strict();
-/** Einnahme: Betrag, Einnahmetitel, „Erhalten von“ und optionaler Verwendungszweck. Übrige Zahlungsfelder bleiben leer. */
-export function validateIncome(value: unknown): CashbookPayment {
+const incomeSchema = (minimum: number) => z.object({ amount: z.number().int().min(minimum).max(MAX_AMOUNT_CENTS), budgetTitle: text(200), holder: text(200), purpose: text(1000, false).default("") }).strict();
+/** Einnahme: Betrag, Einnahmetitel, „Erhalten von“ und optionaler Verwendungszweck. Übrige Zahlungsfelder bleiben leer.
+ * 0,00 € ist nur als Korrektur zulässig, um eine irrtümlich gebuchte Einnahme aufzuheben. */
+export function validateIncome(value: unknown, correction = false): CashbookPayment {
     const source = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    const result = incomeSchema.safeParse({ amount: source.amount, budgetTitle: source.budgetTitle, holder: source.holder, purpose: source.purpose ?? "" });
+    const result = incomeSchema(correction ? 0 : 1).safeParse({ amount: source.amount, budgetTitle: source.budgetTitle, holder: source.holder, purpose: source.purpose ?? "" });
     if (!result.success) {
         const names: Record<string, string> = { budgetTitle: "Einnahmetitel", holder: "Erhalten von", purpose: "Verwendungszweck" };
-        const messages = result.error.issues.map(issue => { const key = String(issue.path[0] ?? ""); return key === "amount" ? "Bitte einen gültigen Betrag zwischen 0,01 € und 20.000.000,00 € eingeben." : `Bitte ${names[key] ?? "alle Angaben"} vollständig ausfüllen und die zulässige Textlänge beachten.`; });
+        const messages = result.error.issues.map(issue => { const key = String(issue.path[0] ?? ""); return key === "amount" ? `Bitte einen gültigen Betrag zwischen ${correction ? "0,00" : "0,01"} € und 20.000.000,00 € eingeben.` : `Bitte ${names[key] ?? "alle Angaben"} vollständig ausfüllen und die zulässige Textlänge beachten.`; });
         throw new Error([...new Set(messages)].join(" "));
     }
     return { cardId: null, business: false, number: "", receiptIds: [], iban: "", bank: "", place: "", date: "", ...result.data };

@@ -3,6 +3,7 @@
 
 "use client";
 
+import { counted } from "@/lib/plural";
 import { toast } from "@/components/ui/Toaster";
 import { useState, useTransition } from "react";
 import { callAction } from "@/components/callAction";
@@ -197,7 +198,7 @@ export function ApiTokens({
             <p className="mt-1 text-xs text-slate-500">
               {selected.size === 0
                 ? "Alle Boards"
-                : `${selected.size} Board(s) ausgewählt`}
+                : `${counted(selected.size, "Board", "Boards")} ausgewählt`}
             </p>
           </div>
 
@@ -212,7 +213,7 @@ export function ApiTokens({
         </div>
       )}
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
       {tokens.length === 0 ? (
         <p className="text-sm text-muted">Noch keine Tokens.</p>

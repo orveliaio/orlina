@@ -1030,6 +1030,27 @@
       "when": 1797778800000,
       "tag": "0146_lookup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1797778801000,
+      "tag": "0147_german_order_and_column_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1797778802000,
+      "tag": "0148_income_voucher_refresh",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1797778803000,
+      "tag": "0149_certificate_names",
+      "breakpoints": true
     }
   ]
 }

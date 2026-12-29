@@ -86,6 +86,9 @@ test("summary, warnings and amounts come from the XML without rounding", () => {
   assert.match(summary(invoiceXml({ iban: "DE00370400440532013000" })).warnings.join(" "), /IBAN ist ungültig/);
   assert.match(summary(invoiceXml({ currency: "CHF" })).warnings.join(" "), /CHF/);
   assert.equal(summary(invoiceXml({ type: "381" })).credit, true);
+  // 31 ist eine Belastung durch den Rechnungssteller und bietet deshalb keine Überweisung an.
+  const debit = summary(invoiceXml().replace(">58<", ">31<"));
+  assert.deepEqual([debit.directDebit, invoicePayment([debit])?.transfer], [true, null]);
   // Gleicher Rechnungssteller und gleiche Nummer, unabhängig von Schreibweise und Leerzeichen.
   assert.equal(invoiceKey(plain), invoiceKey(summary(invoiceXml({ number: "re 2027/001" }))));
   assert.notEqual(invoiceKey(plain), invoiceKey(summary(invoiceXml({ number: "RE-2027-002" }))));

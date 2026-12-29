@@ -3,6 +3,7 @@
 
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { cardAssignees, users } from "@/lib/db/schema";
 
 export type AssigneeUser = {
@@ -33,7 +34,7 @@ export async function getCardAssignees(cardId: number): Promise<AssigneeUser[]> 
     .from(cardAssignees)
     .innerJoin(users, eq(users.id, cardAssignees.userId))
     .where(eq(cardAssignees.cardId, cardId))
-    .orderBy(asc(users.username));
+    .orderBy(asc(byText(users.username)));
 }
 
 /** cardId → Zugewiesene (mit Infos), für mehrere Karten in EINER Query. */
@@ -53,7 +54,7 @@ export async function getAssigneesForCards(
     .from(cardAssignees)
     .innerJoin(users, eq(users.id, cardAssignees.userId))
     .where(inArray(cardAssignees.cardId, cardIds))
-    .orderBy(asc(users.username));
+    .orderBy(asc(byText(users.username)));
   for (const r of rows) {
     const list = map.get(r.cardId) ?? [];
     list.push({ id: r.id, username: r.username, name: r.name, avatarPath: r.avatarPath });

@@ -3,6 +3,7 @@
 
 "use client";
 
+import { ActionForm } from "@/components/ActionForm";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -286,12 +287,12 @@ function AccountMenu({
             Verbindungen
           </Link>
           <div className="my-1.5 h-px bg-neutral-150" />
-          <form action={logoutAction}>
+          <ActionForm action={logoutAction}>
             <button role="menuitem" type="submit" className={`${item} w-full text-left text-danger-700 hover:bg-danger-50`}>
               <Icon icon={LogOut} />
               Abmelden
             </button>
-          </form>
+          </ActionForm>
         </div>
       )}
     </>

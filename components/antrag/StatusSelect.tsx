@@ -3,6 +3,7 @@
 
 "use client";
 
+import { actionErrorText } from "@/components/callAction";
 import { useEffect, useState } from "react";
 import { Select } from "@/components/Select";
 import { setCardStatusAction } from "@/app/intern/card/[id]/actions";
@@ -36,7 +37,7 @@ export function StatusSelect({
             if (result.error) setError(result.error);
             else setSelected(v);
           }
-          catch { setError("Dieser Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden."); }
+          catch (error) { setError(actionErrorText(error, "Dieser Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden.")); }
           finally { setSaving(false); }
         }}
       />

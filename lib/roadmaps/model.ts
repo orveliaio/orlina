@@ -137,15 +137,13 @@ export function addMonths(value: string, months: number): string {
 }
 
 /**
- * Verschiebt Termine so, dass `from` auf `to` fällt. Liegen beide auf demselben
- * Tag im Monat, wird um ganze Monate verschoben (aus 31.03. wird wieder 31.03.),
- * sonst um Tage.
+ * Verschiebt Termine so, dass `from` auf `to` fällt. Liegt `to` ganze Monate von
+ * `from` entfernt, wird um Monate verschoben (aus 31.03. wird wieder 31.03.), sonst um
+ * Tage. Gleiche Tageszahl genügt nicht: 30.06. + 1 Monat ist 31.07., nicht 30.07.
  */
 export function dateShifter(from: string, to: string): (value: string) => string {
-  if (from.slice(8) === to.slice(8)) {
-    const months = monthIndex(to) - monthIndex(from);
-    return (value) => addMonths(value, months);
-  }
+  const months = monthIndex(to) - monthIndex(from);
+  if (from.slice(8) === to.slice(8) && addMonths(from, months) === to) return (value) => addMonths(value, months);
   const days = dayNumber(to) - dayNumber(from);
   return (value) => addDays(value, days);
 }

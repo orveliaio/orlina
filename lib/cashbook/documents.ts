@@ -22,7 +22,7 @@ import { ReportPdf } from "@/lib/reports/pdf";
 import { reportErrorMessage } from "@/lib/reports/errors";
 const digest=(bytes:Buffer|string)=>createHash("sha256").update(bytes).digest("hex");
 /** Layout version of the generated Buchungsbeleg. Raising it lets every posted, dated entry receive a newly rendered voucher; earlier vouchers remain as former versions. */
-const VOUCHER_LAYOUT=3;
+const VOUCHER_LAYOUT=3,INCOME_VOUCHER_LAYOUT=4;
 
 /** Unterlagenstand beliebig vieler Vorgänge in je einer Abfrage (Buchungsübersicht, Exporte). */
 export async function cashbookDocumentStates(entryIds:number[]) {
@@ -85,7 +85,7 @@ export async function syncCashbookDocuments(entryId:number) {
       }
       if(entry.state==="posted"&&entry.bookingDate){
         const income=entry.kind==="income";
-        const key=`voucher-${digest(JSON.stringify({layout:VOUCHER_LAYOUT,...(income?{kind:"income"}:{}),id:entry.id,data:entry.data,date:entry.bookingDate,meeting:snapshot,documents:[...entry.files,...files].filter(f=>!f.obsolete).map(f=>({id:f.id,sha256:f.sha256}))}))}`;
+        const key=`voucher-${digest(JSON.stringify({layout:income?INCOME_VOUCHER_LAYOUT:VOUCHER_LAYOUT,...(income?{kind:"income"}:{}),id:entry.id,data:entry.data,date:entry.bookingDate,meeting:snapshot,documents:[...entry.files,...files].filter(f=>!f.obsolete).map(f=>({id:f.id,sha256:f.sha256}))}))}`;
         const existing=state.files.find(f=>f.id===key);
         if(existing)files.push({...existing,obsolete:false});
         else {
@@ -96,13 +96,13 @@ export async function syncCashbookDocuments(entryId:number) {
           if(income)await doc.facts(`Buchungsbeleg ${entry.bookingNumber}`,`${book.name} / Einnahme`,[
             ["Art","Einnahme"],["Buchungstag",entry.bookingDate.split("-").reverse().join(".")],["Betrag",`+ ${formatCents(entry.data.amount)}`],["Einnahmetitel",entry.data.budgetTitle],["Erhalten von",entry.data.holder],["Verwendungszweck",entry.data.purpose||"-"],
             ["Buchungsstand",original?`Korrektur zu ${original.bookingNumber}. ${entry.correctionReason}`:"Originalbuchung"],["Gebucht von",creator?.name||creator?.username||"-"],["Gebucht am",formatDateTime(entry.createdAt)],["Verfahren","Direkt gebuchte Einnahme ohne Anweisung und Unterschriften"],
-            ["Unterlagen",[...entry.files,...files].filter(f=>!f.obsolete&&f.kind!=="voucher").map(f=>f.filename).join("; ")||"Keine Unterlagen"],
+            ["Unterlagen",[...entry.files,...files].filter(f=>!f.obsolete&&f.kind!=="voucher").map(f=>f.filename).join("\n")||"Keine Unterlagen"],
           ],0);
           else await doc.facts(`Buchungsbeleg ${entry.bookingNumber}`,book.name,[
             ["Buchungstag",entry.bookingDate.split("-").reverse().join(".")],["Betrag",formatCents(entry.data.amount)],["Haushaltstitel",entry.data.budgetTitle],["Antrag / Geschäftsbedarf",entry.data.number],["Kontoinhaber",entry.data.holder],["IBAN",entry.data.iban.replace(/(.{4})(?=.)/g,"$1 ")],["Bank",entry.data.bank],["Verwendungszweck",entry.data.purpose||"-"],
             ["Sitzung",snapshot?`${snapshot.area} / ${snapshot.title}${snapshot.date?` / ${snapshot.date.split("-").reverse().join(".")}`:""}`:"Keine Sitzung verknüpft"],
             ["Buchungsstand",original?`Korrektur zu ${original.bookingNumber}. ${entry.correctionReason}`:"Originalbuchung"],["Angelegt von",creator?.name||creator?.username||"-"],["Angelegt am",formatDateTime(entry.createdAt)],["Anweisung erteilt",entry.authorizedAt?formatDateTime(entry.authorizedAt):"-"],["Erste Unterschrift",entry.firstSignedAt?`${creator?.name||creator?.username} / ${formatDateTime(entry.firstSignedAt)}`:entry.correctsId?"Direkte Korrekturbuchung":"Nicht hinterlegt (Altbestand / Demodaten)"],["Zweite Unterschrift",entry.secondSignedAt?`${second?.name||second?.username||"-"} / ${formatDateTime(entry.secondSignedAt)}`:entry.correctsId?"Direkte Korrekturbuchung":"Nicht hinterlegt (Altbestand / Demodaten)"],
-            ["Unterlagen",[...entry.files,...files].filter(f=>!f.obsolete&&f.kind!=="voucher").map(f=>f.filename).join("; ")||"Keine Unterlagen"],
+            ["Unterlagen",[...entry.files,...files].filter(f=>!f.obsolete&&f.kind!=="voucher").map(f=>f.filename).join("\n")||"Keine Unterlagen"],
           ],0);
           // Jede Erzeugung ergibt andere Bytes: Die Prüfsumme im Pfad hält eine Wiederholung nach einem abgebrochenen Versuch möglich.
           const bytes=await doc.finish(),sha256=digest(bytes),path=`cashbooks/${book.id}/vouchers/${entry.id}/${key}-${sha256}.pdf`;await publishCopy(path,bytes,sha256);files.push({id:key,kind:"voucher",filename:`${entry.bookingNumber}_Buchungsbeleg.pdf`,path,mime:"application/pdf",sha256});

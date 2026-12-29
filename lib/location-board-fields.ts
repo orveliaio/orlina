@@ -15,6 +15,7 @@ export function acceptsApplications(board:{attachmentFields:readonly string[]|nu
  return board.attachmentFields==null||["finance_request","student_card"].every(key=>board.attachmentFields!.includes(key));
 }
 export const NO_APPLICATION_UPLOADS_MESSAGE="Dieses Board hat nicht beide Anhangsbereiche „Finanzantrag“ und „Studierendenausweis“. Sie werden beim Erstellen eines Antragsboards festgelegt und lassen sich nicht nachträglich ergänzen. Bitte ein anderes Board wählen.";
+export const CLOSED_BOARD_MESSAGE="Dieses Board gehört zu einem gesperrten Haushaltsjahr und nimmt nichts mehr an. Bitte ein anderes Ziel wählen.";
 /** Routing and field settings serialize on the same board, including inactive routes. */
 export async function lockLocationBoard(tx: Transaction, boardId: number) {
  await tx.select({id:boards.id}).from(boards).where(trashAnd(activeRows.boards, eq(boards.id,boardId))).for("update");

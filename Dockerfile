@@ -25,6 +25,9 @@ RUN AUTH_SECRET="build-time-placeholder-secret-please-override-xxxx" \
     OIDC_CLIENT_ID="build-placeholder" \
     OIDC_CLIENT_SECRET="build-placeholder" \
     npm run build
+# Startbestand als einzelne Datei: Im Runtime-Image fehlen tsx und die TypeScript-Quellen.
+RUN node_modules/.bin/esbuild scripts/seed.ts --bundle --platform=node --target=node22 \
+    --external:pg-native --outfile=seed.cjs
 
 # ---- Runtime (schlank) ----
 FROM base AS runner
@@ -50,6 +53,7 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/seed.cjs ./seed.cjs
 
 # Upload-Verzeichnis (wird per Volume gemountet; DB liegt im Postgres-Container)
 RUN mkdir -p /app/uploads && chown -R nextjs:nodejs /app

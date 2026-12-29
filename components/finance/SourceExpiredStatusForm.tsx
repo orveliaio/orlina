@@ -3,9 +3,9 @@
 
 "use client";
 
-import { useActionState } from "react";
 import { setFinanceSourceExpiredStatusAction, type State } from "@/app/finanzen/actions";
 import { Select } from "@/components/Select";
+import { useFormAction } from "@/components/useFormAction";
 
 export function SourceExpiredStatusForm({
   financeBoardId,
@@ -18,13 +18,13 @@ export function SourceExpiredStatusForm({
   expiredStatusId: number | null;
   statuses: { id: number; name: string }[];
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction<State>(
     setFinanceSourceExpiredStatusAction.bind(null, financeBoardId, boardId),
-    {} as State,
+    {},
   );
   const fieldId = `expired-status-${boardId}`;
   return (
-    <form action={action} className="space-y-2">
+    <form ref={formRef} action={action} className="space-y-2">
       <label htmlFor={fieldId} className="label">Spalte für Verfallen</label>
       <div className="flex flex-wrap items-end gap-2">
         <Select

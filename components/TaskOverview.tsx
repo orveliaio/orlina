@@ -146,7 +146,7 @@ export function TaskOverview({
   function renderCard(c: TaskCardRow) {
     const fields = effPref(prefs, c.boardId).fields;
     const has = (k: string) => fields.includes(k);
-    const overdue = c.deadline != null && c.deadline < today;
+    const overdue = !c.closed && c.deadline != null && c.deadline < today;
     const prio = c.priorityId != null ? prioById.get(c.priorityId) : null;
     return (
       <Link
@@ -188,12 +188,12 @@ export function TaskOverview({
               }`}
               title={overdue ? "Überfällig" : "Deadline"}
             >
-              <Icon icon={Clock} size={14} /> {c.deadline}
+              <Icon icon={Clock} size={14} /> {formatDay(c.deadline)}
             </span>
           )}
           {has("meeting") && c.meeting && (
             <span className="inline-flex h-6 items-center gap-1 rounded-md bg-neutral-100 px-2 tabular-nums text-secondary" title="Sitzung">
-              <Icon icon={CalendarDays} size={14} /> {c.meeting}
+              <Icon icon={CalendarDays} size={14} /> {formatDay(c.meeting)}
             </span>
           )}
           {has("approved_amount") && c.approvedAmount != null && (

@@ -5,6 +5,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { inventoryBoards, type InventoryBoard } from "@/lib/db/schema";
 import { parseDbId } from "@/lib/ids";
 import { getVisibleInventoryFieldKeys } from "@/lib/inventory-fields";
@@ -39,7 +40,7 @@ export async function getPublicInventoryBoards(): Promise<InventoryBoard[]> {
     .select()
     .from(inventoryBoards)
     .where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.isPublic, true)))
-    .orderBy(asc(inventoryBoards.name));
+    .orderBy(asc(byText(inventoryBoards.name)));
 }
 
 export async function getPublicInventoryBoardById(
@@ -77,7 +78,7 @@ export async function getPublicBoardData(boardId: number): Promise<{
     .map((it) => ({
       id: it.id,
       name: it.name,
-      groupName: it.groupName,
+      groupName: visible.has("group") ? it.groupName : null,
       quantity: it.quantity,
       availableQuantity: it.availableQuantity,
       categoryIds: publicFields.includes("category") ? it.categoryIds : [],

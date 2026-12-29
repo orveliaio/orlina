@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Settings } from "lucide-react";
 import { DuplicateButton } from "@/components/roadmaps/DuplicateButton";
 import { PdfExportButton } from "@/components/roadmaps/PdfExportButton";
 import { RoadmapProgressBar } from "@/components/roadmaps/parts";
 import { RoadmapView } from "@/components/roadmaps/RoadmapView";
+import { ROADMAP_VIEW_COOKIE, showsTimeline } from "@/components/roadmaps/view-cookie";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -44,7 +46,7 @@ export default async function RoadmapPage({ params }: { params: Promise<{ id: st
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-semibold text-primary">{progress.total > 0 && <>{progress.percent} % · </>}{progressText(progress)}</span><span className="text-small text-muted">{progress.active} in Arbeit · {progress.planned} geplant{overdue > 0 && <> · <span className="font-medium text-danger-700">{overdue} überfällig</span></>}</span></div>
         <RoadmapProgressBar progress={progress} />
       </div>}
-      <RoadmapView roadmap={slim} userId={user.id} sections={sections} goals={goals} members={members} activity={activity} canEdit={allows(level, "write")} today={today} />
+      <RoadmapView roadmap={slim} userId={user.id} sections={sections} goals={goals} members={members} activity={activity} canEdit={allows(level, "write")} today={today} initialTimeline={showsTimeline((await cookies()).get(ROADMAP_VIEW_COOKIE)?.value, roadmap.id, user.id)} />
     </div>
   );
 }

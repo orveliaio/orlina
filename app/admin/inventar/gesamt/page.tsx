@@ -7,6 +7,7 @@ import Link from "next/link";
 import { asc } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { inventoryBoards } from "@/lib/db/schema";
 import { getOverviewItems } from "@/lib/inventory-overview";
 import { OverviewExport } from "@/components/inventory/OverviewExport";
@@ -30,7 +31,7 @@ export default async function InventoryOverviewPage() {
         includeInOverview: inventoryBoards.includeInOverview,
       })
       .from(inventoryBoards).where(activeRows.inventoryBoards)
-      .orderBy(asc(inventoryBoards.name)),
+      .orderBy(asc(byText(inventoryBoards.name))),
     getOverviewItems(),
   ]);
 

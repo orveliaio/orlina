@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { accounts, boardAccounts, boards } from "@/lib/db/schema";
 import { requireBoardSettingsAccess } from "@/lib/authz";
+import { settingsConflict } from "@/lib/board-settings-revision";
 import { yearAccountIds } from "@/lib/fiscal-years";
 
 type State = { error?: string; success?: string };
@@ -24,12 +25,14 @@ export async function saveBoardAccountsAction(boardId: number, _previous: State,
   if (found.length !== wanted.length) return { error: "Bitte nur vorhandene Konten auswählen." };
   const yearAccounts = await yearAccountIds(board);
   if (yearAccounts && wanted.some((id) => !yearAccounts.includes(id))) return { error: "Bitte nur Konten des Haushaltsjahres dieses Boards auswählen." };
-  await db.transaction(async (tx) => {
+  const conflict = await db.transaction(async (tx) => {
     await tx.select({ id: boards.id }).from(boards).where(and(activeRows.boards, eq(boards.id, boardId))).for("update");
+    const changed = await settingsConflict(boardId, "accounts", data, tx);
+    if (changed) return changed;
     await tx.delete(boardAccounts).where(eq(boardAccounts.boardId, boardId));
     if (ids.length) await tx.insert(boardAccounts).values(ids.map((accountId) => ({ boardId, accountId })));
     await tx.update(boards).set({ defaultAccountId: defaultId }).where(eq(boards.id, boardId));
   });
   revalidatePath(`/intern/board/${boardId}`, "layout");
-  return { success: "Konten gespeichert." };
+  return conflict ?? { success: "Konten gespeichert." };
 }

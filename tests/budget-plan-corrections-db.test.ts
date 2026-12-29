@@ -66,5 +66,7 @@ test("finance shows the union of configured applications and ledger sources once
  assert.equal(projection.cardRows.find(row=>row.id===card.id)!.breakdown![0].outstanding,8000);assert.equal(projection.cardRows.find(row=>row.id===external.id)!.breakdown![0].outstanding,5000);
  assert.equal(projection.cardRows.find(row=>row.id===card.id)!.breakdown!.find(row=>row.title==="1300")!.outstanding,3000);
  assert.equal(projection.live.get("1200"),10000);assert.equal(projection.live.get("1300"),undefined);assert.equal(projection.actual.get("1400"),4000);
+ await db.update(s.boards).set({completedStatusId:status.id}).where(eq(s.boards.id,board.id));
+ const completed=await cashbookFinanceProjection(finance,[board.id],[account.id]);assert.deepEqual(completed.cardRows.find(row=>row.id===card.id)!.breakdown!.map(row=>row.outstanding),[0,0],"completed applications have nothing left to pay");assert.equal(completed.live.get("1200"),2000);
  const moved=await cashbookFinanceProjection(finance,[],[account.id]);assert.equal(moved.cardRows.length,2);assert.equal(moved.cardRows.find(row=>row.id===external.id)!.actualAmount,4000);
 });

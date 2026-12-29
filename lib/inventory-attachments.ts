@@ -19,6 +19,7 @@ import {
   INVENTORY_ATTACHMENT_KINDS,
   INVENTORY_ATTACHMENT_LABELS,
   type InventoryAttachmentKind,
+  type ListedAttachment,
 } from "@/lib/inventory-attachment-kinds";
 
 // Für bestehende Server-Importe aus diesem Modul weiterreichen.
@@ -28,16 +29,25 @@ export {
   type InventoryAttachmentKind,
 };
 
+const listed = {
+  id: inventoryAttachments.id,
+  kind: inventoryAttachments.kind,
+  filename: inventoryAttachments.filename,
+  mime: inventoryAttachments.mime,
+  uploadedAt: inventoryAttachments.uploadedAt,
+  fromBorrower: sql<boolean>`${inventoryAttachments.uploadedBy} is null`,
+};
+
 /** Alle Dateien eines Gegenstands, nach Art gruppiert (neueste zuerst). */
 export async function listInventoryAttachments(
   itemId: number,
-): Promise<Record<InventoryAttachmentKind, InventoryAttachment[]>> {
+): Promise<Record<InventoryAttachmentKind, ListedAttachment[]>> {
   const rows = await db
-    .select()
+    .select(listed)
     .from(inventoryAttachments)
     .where(trashAnd(activeRows.inventoryAttachments, eq(inventoryAttachments.itemId, itemId)))
     .orderBy(desc(inventoryAttachments.uploadedAt));
-  const grouped: Record<InventoryAttachmentKind, InventoryAttachment[]> = {
+  const grouped: Record<InventoryAttachmentKind, ListedAttachment[]> = {
     receipt: [],
     loan_request: [],
     loan_contract: [],
@@ -54,10 +64,10 @@ export async function listInventoryAttachments(
 /** Dateien, die an einen konkreten Entleihvorgang/Anfrage gebunden sind. */
 export async function listLoanAttachments(
   loanId: number,
-): Promise<InventoryAttachment[]> {
+): Promise<ListedAttachment[]> {
   if (parseDbId(loanId) == null) return [];
   return db
-    .select()
+    .select(listed)
     .from(inventoryAttachments)
     .where(trashAnd(activeRows.inventoryAttachments, eq(inventoryAttachments.loanId, loanId)))
     .orderBy(desc(inventoryAttachments.uploadedAt));

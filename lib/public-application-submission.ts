@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { logUnexpected } from "@/lib/reports/errors";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -61,13 +62,13 @@ export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // Zod prüft nur die Länge.
 const schema = z.object({
   email: emailAddressSchema,
-  locationId: z.coerce.number().int().positive("Bitte einen Standort wählen.").max(MAX_DB_ID, "Bitte einen Standort wählen."),
+  locationId: z.coerce.number("Bitte einen Standort wählen.").int("Bitte einen Standort wählen.").positive("Bitte einen Standort wählen.").max(MAX_DB_ID, "Bitte einen Standort wählen."),
   title: z
     .preprocess(sanitizeSingleLine, z.string())
-    .pipe(z.string().min(1, "Bitte einen Antragsgegenstand angeben.").max(200)),
+    .pipe(z.string().min(1, "Bitte einen Antragsgegenstand angeben.").max(200, "Der Antragsgegenstand darf höchstens 200 Zeichen lang sein.")),
   applicant: z
     .preprocess(sanitizeSingleLine, z.string())
-    .pipe(z.string().min(1, "Bitte den Antragsteller angeben.").max(200)),
+    .pipe(z.string().min(1, "Bitte den Antragsteller angeben.").max(200, "Der Name darf höchstens 200 Zeichen lang sein.")),
 });
 
 /** Die vier Datei-Slots des öffentlichen Formulars, in fester Reihenfolge. */
@@ -218,117 +219,11 @@ function fileOrNull(v: unknown): File | null {
   return v instanceof File && v.size > 0 ? v : null;
 }
 
-/**
- * Validiert Felder, Standort und Dateien und legt bei Erfolg den Antrag an.
- *
- * Atomar: Karte, Aktivität, Antragsnummer, Anhänge (und der optionale
- * `withinTx`-Hook) liegen in EINER Transaktion. Rollt sie zurück, werden die
- * bereits geschriebenen Dateien wieder entfernt — es bleibt weder eine halbe
- * Karte noch eine Datei-Leiche zurück.
- */
-export async function submitPublicApplication<T = never>(
-  raw: {
-    email?: unknown;
-    locationId: unknown;
-    title: unknown;
-    applicant: unknown;
-    files: Record<string, unknown>;
-  },
-  opts: SubmissionOptions<T>,
-): Promise<SubmissionSuccess | SubmissionFailure | SubmissionAborted<T>> {
-  // --- 1. Textfelder -------------------------------------------------------
-  const parsed = schema.safeParse({
-    email: raw.email,
-    locationId: raw.locationId,
-    title: raw.title,
-    applicant: raw.applicant,
-  });
-  if (!parsed.success) {
-    const issues: FieldIssue[] = parsed.error.issues.map((i) => ({
-      field: String(i.path[0] ?? ""),
-      message: i.message,
-    }));
-    return {
-      ok: false,
-      reason: "validation",
-      message: issues[0]?.message ?? "Ungültige Eingabe.",
-      issues,
-    };
-  }
-
-  // --- 2. Standort + Routingziel ------------------------------------------
-  const [moduleState]=await db.select().from(applicationFormModules).where(eq(applicationFormModules.id,1));
-  const [location] = await db
-    .select()
-    .from(locations)
-    .where(trashAnd(activeRows.locations, eq(locations.id, parsed.data.locationId)))
-    .limit(1);
-  // Identische Bedingung wie die öffentliche Standortliste: aktiviert UND
-  // vollständig geroutet. Sonst gäbe es kein Ziel für die Karte.
-  //
-  // Die Zielspalte muss zusätzlich WIRKLICH zum Ziel-Board gehören. Wird ein
-  // Board umkonfiguriert, kann `target_status_id` auf eine fremde Spalte zeigen
-  // (die FKs verhindern das nicht, sie sind einzeln gültig). Ohne diese Prüfung
-  // entstünde eine Karte, die in einer Spalte eines anderen Boards hängt und auf
-  // keinem Board auftaucht.
-  //
-  // Und das Ziel darf kein Leih-System-Board sein — identische Bedingung wie in
-  // `listPublicLocations`, damit Auswahl und Einreichung nicht auseinanderlaufen
-  // (Begründung dort).
-  const routedStatus =
-    location?.targetBoardId && location?.targetStatusId
-      ? (
-          await db
-            .select({ id: boardStatuses.id, isApplicationBoard:boards.isApplicationBoard, attachmentFields:boards.attachmentFields })
-            .from(boardStatuses)
-            .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, boardStatuses.boardId)))
-            .where(
-              trashAnd(activeRows.boardStatuses, and(
-                eq(boardStatuses.id, location.targetStatusId),
-                eq(boardStatuses.boardId, location.targetBoardId),
-                isNull(boards.inventoryBoardId),
-                isNull(boards.closedAt),
-              )),
-            )
-            .limit(1)
-        )[0]
-      : undefined;
-  // Finanzanträge werden ausschließlich über das Antragsportal gestellt.
-  if (location?.module === "finance") {
-    return {
-      ok: false,
-      reason: "location",
-      message: "Finanzanträge werden ausschließlich über das Antragsportal gestellt.",
-      issues: [{ field: "locationId", message: "Finanzanträge werden ausschließlich über das Antragsportal gestellt." }],
-    };
-  }
-  if (
-    !location ||
-    !location.enabled ||
-    moduleState?.activeModule!==location.module ||
-    !location.targetBoardId ||
-    !location.targetStatusId ||
-    !routedStatus ||
-    (location.module==="finance"&&!routedStatus.isApplicationBoard)
-  ) {
-    return {
-      ok: false,
-      reason: "location",
-      message: "Der gewählte Standort ist nicht verfügbar.",
-      issues: [
-        { field: "locationId", message: "Der gewählte Standort ist nicht verfügbar." },
-      ],
-    };
-  }
-
-  // --- 3. Dateien: Pflicht, Typ, Größe ------------------------------------
+/** Prüft Pflicht, Typ und Größe der Dateien und liest ihre Bytes. */
+async function readUploads(files: Record<string, unknown>): Promise<PreparedUpload[] | SubmissionFailure> {
   const picked: { slot: (typeof APPLICATION_FILE_SLOTS)[number]; file: File }[] = [];
   for (const slot of APPLICATION_FILE_SLOTS) {
-    const file = fileOrNull(raw.files[slot.field]);
-    if(location.module==="finance" && routedStatus.attachmentFields!=null && !routedStatus.attachmentFields.includes(slot.field)){
-      if(file)return {ok:false,reason:"validation",message:"Dieser Anhangstyp ist für den gewählten Standort nicht verfügbar.",issues:[{field:slot.field,message:"Anhangstyp nicht verfügbar."}]};
-      continue;
-    }
+    const file = fileOrNull(files[slot.field]);
     if (!file) {
       if (slot.required) {
         return {
@@ -367,7 +262,7 @@ export async function submitPublicApplication<T = never>(
     picked.push({ slot, file });
   }
 
-  // --- 4. Dateien EINMAL lesen -------------------------------------------
+  // Dateien EINMAL lesen.
   // Danach arbeiten Fingerprint (API) und Speicherung auf denselben Bytes.
   const prepared: PreparedUpload[] = [];
   for (const p of picked) {
@@ -382,8 +277,130 @@ export async function submitPublicApplication<T = never>(
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }
+  return prepared;
+}
 
-  // --- 5. Zielposition + Standardkonto ------------------------------------
+/**
+ * Validiert Felder, Standort und Dateien und legt bei Erfolg den Antrag an.
+ *
+ * Atomar: Karte, Aktivität, Antragsnummer, Anhänge (und der optionale
+ * `withinTx`-Hook) liegen in EINER Transaktion. Rollt sie zurück, werden die
+ * bereits geschriebenen Dateien wieder entfernt — es bleibt weder eine halbe
+ * Karte noch eine Datei-Leiche zurück.
+ */
+export async function submitPublicApplication<T = never>(
+  raw: {
+    email?: unknown;
+    locationId: unknown;
+    title: unknown;
+    applicant: unknown;
+    files: Record<string, unknown>;
+  },
+  opts: SubmissionOptions<T>,
+): Promise<SubmissionSuccess | SubmissionFailure | SubmissionAborted<T>> {
+  // --- 1. Textfelder -------------------------------------------------------
+  const parsed = schema.safeParse({
+    email: raw.email,
+    locationId: raw.locationId,
+    title: raw.title,
+    applicant: raw.applicant,
+  });
+  if (!parsed.success) {
+    const issues: FieldIssue[] = parsed.error.issues.map((i) => ({
+      field: String(i.path[0] ?? ""),
+      message: i.message,
+    }));
+    return {
+      ok: false,
+      reason: "validation",
+      message: issues[0]?.message ?? "Ungültige Eingabe.",
+      issues,
+    };
+  }
+
+  // Eine bereits angenommene Einreichung bleibt abrufbar, auch wenn der Standort
+  // inzwischen deaktiviert ist: Sonst verlöre ein Client nach einer verlorenen
+  // Antwort seinen Status-Link endgültig.
+  const replayOr = async (failure: SubmissionFailure): Promise<SubmissionFailure | SubmissionAborted<T>> => {
+    const { preflightTx } = opts;
+    if (!preflightTx) return failure;
+    const uploads = await readUploads(raw.files);
+    if (!Array.isArray(uploads)) return failure;
+    const early = await db.transaction((tx) => preflightTx(tx, uploads, parsed.data));
+    return early == null ? failure : { ok: false, reason: "aborted", value: early };
+  };
+
+  // --- 2. Standort + Routingziel ------------------------------------------
+  const [moduleState]=await db.select().from(applicationFormModules).where(eq(applicationFormModules.id,1));
+  const [location] = await db
+    .select()
+    .from(locations)
+    .where(trashAnd(activeRows.locations, eq(locations.id, parsed.data.locationId)))
+    .limit(1);
+  // Identische Bedingung wie die öffentliche Standortliste: aktiviert UND
+  // vollständig geroutet. Sonst gäbe es kein Ziel für die Karte.
+  //
+  // Die Zielspalte muss zusätzlich WIRKLICH zum Ziel-Board gehören. Wird ein
+  // Board umkonfiguriert, kann `target_status_id` auf eine fremde Spalte zeigen
+  // (die FKs verhindern das nicht, sie sind einzeln gültig). Ohne diese Prüfung
+  // entstünde eine Karte, die in einer Spalte eines anderen Boards hängt und auf
+  // keinem Board auftaucht.
+  //
+  // Und das Ziel darf kein Leih-System-Board sein — identische Bedingung wie in
+  // `listPublicLocations`, damit Auswahl und Einreichung nicht auseinanderlaufen
+  // (Begründung dort).
+  const routedStatus =
+    location?.targetBoardId && location?.targetStatusId
+      ? (
+          await db
+            .select({ id: boardStatuses.id, isApplicationBoard:boards.isApplicationBoard })
+            .from(boardStatuses)
+            .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, boardStatuses.boardId)))
+            .where(
+              trashAnd(activeRows.boardStatuses, and(
+                eq(boardStatuses.id, location.targetStatusId),
+                eq(boardStatuses.boardId, location.targetBoardId),
+                isNull(boards.inventoryBoardId),
+                isNull(boards.closedAt),
+              )),
+            )
+            .limit(1)
+        )[0]
+      : undefined;
+  // Finanzanträge werden ausschließlich über das Antragsportal gestellt.
+  if (location?.module === "finance") {
+    return {
+      ok: false,
+      reason: "location",
+      message: "Finanzanträge werden ausschließlich über das Antragsportal gestellt.",
+      issues: [{ field: "locationId", message: "Finanzanträge werden ausschließlich über das Antragsportal gestellt." }],
+    };
+  }
+  if (
+    !location ||
+    !location.enabled ||
+    moduleState?.activeModule!==location.module ||
+    !location.targetBoardId ||
+    !location.targetStatusId ||
+    !routedStatus ||
+    (location.module==="finance"&&!routedStatus.isApplicationBoard)
+  ) {
+    return replayOr({
+      ok: false,
+      reason: "location",
+      message: "Der gewählte Standort ist nicht verfügbar.",
+      issues: [
+        { field: "locationId", message: "Der gewählte Standort ist nicht verfügbar." },
+      ],
+    });
+  }
+
+  // --- 3. Dateien ---------------------------------------------------------
+  const prepared = await readUploads(raw.files);
+  if (!Array.isArray(prepared)) return prepared;
+
+
+  // --- 4. Zielposition + Standardkonto ------------------------------------
   const targetBoardId = location.targetBoardId;
   const targetStatusId = location.targetStatusId;
   const [maxRow] = await db
@@ -394,7 +411,7 @@ export async function submitPublicApplication<T = never>(
     );
   const position = (maxRow?.m ?? -1) + 1;
 
-  // --- 6. Anlegen ---------------------------------------------------------
+  // --- 5. Anlegen ---------------------------------------------------------
   let token = "";
   let cardId = 0;
   let assignedNumber: string | null = null;
@@ -497,7 +514,8 @@ export async function submitPublicApplication<T = never>(
     }
   } catch (error) {
     for(const path of writtenPaths)await deleteStoredFile(path);
-    if(error instanceof ApplicationRoutingChangedError)return {ok:false,reason:"location",message:error.message};
+    if(error instanceof ApplicationRoutingChangedError)return replayOr({ok:false,reason:"location",message:error.message});
+    logUnexpected("antrag", error);
     return {
       ok: false,
       reason: "internal",

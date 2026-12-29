@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -119,7 +120,7 @@ export async function renameAccountAction(
 export async function deleteAccountAction(accountId: number, confirmation?: unknown): Promise<State | void> {
   const user=await requireAdmin();
   try { await moveToTrash(user, "account", accountId, confirmation); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "admin/accounts")}; }
   revalidatePath("/admin/accounts"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }
 

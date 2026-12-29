@@ -25,7 +25,7 @@ export async function GET(
   if (boardId == null) return new Response("Not found", { status: 404 });
   const board = await getBoardById(boardId);
   if (!board || !(await canAccessBoard(user, board))) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Not found", { status: 404 });
   }
 
   const [config] = await db

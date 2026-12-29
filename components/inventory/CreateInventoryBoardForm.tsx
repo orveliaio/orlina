@@ -37,7 +37,7 @@ export function CreateInventoryBoardForm() {
         <textarea id="inv-desc" name="description" className="input" rows={3} />
       </div>
 
-      {state.error && <p className="text-sm text-red-600">{state.error}</p>}
+      {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
       <button type="submit" disabled={pending} className="btn-primary">
         Inventar erstellen
       </button>

@@ -6,7 +6,8 @@ import Link from "next/link";
 import { BookOpenText, ChartPie, ChevronRight, FileSignature } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { requireAdmin } from "@/lib/auth";
-import { count } from "drizzle-orm";
+import { count, eq, type SQL } from "drizzle-orm";
+import { activeRows } from "@/lib/trash-visibility";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import {
@@ -19,8 +20,9 @@ import {
   users,
 } from "@/lib/db/schema";
 
-async function tally(table: PgTable): Promise<number> {
-  const [row] = await db.select({ c: count() }).from(table);
+/** `where` wie in der verlinkten Liste, damit die Zahl dort wiederzufinden ist. */
+async function tally(table: PgTable, where?: SQL): Promise<number> {
+  const [row] = await db.select({ c: count() }).from(table).where(where);
   return row?.c ?? 0;
 }
 
@@ -31,16 +33,16 @@ export default async function AdminOverview() {
 
   const stats: { label: string; value: number; href?: string }[] = [
     { label: "E-Mail / SMTP", value: await tally(emailOutbox), href: "/admin/email" },
-    { label: "Nutzer", value: await tally(users), href: "/admin/users" },
-    { label: "Gruppen", value: await tally(groups), href: "/admin/groups" },
-    { label: "Boards", value: await tally(boards), href: "/admin/boards" },
-    { label: "Standorte", value: await tally(locations), href: "/admin/standorte" },
+    { label: "Nutzer", value: await tally(users, eq(users.isSystem, false)), href: "/admin/users" },
+    { label: "Gruppen", value: await tally(groups, activeRows.groups), href: "/admin/groups" },
+    { label: "Boards", value: await tally(boards, activeRows.boards), href: "/admin/boards" },
+    { label: "Standorte", value: await tally(locations, activeRows.locations), href: "/admin/standorte" },
     {
       label: "Feedback-Bereiche",
-      value: await tally(feedbackAreas),
+      value: await tally(feedbackAreas, activeRows.feedbackAreas),
       href: "/admin/umfragen",
     },
-    { label: "Karten", value: await tally(cards) },
+    { label: "Karten", value: await tally(cards, activeRows.cards) },
   ];
   const label = (value: number, singular: string, plural: string) => `${value.toLocaleString("de-DE")} ${value === 1 ? singular : plural}`;
   return (

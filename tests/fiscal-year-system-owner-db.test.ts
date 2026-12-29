@@ -19,7 +19,7 @@ after(()=>pool.end());
 
 test("year resources belong to the system and are only deleted with an empty account or year",async()=>{
  assert.match(new URL(process.env.DATABASE_URL!).pathname,/^\/orlina_workflows_test_/);
- const suffix=randomUUID(),Y=3000+Math.floor(Math.random()*5000);
+ const suffix=randomUUID(),Y=5000+Math.floor(Math.random()*900);
  const [admin,other]=await db.insert(s.users).values([{username:`system-admin-${suffix}`,role:"admin" as const},{username:`system-other-${suffix}`,role:"admin" as const}]).returning();
  const [account]=await db.insert(s.accounts).values({name:`System ${suffix}`}).returning();
  const systemId=await systemUserId();

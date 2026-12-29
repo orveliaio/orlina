@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import {
   authorizeMcp,
+  oauthOrigin,
   validateAuthorization,
   type AuthorizationRequest,
 } from "@/lib/mcp-oauth";
@@ -26,6 +27,7 @@ export async function consentAction(
   if (form.get("decision") === "deny") {
     const url = new URL(request.redirect_uri);
     url.searchParams.set("error", "access_denied");
+    url.searchParams.set("iss", oauthOrigin());
     if (request.state !== undefined)
       url.searchParams.set("state", request.state);
     redirect(url.toString());

@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -15,6 +16,7 @@ import { db } from "@/lib/db";
 import { boardTemplates, boardTemplateStatuses } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
 
@@ -22,8 +24,8 @@ export type State = { error?: string; success?: string };
 const NAME_TAKEN = "Es gibt bereits ein Template mit diesem Namen (auch im Papierkorb). Bitte einen anderen Namen wählen.";
 
 const nameSchema = z.object({
-  name: z.string().min(1, "Name erforderlich.").max(120),
-  description: z.string().max(300).optional(),
+  name: z.preprocess(sanitizeSingleLine, z.string().min(1, "Name erforderlich.").max(120, "Der Name darf höchstens 120 Zeichen haben.")),
+  description: z.string().max(300, "Die Beschreibung darf höchstens 300 Zeichen haben.").optional().transform((value) => value && sanitizeMultiLine(value)),
 });
 
 function rev(templateId: number) {
@@ -86,7 +88,7 @@ export async function renameTemplateAction(
 export async function deleteTemplateAction(templateId: number, confirmation?: unknown,entityName?:unknown): Promise<{ error?: string } | void> {
   const user=await requireTemplateManager();
   try { await moveToTrash(user, "board_template", templateId, confirmation,{entityName}); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "vorlagen/boards")}; }
   revalidatePath("/vorlagen/boards"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }
 
@@ -95,7 +97,7 @@ export async function addTemplateStatusAction(
   formData: FormData,
 ): Promise<void> {
   await requireTemplateManager();
-  const name = String(formData.get("name") ?? "").trim();
+  const name = sanitizeSingleLine(formData.get("name"));
   if (!name) return;
   const [row] = await db
     .select({ m: max(boardTemplateStatuses.position) })
@@ -114,7 +116,7 @@ export async function renameTemplateStatusAction(
   formData: FormData,
 ): Promise<State> {
   await requireTemplateManager();
-  const name = String(formData.get("name") ?? "").trim();
+  const name = sanitizeSingleLine(formData.get("name"));
   if (!name) return { error: "Name erforderlich." };
   await db
     .update(boardTemplateStatuses)

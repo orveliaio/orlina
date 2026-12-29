@@ -41,7 +41,8 @@ export type InvoiceSummary = {
 };
 
 const CREDIT_CODES = new Set(["81", "83", "261", "262", "296", "308", "381", "396", "420", "458", "532"]);
-const PULL_CODES = new Set(["48", "49", "54", "55", "59"]), TRANSFER_CODES = new Set(["30", "31", "42", "57", "58"]);
+// 31 („Debit transfer“) ist eine Belastung durch den Rechnungssteller: nicht zusätzlich überweisen.
+const PULL_CODES = new Set(["31", "48", "49", "54", "55", "59"]), TRANSFER_CODES = new Set(["30", "42", "57", "58"]);
 
 /** Dezimaltext der Rechnung → Cent, ohne Gleitkommarechnung und ohne stilles Runden. */
 export function decimalToCents(value: string): number | null {

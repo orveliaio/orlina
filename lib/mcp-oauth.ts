@@ -21,6 +21,7 @@ import {
 } from "@/lib/db/schema";
 import { env } from "@/lib/env";
 import { getAccessibleBoards } from "@/lib/authz";
+import { sanitizeSingleLine } from "@/lib/text";
 import type { ApiContext } from "@/lib/api-token";
 
 export class McpGrantError extends Error {}
@@ -40,6 +41,8 @@ export function tokenHash(value: string) {
 const secret = () => randomBytes(32).toString("base64url");
 export function validRedirect(value: string): boolean {
   try {
+    // `new URL` maskiert Steuer- und Leerzeichen; gespeichert und verglichen wird aber der Rohtext.
+    if (/[\u0000-\u0020\u007f]/.test(value)) return false;
     const u = new URL(value);
     return (
       !u.username &&
@@ -55,7 +58,7 @@ export function validRedirect(value: string): boolean {
 }
 export const registrationSchema = z
   .object({
-    client_name: z.string().trim().min(1).max(100),
+    client_name: z.string().max(1000).transform(sanitizeSingleLine).pipe(z.string().min(1).max(100)),
     redirect_uris: limitArrayLength(
       z.array(z.string().max(2000).refine(validRedirect)).min(1).max(10),
       10,
@@ -71,7 +74,7 @@ export const registrationSchema = z
 export const authorizationSchema = z
   .object({
     response_type: z.literal("code"),
-    client_id: z.string().min(1).max(200),
+    client_id: z.string().regex(/^[\x21-\x7e]{1,200}$/),
     redirect_uri: z.string().max(2000),
     code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     code_challenge_method: z.literal("S256"),
@@ -79,7 +82,8 @@ export const authorizationSchema = z
     scope: acceptedScope.default(oauthScope),
     resource: z.string().max(2000),
   })
-  .strict();
+  // RFC 6749 §3.1: Unbekannte Parameter (z. B. `prompt`) werden ignoriert, nicht abgewiesen.
+  .strip();
 export type AuthorizationRequest = z.infer<typeof authorizationSchema>;
 export async function validateAuthorization(input: unknown) {
   const parsed = authorizationSchema.safeParse(input);

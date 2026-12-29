@@ -30,7 +30,7 @@ export function AvailabilityBadge({
   }
   if (availability === "lent") {
     return (
-      <Badge tone="warning" icon={ArrowRightLeft}>
+      <Badge tone="warning" icon={ArrowRightLeft} className="max-sm:h-auto max-sm:whitespace-normal max-sm:py-0.5 max-sm:[&>span]:whitespace-normal">
         entliehen{until ? ` bis ${fmtDate(until)}` : ""}
       </Badge>
     );

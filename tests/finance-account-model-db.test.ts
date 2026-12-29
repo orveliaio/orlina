@@ -118,8 +118,13 @@ test("account-based finance overviews collect plans and bookings of one account 
  const nextYear=await loadFinanceData(site2027);
  assert.deepEqual(nextYear.cardRows.map(row=>row.number).sort(),["S-1","S-2"],"2027: plans of that year and cards booked in its cashbook");
  assert.equal(nextYear.actual.rows[0].spent,3000);
+ assert.equal(nextYear.cardRows.find(row=>row.number==="S-1")!.approvedAmount,0,"the open amount of the 2026 plan is only listed in 2026");
 
  await db.update(s.cards).set({statusId:paid.id}).where(eq(s.cards.id,local.id));
  const completed=await loadFinanceData(site2026);
  assert.equal(completed.live.rows.find(r=>r.haushaltstitel==="1200")!.spent,19000,"completed applications count only their payments");
+ const finished=completed.cardRows.find(row=>row.number==="S-1")!;
+ assert.deepEqual([finished.approvedAmount,finished.breakdown![0].approved,finished.breakdown![0].paid],[0,10000,7000],"nothing remains open after completion");
+ const sum=(rows:{spent:number}[])=>rows.reduce((total,row)=>total+row.spent,0);
+ assert.equal(sum(completed.live.rows)-sum(completed.actual.rows),completed.cardRows.reduce((total,row)=>total+(row.approvedAmount??0),0),"live minus actual equals the open amounts of the application list");
 });

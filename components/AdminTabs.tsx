@@ -68,6 +68,7 @@ const groups: { label: string; items: { href: string; label: string; exact?: boo
  */
 export function AdminTabs() {
   const pathname = usePathname() ?? "";
+  const nav = useRef<HTMLElement>(null);
   const chips = useRef<HTMLDivElement>(null);
   const shown = useRef(false);
   // Auf dem Handy läge der offene Bereich sonst außerhalb des Bildschirms.
@@ -80,9 +81,17 @@ export function AdminTabs() {
     const offset = active.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
     row.scrollLeft = offset - (row.clientWidth - active.offsetWidth) / 2;
   }, [pathname]);
+  // Desktop: Die Liste ist oft länger als das Fenster, der offene Bereich soll sichtbar sein.
+  useLayoutEffect(() => {
+    const list = nav.current;
+    const active = list?.querySelector<HTMLElement>('ul [aria-current="page"]')?.getBoundingClientRect();
+    if (!list || !active?.height) return;
+    const box = list.getBoundingClientRect();
+    if (active.bottom > box.bottom || active.top < box.top) list.scrollTop += active.top - box.top - (box.height - active.height) / 2;
+  }, [pathname]);
   const isActive = (item: { href: string; exact?: boolean }) => (item.exact ? pathname === item.href : pathname.startsWith(item.href));
   return (
-    <nav aria-label="Admin-Bereiche" className="settings-nav">
+    <nav ref={nav} aria-label="Admin-Bereiche" className="settings-nav lg:scroll-pt-[45%]">
       <div ref={chips} className="scrollbar-none -mx-4 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 lg:hidden">
         {groups.flatMap((group) => group.items).map((item) => {
           const active = isActive(item);
@@ -118,7 +127,7 @@ export function AdminTabs() {
                       className={clsx(
                         "relative flex h-8 items-center rounded-lg px-2.5 text-sm transition-colors duration-fast",
                         active
-                          ? "bg-selected font-semibold text-brand-800 before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[3px] before:rounded-r-full before:bg-brand-600"
+                          ? "bg-selected font-semibold text-brand-800 [scroll-initial-target:nearest] before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[3px] before:rounded-r-full before:bg-brand-600"
                           : "font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary",
                       )}
                     >

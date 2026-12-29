@@ -7,6 +7,7 @@ import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
 import { addAbortSignal, type Readable } from "node:stream";
 import {
+  AuthType,
   createClient,
   getPatcher,
   type WebDAVClient,
@@ -99,8 +100,9 @@ function installRedirectGuard(): void {
 function client(creds: NcCredentials): WebDAVClient {
   installRedirectGuard();
   return createClient(creds.url, {
-    username: creds.username,
-    password: creds.password,
+    // Der Client kodiert Zugangsdaten als Latin-1; Nextcloud erwartet UTF-8 (Umlaute, „€“).
+    authType: AuthType.None,
+    headers: { Authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`, "utf8").toString("base64")}` },
     httpAgent: guardedHttpAgent,
     httpsAgent: guardedHttpsAgent,
   });
@@ -117,7 +119,11 @@ function normalizeBase(folder: string): string {
 
 async function ensureDir(c: WebDAVClient, path: string): Promise<void> {
   if (!(await c.exists(path))) {
-    await c.createDirectory(path, { recursive: true });
+    try { await c.createDirectory(path, { recursive: true }); }
+    catch (error) {
+      // Eine gleichzeitige Übertragung kann den Ordner inzwischen angelegt haben (405 vom Server).
+      if (!(await c.exists(path).catch(() => false))) throw error;
+    }
   }
 }
 

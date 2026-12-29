@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { counted } from "@/lib/plural";
 import { archivedFiscalYearIds } from "@/lib/archive-access";
 import { activeRows } from "@/lib/trash-visibility";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { cards, boards, users } from "@/lib/db/schema";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { OwnerSettings } from "@/components/ownership/OwnerSettings";
@@ -32,7 +34,7 @@ export default async function AdminBoardsPage() {
     })
     .from(boards)
     .leftJoin(users, eq(users.id, boards.ownerId)).where(activeRows.boards)
-    .orderBy(boards.name);
+    .orderBy(byText(boards.name));
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
   const rows = allRows.filter((b) => b.fiscalYearId == null || !archived.has(b.fiscalYearId));
 
@@ -64,7 +66,7 @@ export default async function AdminBoardsPage() {
                       </span>
                     )}
                     <span className="ml-2 text-sm text-slate-500">
-                      {b.cards} Karte(n)
+                      {counted(Number(b.cards), "Karte", "Karten")}
                     </span>
                   </div>
                   {b.closedAt ? <p className="w-full border-t border-slate-100 pt-4 text-sm text-muted">Für das Haushaltsjahr gesperrt, keine Änderungen oder Löschung möglich.</p> : b.fiscalYearId != null ? <p className="w-full border-t border-slate-100 pt-4 text-sm text-muted">Gehört zu einem Haushaltsjahr und damit dem System; löschbar nur mit dem ganzen, noch leeren Jahr.</p> : <div className="w-full space-y-4 border-t border-slate-100 pt-4">

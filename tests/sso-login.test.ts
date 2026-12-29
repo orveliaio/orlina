@@ -25,7 +25,7 @@ test("OIDC callback accepts optional offline access and retains live SSO validat
   const context = globalThis as unknown as { __loginTest: Fixture };
   const mocks: Record<string, string> = {
     "@/lib/env": 'export const env={APP_BASE_URL:"https://orlina.example",OIDC_CLIENT_ID:"orlina"}',
-    "@/lib/auth/session": 'export async function getSession(){return globalThis.__loginTest.session} export async function saveSession(){globalThis.__loginTest.saved++}',
+    "@/lib/auth/session": 'export async function getSession(){return globalThis.__loginTest.session} export async function saveSession(session){if((session.refreshToken??"").length>2600)throw Error("cookie too big");globalThis.__loginTest.saved++}',
     "@/lib/auth/provision": 'export async function provisionUser(){return globalThis.__loginTest.provision}',
     "@/lib/oidc": `
       export async function exchangeCode(uri,code,verifier){
@@ -68,6 +68,8 @@ test("OIDC callback accepts optional offline access and retains live SSO validat
     const response = await loaded.exports.GET({ nextUrl: new URL(`https://orlina.example/api/auth/callback?code=code&state=${state}`) });
     return response.headers.get("location");
   }
+  /** Fehlgeschlagene Anmeldung: Das Ziel bleibt für den nächsten Versuch erhalten. */
+  const failed = (error: string) => `https://orlina.example/login?next=%2Fintern%2Fkonto&error=${error}`;
   try {
     await t.test("regular refresh token works without offline scope; stale access token is removed", async () => {
       const f = reset(); const before = Date.now();
@@ -96,40 +98,50 @@ test("OIDC callback accepts optional offline access and retains live SSO validat
       const f = reset(false); delete f.introspection!.sub;
       assert.equal(await login(), "https://orlina.example/intern/konto");
       reset(false); delete context.__loginTest.introspection!.sub; context.__loginTest.userinfo = { sub: "other" };
-      assert.equal(await login(), "https://orlina.example/login?error=sso_check");
+      assert.equal(await login(), failed("sso_check"));
     });
     await t.test("access-only login never exceeds the 14-day maximum and needs an access token", async () => {
       const f = reset(false); f.tokens.expires_in = SESSION_TTL_SECONDS * 2;
       assert.equal(await login(), "https://orlina.example/intern/konto");
       assert.ok(Number(f.session.authExpiresAt) <= Date.now() + SESSION_TTL_SECONDS * 1000);
       reset(false).tokens.access_token = undefined;
-      assert.equal(await login(), "https://orlina.example/login?error=sso_check");
+      assert.equal(await login(), failed("sso_check"));
     });
     await t.test("missing, expired or malformed access-token lifetimes cannot create a session", async () => {
       for (const expiry of [undefined, 0, -1, Infinity, NaN, "3600"]) {
         const f = reset(false); f.tokens.expires_in = expiry;
-        assert.equal(await login(), "https://orlina.example/login?error=sso_check");
+        assert.equal(await login(), failed("sso_check"));
         assert.equal(f.session.userId, 99);
       }
     });
     await t.test("both token modes reject inactive tokens, outages, wrong subjects and wrong clients", async () => {
       for (const refresh of [true, false]) for (const value of [null, { active: false }, { active: true, client_id: "other", sub: "subject" }, { active: true, client_id: "orlina", sub: "other" }, { active: true, client_id: "orlina", sub: "subject", exp: 1 }]) {
         const f = reset(refresh); f.introspection = value;
-        assert.equal(await login(), "https://orlina.example/login?error=sso_check");
+        assert.equal(await login(), failed("sso_check"));
         assert.equal(f.session.userId, 99);
       }
     });
+    await t.test("credentials too large for the cookie end in a message instead of an error page", async () => {
+      const f = reset(), log = console.error; f.tokens.refresh_token = "x".repeat(3500);
+      try { console.error = () => {}; assert.equal(await login(), failed("callback")); } finally { console.error = log; }
+      for (const key of ["userId", "refreshToken", "idToken", "oauth"]) assert.equal(f.session[key], undefined, key);
+      assert.equal(f.saved, 1);
+    });
     await t.test("state mismatch and locally inactive accounts still fail", async () => {
       const f = reset();
-      assert.equal(await login("wrong"), "https://orlina.example/login?error=state");
+      assert.equal(await login("wrong"), failed("state"));
       assert.equal(f.exchanges, 0);
+      assert.equal((f.session as { oauth?: { state: string } }).oauth?.state, "state", "die Anmeldung eines anderen Tabs läuft weiter");
       reset().provision = { ok: false, error: "inactive" };
-      assert.equal(await login(), "https://orlina.example/login?error=inactive");
+      assert.equal(await login(), failed("inactive"));
+      const expired = reset(); (expired.session as { oauth: { startedAt?: number } }).oauth.startedAt = Date.now() - 11 * 60_000;
+      assert.equal(await login("wrong"), failed("state"));
+      assert.equal((expired.session as { oauth?: unknown }).oauth, undefined, "eine abgelaufene wird verworfen");
     });
     await t.test("invalid ID tokens still fail before establishing a new session", async sub => {
       sub.mock.method(console, "error", () => {});
       const f = reset(); f.verified = false;
-      assert.equal(await login(), "https://orlina.example/login?error=callback");
+      assert.equal(await login(), failed("callback"));
       assert.equal(f.session.userId, 99);
     });
   } finally {

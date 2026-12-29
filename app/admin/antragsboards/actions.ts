@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use server";
+import { reportErrorMessage } from "@/lib/reports/errors";
 import {redirect} from "next/navigation";
 import {revalidatePath} from "next/cache";
 import {asc,eq} from "drizzle-orm";
@@ -27,8 +28,10 @@ export async function createApplicationBoardAction(_previous:{error?:string},for
  if(!name||name.length>120||description.length>500)return {error:"Bitte einen Namen mit höchstens 120 Zeichen und eine Beschreibung mit höchstens 500 Zeichen eingeben."};
  const template=String(form.get("templateId")??""),templateId=template?Number(template):null;
  if(templateId==null||!Number.isSafeInteger(templateId)||templateId<1)return {error:"Bitte eine Spaltenvorlage wählen. Antragsboards brauchen Spalten mit Pflichtrollen."};
- const columns=await db.select({name:boardTemplateStatuses.name}).from(boardTemplateStatuses).where(trashAnd(activeRows.boardTemplateStatuses,eq(boardTemplateStatuses.templateId,templateId))).orderBy(asc(boardTemplateStatuses.position));
+ const columns=await db.select({name:boardTemplateStatuses.name}).from(boardTemplateStatuses).where(trashAnd(activeRows.boardTemplateStatuses,eq(boardTemplateStatuses.templateId,templateId))).orderBy(asc(boardTemplateStatuses.position),asc(boardTemplateStatuses.id));
  if(!columns.length)return {error:"Die gewählte Vorlage hat keine Spalten."};
+ // Die Rollen kommen als Positionen: Wurde die Vorlage inzwischen geändert, träfen sie andere Spalten.
+ if(form.has("templateColumns")&&String(form.get("templateColumns"))!==JSON.stringify(columns.map(column=>column.name)))return {error:"Die Spaltenvorlage wurde inzwischen geändert. Bitte lade die Seite neu und ordne die Spalten erneut zu."};
  const attachmentFields=form.getAll("attachmentFields").map(String);
  const roles=parseRoles(form,columns.length);
  // Gleiche Prüfung wie in den Board-Einstellungen; Spalten-IDs sind hier die Indizes + 1.
@@ -38,7 +41,7 @@ export async function createApplicationBoardAction(_previous:{error?:string},for
  if(issues.length)return {error:`Bitte alle Pflichtspalten zuordnen: ${issues.join(" ")}`};
  let boardId:number;
  try{boardId=await createBoardFromTemplate(user.id,name,description||null,templateId,{attachmentFields,fiscalYearId:Number(form.get("fiscalYearId"))||null,roles});}
- catch(error){return {error:error instanceof Error?error.message:"Antragsboard konnte nicht erstellt werden."};}
+ catch(error){return {error:reportErrorMessage(error, "Antragsboard konnte nicht erstellt werden.", "admin/antragsboards")};}
  redirect(`/intern/board/${boardId}`);
 }
 

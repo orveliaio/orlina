@@ -96,7 +96,7 @@ export function CertificateSettings({ cert }: { cert: Cert | null }) {
         <SubmitButton className="btn-primary">
           {cert ? "Zertifikat ersetzen" : "Zertifikat hinzufügen"}
         </SubmitButton>
-        {state.error && <p className="text-sm text-red-600">{state.error}</p>}
+        {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
         {state.success && (
           <p className="text-sm text-green-600">{state.success}</p>
         )}

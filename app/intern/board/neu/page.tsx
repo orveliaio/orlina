@@ -4,6 +4,7 @@
 import { activeRows } from "@/lib/trash-visibility";
 import { asc } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { boardTemplates } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { CreateBoardForm } from "@/components/CreateBoardForm";
@@ -17,7 +18,7 @@ export default async function NewBoardPage() {
   const templates = await db
     .select({ id: boardTemplates.id, name: boardTemplates.name })
     .from(boardTemplates).where(activeRows.boardTemplates)
-    .orderBy(asc(boardTemplates.name));
+    .orderBy(asc(byText(boardTemplates.name)));
 
   return (
     <div className="mx-auto max-w-form">

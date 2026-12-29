@@ -4,6 +4,7 @@
 "use client";
 
 import { startTransition, useState, type FormEvent } from "react";
+import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { useFormAction } from "@/components/useFormAction";
 import { useRevealAlert } from "@/components/reveal-alert";
@@ -30,7 +31,8 @@ export function PublicFeedbackForm({
   guard: { ts: string; sig: string };
 }) {
   const [state, action, pending] = useFormAction(
-    submitFeedbackAction,
+    // Ein Verbindungsabbruch liefert nur die Meldung: Angaben und Zeitstempel der letzten Antwort gelten weiter.
+    async (previous: FeedbackState, form: FormData): Promise<FeedbackState> => ({ values: previous.values, guard: previous.guard, ...(await callAction(() => submitFeedbackAction(previous, form))) }),
     {} as FeedbackState,
   );
   const [missing, setMissing] = useState<string[]>([]);

@@ -5,6 +5,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { activeRows as trashActiveRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
+import { closedStatusIds } from "@/lib/application-board-roles";
+import { cameFromPublicForm } from "@/lib/card-origin";
 import { asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { cards, boardStatuses, users } from "@/lib/db/schema";
@@ -80,7 +82,7 @@ export default async function BoardStatsPage({
       priorityId: cards.priorityId,
       deadline: cards.deadline,
       createdAt: cards.createdAt,
-      locationId: cards.locationId,
+      fromForm: cameFromPublicForm,
       approvedAmount: cards.approvedAmount,
       actualAmount: cards.actualAmount,
       archivedAt: cards.archivedAt,
@@ -110,14 +112,15 @@ export default async function BoardStatsPage({
 
   const total = rows.length;
   const today = todayInBerlin();
-  // „Aktiv" = NICHT archiviert UND NICHT in der Done-Spalte. Erledigte Karten
+  // „Aktiv" = NICHT archiviert UND NICHT in der Done- oder einer Abschlussspalte. Erledigte Karten
   // zählen bei „Überfällig" und „Zugewiesen" nicht mit (auch wenn ihre Deadline
   // längst vergangen ist).
+  const closed = closedStatusIds(board);
   const isActive = (r: (typeof rows)[number]) =>
-    r.archivedAt == null && r.statusId !== effectiveDoneStatusId(board);
+    r.archivedAt == null && !closed.includes(r.statusId);
   const activeRows = rows.filter(isActive);
   const overdue = activeRows.filter((r) => r.deadline && r.deadline < today).length;
-  const fromForm = rows.filter((r) => r.locationId != null).length;
+  const fromForm = rows.filter((r) => r.fromForm).length;
   const manual = total - fromForm;
   const approvedSum = rows.reduce((s, r) => s + (r.approvedAmount ?? 0), 0);
   const actualSum = rows.reduce((s, r) => s + (r.actualAmount ?? 0), 0);
@@ -137,7 +140,8 @@ export default async function BoardStatsPage({
     color: p.color,
     count: activeRows.filter((r) => r.priorityId === p.id).length,
   }));
-  const noPriority = activeRows.filter((r) => r.priorityId == null).length;
+  // Eine Priorität im Papierkorb zählt wie überall sonst als „ohne Priorität“.
+  const noPriority = activeRows.filter((r) => !priorities.some((p) => p.id === r.priorityId)).length;
   const maxPriority = Math.max(1, ...byPriority.map((x) => x.count), noPriority);
 
   // Zugewiesen (Top 8 + ohne)
@@ -291,7 +295,8 @@ export default async function BoardStatsPage({
             </div>
           </Section>}
 
-          <Section title="Erledigt">
+          {/* Antragsboards haben keine Done-Spalte; ihre Abschlüsse stehen unter „Karten je Spalte“. */}
+          {!board.isApplicationBoard && <Section title="Erledigt">
             <div className="mb-4 grid grid-cols-3 gap-4">
               {[
                 { label: "Gesamt", value: doneTotal },
@@ -355,7 +360,7 @@ export default async function BoardStatsPage({
                 </tbody>
               </table>
             )}</>}
-          </Section>
+          </Section>}
 
           <Section title="Neue Karten je Monat (letzte 6)">
             <div className="space-y-2">

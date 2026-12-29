@@ -119,7 +119,7 @@ function UploadForm({
         triggerClassName={triggerClassName}
         onSelect={() => formRef.current?.requestSubmit()}
       />
-      {state.error && <span className="text-sm text-danger-600">{state.error}</span>}
+      {state.error && <span role="alert" className="text-sm text-danger-600">{state.error}</span>}
       {/* Im Dialog „Neue Karte“ wechselt der Bereich nach dem Hochladen nicht zur Dateizeile. */}
       {state.success && !hideStatus && <span role="status" className="text-sm text-success-700">{state.success}</span>}
     </form>

@@ -20,11 +20,11 @@ export function CreateTemplateForm() {
     >
       <div>
         <label className="block"><span className="label">Template-Name</span>
-        <input name="name" className="input" required /></label>
+        <input name="name" className="input" maxLength={120} required /></label>
       </div>
       <div>
         <label className="block"><span className="label">Beschreibung (optional)</span>
-        <input name="description" className="input" /></label>
+        <input name="description" className="input" maxLength={300} /></label>
       </div>
       <button type="submit" disabled={pending} className="btn-primary">
         {"Anlegen"}

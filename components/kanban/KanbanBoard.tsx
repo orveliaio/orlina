@@ -106,6 +106,7 @@ export function KanbanBoard({
   canEdit = true,
   officeMoveRules,
   finalStatusIds = [],
+  closedStatusIds = [],
   bookedCardIds = [],
 }: {
   statuses: StatusCol[];
@@ -120,6 +121,8 @@ export function KanbanBoard({
   officeMoveRules?: OfficeMoveRules | null;
   /** Spalten „Verfallen“/„Abgelehnt“: Karten mit Kassenbuch-Buchungen dürfen nicht dorthin. */
   finalStatusIds?: number[];
+  /** Done- und Abschlussspalten: Karten dort sind nicht mehr überfällig. */
+  closedStatusIds?: number[];
   bookedCardIds?: number[];
 }) {
   const router = useRouter();
@@ -242,7 +245,7 @@ export function KanbanBoard({
         return false;
     }
     if (fOverdue) {
-      if (!card.deadline || card.deadline >= today) return false;
+      if (!card.deadline || card.deadline >= today || closedStatusIds.includes(card.statusId)) return false;
     }
     return true;
   }
@@ -504,7 +507,7 @@ export function KanbanBoard({
       {moveError && <p role="alert" className="mb-3 text-sm text-red-700">{moveError}</p>}
       {view === "kanban" && filtersActive && firstMatchingStatus == null && <p role="status" className="mb-3 flex items-center gap-2 text-sm text-muted"><Icon icon={X} />Keine Karten für die aktuelle Auswahl.</p>}
       {view !== "kanban" ? (
-        <BoardViews officeMoveRules={officeMoveRules} canEdit={canEdit} resultFocusKey={resultFocusKey} view={view} cards={statuses.flatMap(st => (cols[st.id] ?? []).flatMap(id => {
+        <BoardViews closedStatusIds={closedStatusIds} officeMoveRules={officeMoveRules} canEdit={canEdit} resultFocusKey={resultFocusKey} view={view} cards={statuses.flatMap(st => (cols[st.id] ?? []).flatMap(id => {
           const card = cardById.get(id);
           return card && matches(card) ? [card] : [];
         }))} statuses={statuses} visible={visible} priorities={priorities} preferenceKey={preferenceKey}
@@ -544,6 +547,7 @@ export function KanbanBoard({
                 officeMoveRules={officeMoveRules}
                 canEdit={canEdit}
                 status={st}
+                closed={closedStatusIds.includes(st.id)}
                 cardIds={ids}
                 cardById={cardById}
                 visibleSet={visibleSet}
@@ -570,6 +574,7 @@ export function KanbanBoard({
 
 function Column({
   status,
+  closed,
   cardIds,
   cardById,
   canEdit,
@@ -581,6 +586,7 @@ function Column({
   canEdit: boolean;
   officeMoveRules?: OfficeMoveRules | null;
   status: StatusCol;
+  closed: boolean;
   cardIds: number[];
   cardById: Map<number, KanbanCard>;
   visibleSet: Set<string>;
@@ -629,6 +635,7 @@ function Column({
                 key={id}
                 canEdit={canEdit || !!officeMoveRules?.targetStatusIds.some(target => officeCanMove(officeMoveRules, c.statusId, target))}
                 card={c}
+                closed={closed}
                 visibleSet={visibleSet}
                 priorityMap={priorityMap}
                 onOpen={onOpen}
@@ -643,6 +650,7 @@ function Column({
 
 function SortableCard({
   card,
+  closed,
   canEdit,
   visibleSet,
   priorityMap,
@@ -650,6 +658,7 @@ function SortableCard({
 }: {
   canEdit: boolean;
   card: KanbanCard;
+  closed: boolean;
   visibleSet: Set<string>;
   priorityMap: PriorityMap;
   onOpen: (id: number) => void;
@@ -689,18 +698,20 @@ function SortableCard({
     >
       {card.withdrawn && <p className="mb-2 rounded-md bg-surface px-2 py-1 text-xs font-semibold text-red-700 ring-1 ring-inset ring-danger-200"><Icon icon={RotateCcw} size={14} className="mr-1 inline align-[-0.15em]" />Zurückgezogen: {card.withdrawn}</p>}
       {card.pendingLock && <p className="mb-2 inline-flex h-6 items-center gap-1 rounded-md bg-danger-50 px-2 text-xs font-semibold text-red-700 ring-1 ring-inset ring-danger-200"><Icon icon={LockKeyhole} size={14} />Sperrbestätigung ausstehend</p>}
-      <CardView card={card} visibleSet={visibleSet} priorityMap={priorityMap} />
+      <CardView card={card} closed={closed} visibleSet={visibleSet} priorityMap={priorityMap} />
     </div>
   );
 }
 
 function CardView({
   card,
+  closed = false,
   visibleSet,
   priorityMap,
   dragging,
 }: {
   card: KanbanCard;
+  closed?: boolean;
   visibleSet: Set<string>;
   priorityMap: PriorityMap;
   dragging?: boolean;
@@ -708,7 +719,7 @@ function CardView({
   const prio =
     card.priorityId != null ? priorityMap[card.priorityId] : undefined;
   const overdue =
-    card.deadline != null && card.deadline < todayInBerlin();
+    !closed && card.deadline != null && card.deadline < todayInBerlin();
   const short = (value: string) => {
     const [y, m, d] = value.split("-");
     return y && m && d ? (y === String(new Date().getFullYear()) ? `${d}.${m}.` : `${d}.${m}.${y}`) : value;

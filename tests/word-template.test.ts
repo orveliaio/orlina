@@ -206,3 +206,14 @@ test('placeholders split over several runs keep the surrounding text of each run
  const info=inspectWordTemplate(file),document=xml(buildWordFromTemplate(file,info.configuration,{...content,values:{ORT:'Raum',DATUM:'01.01.2027',BEGINN:'10:00'}}));
  assert.deepEqual([...document.matchAll(/<w:t xml:space="preserve">([^<]*)<\/w:t>/g)].slice(0,5).map(match=>match[1]),['am 01.01.2027','',' in RaumRaum',', 10:00 Uhr',' Ende']);
 });
+
+test('placeholders work inside text boxes and never touch text typed into a TOP',()=>{
+ const box='<w:txbxContent><w:p><w:r><w:t>Sitzung am {{DATUM}}</w:t></w:r></w:p></w:txbxContent>';
+ const variant=(insert:string)=>zip(unzipOffice(wordTemplateFixture()).map(entry=>entry.name==='word/document.xml'?{...entry,data:Buffer.from(entry.data.toString('utf8').replace('<w:document ','<w:document xmlns:v="urn:schemas-microsoft-com:vml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" ').replace('<w:body>',()=>`<w:body><w:p><w:r>${insert}</w:r></w:p>`))}:entry));
+ const [topic]=content.topics,topics=[{...topic,lines:['Text {{DATUM}} im TOP']}];
+ for(const [insert,count] of [[`<w:pict><v:textbox>${box}</v:textbox></w:pict>`,1],[`<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:txbx>${box}</wps:txbx></w:drawing></mc:Choice><mc:Fallback><w:pict><v:textbox>${box}</v:textbox></w:pict></mc:Fallback></mc:AlternateContent>`,2]] as const){
+  const file=variant(insert),info=inspectWordTemplate(file),document=xml(buildWordFromTemplate(file,info.configuration,{...content,topics,values:{...content.values,DATUM:'01.01.2027'}}));
+  assert.equal(document.match(/Sitzung am 01\.01\.2027/g)?.length,count);
+  assert.match(document,/Text \{\{DATUM\}\} im TOP/);
+ }
+});

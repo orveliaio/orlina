@@ -97,6 +97,13 @@ const EXT_MIME: Record<string, string> = {
   ".jpeg": "image/jpeg",
 };
 
+/** Zulässige Endungen je Typ; Windows speichert Bilder aus dem Browser häufig als .jfif. */
+const MIME_EXTENSIONS: Record<string, string[]> = {
+  "application/pdf": [".pdf"],
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg", ".jfif", ".jpe", ".pjpeg", ".pjp"],
+};
+
 /** MIME ermitteln (Browser-Typ, sonst Endung). */
 export function resolveMime(file: File): string {
   if (file.type) return file.type;
@@ -166,10 +173,18 @@ export function validateUpload(file: File, allowedMime: string[]): string | null
   if (!allowedMime.includes(mime)) {
     return "Dateityp nicht erlaubt.";
   }
+  // Den Typ meldet der Client. Im Karten-ZIP und in der Nextcloud behält die Datei ihren Namen: Eine als
+  // PDF gemeldete „Rechnung.exe“ ließe sich dort per Doppelklick starten.
+  const extension = extensionOf(file.name);
+  // „Vertrag 12.01.2027“ hat keine Endung: Reine Ziffern startet kein System als Programm.
+  if (extension && !/^\.?\d+$/.test(extension) && !MIME_EXTENSIONS[mime]?.includes(extension)) {
+    return "Dateityp nicht erlaubt. Die Dateiendung passt nicht zum Inhalt.";
+  }
   return null;
 }
 
-function sanitize(name: string): string {
+/** Dateiname für den Speicherpfad: nur ASCII und höchstens 120 Zeichen, damit das Dateisystem ihn immer annimmt. */
+export function diskFileName(name: string): string {
   return name.replace(/[^\w.\- ]+/g, "_").slice(0, 120) || "datei";
 }
 
@@ -180,7 +195,7 @@ function sanitize(name: string): string {
  * Leihvertrag) direkt vom Client und kann NUL und andere Steuerzeichen
  * enthalten. NUL lehnt PostgreSQL ab — der Insert der Anhang-Zeile warf dann
  * einen von außen auslösbaren 500. Der DISK-Pfad war davon nie betroffen
- * (`sanitize` oben ist strenger); hier geht es nur um den gespeicherten
+ * (`diskFileName` oben ist strenger); hier geht es nur um den gespeicherten
  * Anzeigenamen.
  */
 export function displayFileName(raw: string): string {
@@ -205,6 +220,18 @@ export function absPath(relPath: string): string {
   return join(env.UPLOAD_DIR, relPath);
 }
 
+/** Schreibt eine neue Datei. Bricht das Schreiben ab (z. B. voller Datenträger), bleibt kein Teilstück liegen. */
+export async function writeStoredFile(relPath: string, bytes: Buffer): Promise<void> {
+  const path = absPath(relPath);
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(path, bytes, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") await unlink(path).catch(() => undefined);
+    throw error;
+  }
+}
+
 /** Gespeicherte Datei inkl. SHA-256 der geschriebenen Bytes (für das Dateiprotokoll). */
 export type StoredFile = { relPath: string; filename: string; mime: string; size: number; sha256: string };
 const sha256Of = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
@@ -218,11 +245,9 @@ export async function saveAntragFile(
   const rel = join(
     "cards",
     String(cardId),
-    `${randomUUID()}-${sanitize(file.name)}`,
+    `${randomUUID()}-${diskFileName(file.name)}`,
   );
-  const abs = absPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, buf, { flag: "wx" });
+  await writeStoredFile(rel, buf);
   return {
     relPath: rel,
     filename: displayFileName(file.name),
@@ -238,10 +263,8 @@ export async function saveNamedFile(
   file: File,
 ): Promise<StoredFile> {
   const buf = Buffer.from(await file.arrayBuffer());
-  const rel = join(subdir, `${randomUUID()}-${sanitize(file.name)}`);
-  const abs = absPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, buf);
+  const rel = join(subdir, `${randomUUID()}-${diskFileName(file.name)}`);
+  await writeStoredFile(rel, buf);
   return {
     relPath: rel,
     filename: displayFileName(file.name),
@@ -258,10 +281,8 @@ export async function saveNamedBuffer(
   buf: Buffer,
   mime: string,
 ): Promise<StoredFile> {
-  const rel = join(subdir, `${randomUUID()}-${sanitize(filename)}`);
-  const abs = absPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, buf);
+  const rel = join(subdir, `${randomUUID()}-${diskFileName(filename)}`);
+  await writeStoredFile(rel, buf);
   return { relPath: rel, filename, mime, size: buf.length, sha256: sha256Of(buf) };
 }
 
@@ -275,11 +296,9 @@ export async function saveAntragBuffer(
   const rel = join(
     "cards",
     String(cardId),
-    `${randomUUID()}-${sanitize(filename)}`,
+    `${randomUUID()}-${diskFileName(filename)}`,
   );
-  const abs = absPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, buf);
+  await writeStoredFile(rel, buf);
   return { relPath: rel, filename, mime, size: buf.length, sha256: sha256Of(buf) };
 }
 

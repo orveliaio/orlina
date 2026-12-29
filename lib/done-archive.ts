@@ -18,18 +18,9 @@ export function sweepCutoff(sweepTime: string, now: Date): Date | null {
   const h = Number(m[1]);
   const min = Number(m[2]);
   if (h > 23 || min > 59) return null;
-  const todayT = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    h,
-    min,
-    0,
-    0,
-  );
-  return now.getTime() >= todayT.getTime()
-    ? todayT
-    : new Date(todayT.getTime() - 24 * 60 * 60 * 1000);
+  const at = (dayOffset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, h, min);
+  const todayT = at(0);
+  return now.getTime() >= todayT.getTime() ? todayT : at(-1);
 }
 
 /** Setzt/entfernt done_since beim Spaltenwechsel. */

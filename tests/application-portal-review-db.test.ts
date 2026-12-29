@@ -16,6 +16,7 @@ import { generateSealCertificate, markSealCompromised, sealPdf } from "../lib/se
 import { createDraft, loadDraft, saveDraft } from "../lib/application-portal/drafts";
 import { draftState, submitDraft } from "../lib/application-portal/submission";
 import { withdrawApplication } from "../lib/application-portal/withdrawal";
+import { portalCoverRows } from "../lib/application-portal/report";
 import { currentVersion, versionItems } from "../lib/application-portal/versions";
 import { getApplicationSettings } from "../lib/application-portal/settings";
 import { fillApprovedAmounts, generateDecision, loadReview, setApprovedAmount, isPortalApplicationPdf } from "../lib/application-portal/review";
@@ -93,6 +94,16 @@ test("application portal review: approved amounts, decision, lock gate, public v
     await assert.rejects(generateDecision(reader, cardId, "approved", false), /Schreibzugriff/);
     assert.equal((await db.select().from(s.attachments).where(eq(s.attachments.cardId, cardId))).some((file) => file.kind === "decision"), false);
 
+    // Ohne Standort, der auf dieses Board leitet, führte „Änderung einreichen“ in einen Entwurf ohne Standortauswahl.
+    const choices = async () => { const view = (await portalPublicView(submitted.statusToken))!; return { amend: view.canAmend, reason: view.amendReason, withdraw: view.canWithdraw }; };
+    assert.deepEqual(await choices(), { amend: true, reason: null, withdraw: true });
+    await db.update(s.locations).set({ enabled: false }).where(eq(s.locations.id, location.id));
+    const blocked = await choices();
+    assert.deepEqual([blocked.amend, blocked.withdraw], [false, true]);
+    assert.match(blocked.reason!, /keine neuen Fassungen/);
+    await db.update(s.locations).set({ enabled: true }).where(eq(s.locations.id, location.id));
+    assert.equal((await choices()).amend, true);
+
     // Rückzug über den Status-Link nur für Portal-Anträge, nicht für manuell angelegte Karten.
     const [manual] = await db.insert(s.cards).values({ boardId, statusId: status("Eingegangen").id, title: "Manuell", applicant: "", token: randomUUID().replace(/-/g, "") }).returning();
     await assert.rejects(withdrawApplication(manual.token, { reason: "", accepted: true }), /kein Rückzug/);
@@ -100,11 +111,15 @@ test("application portal review: approved amounts, decision, lock gate, public v
 
     // Genehmigte Beträge: Leser dürfen nicht, „Alle übernehmen“ füllt nur leere Felder.
     await assert.rejects(setApprovedAmount(reader, cardId, items[0].id, 1000), /Schreibzugriff/);
+    const cover = async () => Object.fromEntries((await portalCoverRows((await db.select().from(s.cards).where(eq(s.cards.id, cardId)))[0]))!);
+    assert.match((await cover()).Gesamt, /Genehmigung noch offen$/, "vor der Entscheidung kein „genehmigt 0,00 €“");
     await setApprovedAmount(admin, cardId, items[1].id, 4000);
+    assert.match((await cover()).Gesamt, /bisher genehmigt 40,00\s€ \(1 von 2 Positionen noch offen\)/);
     await assert.rejects(generateDecision(admin, cardId, "approved", false), /genehmigten Betrag/);
     assert.equal((await fillApprovedAmounts(admin, cardId, false)).changed, 1);
     const current = await versionItems(version.id);
     assert.deepEqual(current.map((item) => item.approvedCents), [2500, 4000]);
+    assert.match((await cover()).Gesamt, /, genehmigt 65,00\s€$/);
 
     // Bescheid: Erzeugen, Ersetzen nur mit Bestätigung, veraltet nach Änderung.
     await generateDecision(admin, cardId, "approved", false);

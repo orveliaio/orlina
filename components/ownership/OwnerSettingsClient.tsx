@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
+import { actionErrorText } from "@/components/callAction";
 import {useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {Modal} from "@/components/Modal";
@@ -13,7 +14,7 @@ export function OwnerSettingsClient({kind,id,owners,candidates,currentUserId,adm
   const router=useRouter(),[selection,setSelection]=useState(""),[operation,setOperation]=useState<{type:"add"|"remove";person:Person}|null>(null),[typed,setTyped]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState(""),[pending,start]=useTransition();
   const word=operation?.type==="add"?"ERNENNEN":"ENTZIEHEN";
   function open(type:"add"|"remove",person:Person){setTyped("");setError("");setNotice("");setOperation({type,person});}
-  function confirm(){if(!operation)return;start(async()=>{try{const result=await changeOwnerAction(kind,id,operation.person.id,operation.type,typed);if(result.error){setError(result.error);return;}setNotice(operation.type==="add"?"Eigentümer ernannt.":"Eigentümerschaft entzogen.");setOperation(null);setSelection("");router.refresh();}catch(e){if(e instanceof Error&&e.message==="NEXT_REDIRECT")throw e;setError("Die Änderung konnte nicht gespeichert werden.");}});}
+  function confirm(){if(!operation)return;start(async()=>{try{const result=await changeOwnerAction(kind,id,operation.person.id,operation.type,typed);if(result.error){setError(result.error);return;}setNotice(operation.type==="add"?"Eigentümer ernannt.":"Eigentümerschaft entzogen.");setOperation(null);setSelection("");router.refresh();}catch(e){if(e instanceof Error&&e.message==="NEXT_REDIRECT")throw e;setError(actionErrorText(e,"Die Änderung konnte nicht gespeichert werden."));}});}
   return <div className="space-y-4"><div><h3 className="font-semibold">Eigentümer</h3><p className="mt-1 text-sm text-slate-500">Alle Eigentümer haben die gleichen Verwaltungsrechte. Eigentümer können weitere Personen ernennen und selbst austreten. Anderen Personen kann nur ein Admin die Eigentümerschaft entziehen.</p></div>
     <ul className="space-y-2">{owners.map(person=><li key={person.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"><span className="min-w-0 break-words text-sm"><strong>{person.name||person.username}</strong>{person.id===currentUserId&&" (du)"}{!person.isActive&&" · deaktiviert"}</span>{(admin||person.id===currentUserId)&&<button type="button" className="btn-secondary btn-sm" disabled={owners.length===1||pending} onClick={()=>open("remove",person)}>{person.id===currentUserId?"Eigentümerrolle abgeben":"Eigentümerschaft entziehen"}</button>}</li>)}</ul>
     {owners.length===1&&<p className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Es gibt nur einen Eigentümer. Ernenne zuerst mindestens eine weitere Person, bevor diese Eigentümerrolle abgegeben oder entzogen werden kann. Das gilt auch für Admins.</p>}

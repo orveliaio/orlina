@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { counted } from "@/lib/plural";
+import { ActionForm } from "@/components/ActionForm";
 import { LIST_ROW, LIST_ROW_ACTIONS } from "@/components/ui/action-row";
 import { and as trashAnd } from "drizzle-orm";
 import { activeRows } from "@/lib/trash-visibility";
 import Link from "next/link";
 import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { requireTemplateManager } from "@/lib/auth";
 import { boardTemplates, boardTemplateStatuses } from "@/lib/db/schema";
 import { CreateTemplateForm } from "@/components/admin/CreateTemplateForm";
@@ -34,7 +37,7 @@ export default async function TemplatesPage() {
       trashAnd(activeRows.boardTemplateStatuses, eq(boardTemplateStatuses.templateId, boardTemplates.id)),
     ).where(activeRows.boardTemplates)
     .groupBy(boardTemplates.id)
-    .orderBy(asc(boardTemplates.name));
+    .orderBy(asc(byText(boardTemplates.name)));
 
   return (
     <div className="space-y-6">
@@ -66,7 +69,7 @@ export default async function TemplatesPage() {
                 {t.name}
               </Link>
               <span className="ml-2 text-sm text-slate-500">
-                {String(t.columns)} Spalte(n)
+                {counted(Number(t.columns), "Spalte", "Spalten")}
               </span>
               {t.description && (
                 <p className="text-sm text-slate-500">{t.description}</p>
@@ -79,11 +82,11 @@ export default async function TemplatesPage() {
               >
                 Bearbeiten
               </Link>
-              <form action={duplicateTemplateAction.bind(null, t.id)}>
+              <ActionForm action={duplicateTemplateAction.bind(null, t.id)}>
                 <SubmitButton className="btn-secondary">
                   Duplizieren
                 </SubmitButton>
-              </form>
+              </ActionForm>
               <DeleteConfirm
                 action={deleteTemplateAction.bind(null, t.id)} confirmName={t.name}
                 compact

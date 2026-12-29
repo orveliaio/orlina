@@ -266,3 +266,18 @@ test("der Start wartet auf eine noch nicht erreichbare Datenbank und gibt nach d
     assert.match(stderr, /noch nicht erreichbar/);
   } finally { proxy.close(); }
 });
+
+test("wird eine Karte während des Verschiebens gebucht, antwortet die API mit 409 statt mit einem Serverfehler", async () => {
+  const { admin, first, yearIds, books } = await twoYears();
+  const { board, open } = await applicationBoard(admin.id, yearIds[0]);
+  const card = await addCard(board.id, open.id);
+  const outcome = await whileHolding(
+    (client) => client.query("select 1 from boards where id=$1 for update", [board.id]),
+    () => updateCardViaApi(admin, board, card, { statusId: board.expiredStatusId! }),
+    (client) => client.query("insert into cashbook_entries(cashbook_id,creator_id,state,role,authorized_at,booking_date,data) values ($1,$2,'posted','speaker',now(),$3,$4)", [books[0].id, admin.id, `${first}-02-01`, JSON.stringify({ ...payment, cardId: card.id, business: false })]),
+  );
+  assert.ok("value" in outcome, String((outcome as { error?: Error }).error));
+  assert.equal(outcome.value!.ok, false);
+  assert.equal((outcome.value as { status: number }).status, 409);
+  assert.equal((await cardOf(card.id)).statusId, open.id);
+});

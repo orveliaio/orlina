@@ -14,6 +14,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   cards,
   cardBudgetPlans,
@@ -93,10 +94,9 @@ export default async function AntragDetailPage({
     .from(inventoryLoans)
     .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.cardId, cardId)))
     .limit(1);
-  if (linkedLoan) redirect(`/intern/inventar/loan/${linkedLoan.id}`);
-
   const board = await getBoardById(card.boardId);
   if (!board || !(await canAccessBoard(user, board))) notFound();
+  if (linkedLoan) redirect(`/intern/inventar/loan/${linkedLoan.id}`);
   const linkedSession = board.isApplicationBoard ? await cardMeetingInfo(user,card.id) : null;
   const canMove = await canEditBoard(user, board);
   const canEdit = canMove && !card.lockedAt;
@@ -139,7 +139,7 @@ export default async function AntragDetailPage({
     isCardAttachmentVisible(attachment, visibleSet),
   );
   const folders = await db.select({ id: attachmentFolders.id, name: attachmentFolders.name })
-    .from(attachmentFolders).where(trashAnd(activeRows.attachmentFolders, eq(attachmentFolders.cardId, card.id))).orderBy(asc(attachmentFolders.name));
+    .from(attachmentFolders).where(trashAnd(activeRows.attachmentFolders, eq(attachmentFolders.cardId, card.id))).orderBy(asc(byText(attachmentFolders.name)));
   const slot = (k: AttachmentKind) => {
     const a = visibleAtts.find((x) => x.kind === k);
     return a ? { id: a.id, filename: a.filename, mime: a.mime, folderId: a.folderId } : null;
@@ -209,6 +209,8 @@ export default async function AntragDetailPage({
   const feedback = await getFeedbackByCardId(card.id);
   const manage = (await canManageBoard(user, board));
   const bookings = await postedCardBookings(card.id);
+  // Durch eine Korrektur ersetzte Stände bleiben sichtbar, gelten aber nicht mehr.
+  const replacedBookings = new Set(bookings.flatMap(entry => entry.correctsId ? [entry.correctsId] : []));
   const [budgetPlan] = board.isApplicationBoard ? await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, card.id))) : [];
   const planAccounts = allowedAccountIds.length ? accounts.filter((a) => allowedAccountIds.includes(a.id) || budgetPlan?.allocations.some((row) => row.accountId === a.id)) : accounts;
 
@@ -556,10 +558,10 @@ export default async function AntragDetailPage({
                 <Link className="block px-4 py-3 transition-colors duration-fast hover:bg-surface-hover" href={`/intern/kassenbuch/vorgang/${entry.id}`}>
                   <span className="flex items-baseline justify-between gap-3">
                     <strong className="min-w-0 truncate font-semibold text-primary">{entry.bookingNumber || "Ohne Buchungsnummer"}</strong>
-                    <span className="shrink-0 font-semibold tabular-nums text-primary">{formatCents(entry.data.amount)}</span>
+                    <span className={`shrink-0 font-semibold tabular-nums ${replacedBookings.has(entry.id) ? "text-muted line-through" : "text-primary"}`}>{formatCents(entry.data.amount)}</span>
                   </span>
                   <span className="mt-0.5 block truncate text-small text-secondary">HT {entry.data.budgetTitle} · {entry.data.holder}{entry.data.purpose ? ` · ${entry.data.purpose}` : ""}</span>
-                  <span className="mt-0.5 block text-xs text-muted">Anweisung {entry.authorizedAt ? fmt(entry.authorizedAt) : "—"} · Buchungstag {entry.bookingDate ? entry.bookingDate.split("-").reverse().join(".") : "offen"}{entry.correctsId ? ` · Korrektur zu #${entry.correctsId}` : ""}</span>
+                  <span className="mt-0.5 block text-xs text-muted">Anweisung {entry.authorizedAt ? fmt(entry.authorizedAt) : "—"} · Buchungstag {entry.bookingDate ? entry.bookingDate.split("-").reverse().join(".") : "offen"}{entry.correctsId ? ` · Korrektur zu ${bookings.find(row => row.id === entry.correctsId)?.bookingNumber ?? "früherer Buchung"}` : ""}{replacedBookings.has(entry.id) ? " · durch Korrektur ersetzt" : ""}</span>
                 </Link>
               </li>
             ))}

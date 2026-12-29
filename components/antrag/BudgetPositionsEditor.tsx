@@ -1,4 +1,5 @@
 "use client";
+import { actionErrorText } from "@/components/callAction";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
@@ -44,7 +45,10 @@ export function BudgetPositionsEditor({ cardId, initial, revision: initialRevisi
     setRows(current.current);
     revision.current = initialRevision;
   }, [initial, initialRevision]);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // Beim Verlassen der Karte innerhalb der Wartezeit ginge die letzte Eingabe sonst verloren.
+  const flush = useRef(() => {});
+  useEffect(() => { flush.current = () => { if (dirty.current) void save(); }; });
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); flush.current(); }, []);
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", handler); return () => window.removeEventListener("beforeunload", handler);
@@ -75,7 +79,7 @@ export function BudgetPositionsEditor({ cardId, initial, revision: initialRevisi
         dirty.current = false; onDirtyChange?.(false); setMessage("Gespeichert");
         if (result.single) { onActive(false, input[0]); router.refresh(); }
       }
-    } catch { setError(true); setMessage("Netzwerkfehler. Entwurf bleibt erhalten."); }
+    } catch (error) { setError(true); setMessage(actionErrorText(error, "Netzwerkfehler. Entwurf bleibt erhalten.")); }
     finally { saving.current = false; }
     if (dirty.current && current.current !== snapshot) schedule();
   }

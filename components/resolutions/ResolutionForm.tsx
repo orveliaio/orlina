@@ -50,9 +50,11 @@ export function ResolutionForm({ action, initial, meetings, submit, cancelHref, 
     { value: "custom", label: "Eigene Angabe …" },
   ];
   function chooseMeeting(value: string) {
+    const dateOf = (id: string) => meetings.find((entry) => String(entry.id) === id)?.date;
+    const date = dateOf(value);
+    // Ein selbst eingetragenes Datum bleibt; das der bisher gewählten Sitzung folgt der neuen Auswahl.
+    if (date && (!decidedOn || decidedOn === dateOf(meeting))) setDecidedOn(date);
     setMeeting(value);
-    const date = meetings.find((entry) => String(entry.id) === value)?.date;
-    if (date && !decidedOn) setDecidedOn(date);
   }
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

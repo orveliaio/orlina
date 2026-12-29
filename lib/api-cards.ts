@@ -192,9 +192,7 @@ async function buildCardValues(
       );
     }
     v.archivedAt = null;
-    // Done-Archiv-Uhr zurücksetzen, sonst würde der Sweep eine in der
-    // Done-Spalte wiederhergestellte Karte sofort wieder archivieren.
-    v.doneSince = null;
+    // Die Done-Archiv-Uhr setzt updateCardViaApi anhand der gesperrten Zeile neu.
   }
 
   if ("statusId" in input && input.statusId != null) {
@@ -467,6 +465,9 @@ export async function updateCardViaApi(
     if (input.budgetPositions) await writeBudgetPositions(tx, fresh, input.budgetPositions, input.budgetRevision!, visible!);
     moved = target != null && target.id !== fresh.statusId;
     if (moved) {
+      // Erneut unter der Kartensperre: Eine Buchung kann seit der Prüfung oben entstanden sein.
+      const finalError = await bookedFinalStatusError(card.id, board, target.id, tx);
+      if (finalError) throw new CardMoveError(finalError);
       if (shortage) throw new LoanCapacityError(shortage);
       const [source] = await tx.select({ name: boardStatuses.name }).from(boardStatuses).where(eq(boardStatuses.id, fresh.statusId));
       Object.assign(update, {
@@ -477,6 +478,9 @@ export async function updateCardViaApi(
       });
       await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "status", detail: `${source?.name ?? "?"} → ${target.name}` });
     }
+    // In der Done-Spalte wiederhergestellt: Uhr neu starten. Mit der alten räumte der nächste Lauf
+    // die Karte sofort wieder weg, ganz ohne Zeitpunkt nie mehr.
+    if (!moved && "archivedAt" in update && fresh.archivedAt) update.doneSince = doneSinceForStatus(effectiveDoneStatusId(board), fresh.statusId, null);
     await tx.update(cards).set(update).where(eq(cards.id, card.id));
     if (moved || "position" in input) {
       await repositionCard(tx, board.id, moved ? target.id : fresh.statusId, card.id, input.position);

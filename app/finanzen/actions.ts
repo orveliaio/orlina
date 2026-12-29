@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -50,7 +51,7 @@ export async function renameFinanceBoardAction(
   formData: FormData,
 ): Promise<State> {
   await requireFinanceManage(id);
-  const name = String(formData.get("name") ?? "").trim();
+  const name = sanitizeSingleLine(formData.get("name"));
   if (!name) return { error: "Name erforderlich." };
   const description =
     String(formData.get("description") ?? "").trim().slice(0, 500) || null;
@@ -65,7 +66,7 @@ export async function renameFinanceBoardAction(
 export async function deleteFinanceBoardAdminAction(id: number, confirmation?: unknown, financeName?: unknown): Promise<{ error?: string } | void> {
   const user=await requireAdmin();
   try { await moveToTrash(user, "finance", id, confirmation, { financeName }); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "finanzen")}; }
   revalidatePath("/admin/finanzboards"); revalidatePath("/finanzen", "layout");
 }
 

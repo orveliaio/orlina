@@ -28,6 +28,7 @@ import {
 } from "@/lib/db/schema";
 import { getAccessibleBoards } from "@/lib/authz";
 import { getAssigneeIdsForCards } from "@/lib/assignees";
+import { sanitizeSingleLine } from "@/lib/text";
 import {
   apiError,
   serializeCard,
@@ -50,7 +51,7 @@ const date = z
   );
 export const cardQuerySchema = z
   .object({
-    q: z.string().trim().max(200).optional(),
+    q: z.string().max(1000).transform(sanitizeSingleLine).pipe(z.string().max(200)).optional(),
     boardId: int.optional(),
     statusId: int.optional(),
     priorityId: int.optional(),

@@ -35,6 +35,17 @@ export const PUBLIC_LOAN_ATTACHMENT_KINDS: readonly InventoryAttachmentKind[] = 
   "loan_contract",
 ];
 
+/** Datei eines Gegenstands oder Leihvorgangs, wie Oberflächen sie erhalten (ohne Speicherpfad und Person). */
+export type ListedAttachment = {
+  id: number;
+  kind: string;
+  filename: string;
+  mime: string;
+  uploadedAt: Date;
+  /** Über den Status-Link hochgeladen, also vom Entleiher. */
+  fromBorrower: boolean;
+};
+
 /** Erlaubte MIME-Typen für den Studierendenausweis (PDF, PNG, JPG/JPEG). */
 export const STUDENT_CARD_MIME = [
   "application/pdf",

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 
 import { createHmac } from "node:crypto";
+import { clientIpFrom } from "@/lib/client-ip";
 import { rateLimit } from "@/lib/rate-limit";
 import { deriveKey } from "@/lib/crypto";
 import { readLimitedBody } from "@/lib/public-api";
@@ -15,12 +16,8 @@ export function oauthError(error: string, description: string, status = 400) {
   return oauthJson({ error, error_description: description }, status);
 }
 export function oauthRate(req: Request, scope: string, limit = 60) {
-  const ip =
-    req.headers.get("x-real-ip") ??
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() ??
-    "unknown";
   const key = createHmac("sha256", deriveKey("mcp-rate-limit"))
-    .update(ip)
+    .update(clientIpFrom(req.headers))
     .digest("hex");
   return rateLimit(`mcp-${scope}:${key}`, limit, 60_000);
 }

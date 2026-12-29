@@ -7,6 +7,7 @@ import Link from "next/link";
 import { asc, eq } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { inventoryBoards, users } from "@/lib/db/schema";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { setInventoryBoardPublicConfirmedAction } from "./actions";
@@ -22,7 +23,7 @@ export default async function AdminInventoryPage() {
     })
     .from(inventoryBoards)
     .leftJoin(users, eq(users.id, inventoryBoards.ownerId)).where(activeRows.inventoryBoards)
-    .orderBy(asc(inventoryBoards.name));
+    .orderBy(asc(byText(inventoryBoards.name)));
 
   return (
     <div className="space-y-4">

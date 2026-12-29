@@ -28,6 +28,8 @@ export function visibleActivityDetail(event: { type: string; detail: string | nu
   if (event.type === "status" || event.type === "created") return event.detail;
   if (event.type === "assignee") return visible.has("assignee") ? event.detail : null;
   if (event.type === "deadline") return visible.has("deadline") ? event.detail : null;
+  // Den gespeicherten Sitzungstitel darf nur sehen, wer die Sitzung lesen darf; Board-Lesende sind das nicht zwingend.
+  if (event.type === "meeting") return visible.has("meeting") ? event.detail?.startsWith("Sitzung verknüpft") ? "Sitzung verknüpft" : "Sitzungsverknüpfung entfernt" : null;
   const labels: Record<string, string> = {
     locked: "Karte dauerhaft gesperrt",
     budget_plan: "Haushaltstitel-Einplanung aktualisiert",
@@ -41,6 +43,15 @@ export function visibleActivityDetail(event: { type: string; detail: string | nu
     receipt_items: "Quittung Kostenpositionen zugeordnet",
     archive: "Archivierung abgeschlossen",
     archive_failed: "Archivierung fehlgeschlagen",
+    card_trashed: "Karte in den Papierkorb verschoben",
+    card_restored: "Karte aus dem Papierkorb wiederhergestellt",
+    // Bescheid, Fassungen und Begründungen stehen auf der Karte selbst; REST und MCP geben sie nicht aus.
+    amendment: "Neue Antragsfassung eingereicht",
+    withdrawn: "Antrag zurückgezogen",
+    loan_withdrawn: "Ausleihanfrage zurückgezogen",
+    loan_contract: "Vertrag vom Entleiher eingesendet",
+    decision: "Antragsbescheid geändert",
+    approved_amounts: "Genehmigte Beträge geändert",
   };
   return Object.hasOwn(labels, event.type) ? labels[event.type] : null;
 }

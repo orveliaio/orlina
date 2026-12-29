@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { Icon } from "@/components/ui/Icon";
 import { UsersRound } from "lucide-react";
 import { activeRows } from "@/lib/trash-visibility";
@@ -9,6 +10,7 @@ import { ACCESS_LEVEL_OPTIONS } from "@/lib/access-level";
 import { redirect } from "next/navigation";
 import { asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   boardAccess,
   boardOfficeRoles,
@@ -24,6 +26,7 @@ import { canManageBoard, getBoardMemberUsers, requireBoardSettingsAccess } from 
 import { BoardManagementSettings } from "@/components/board/BoardManagementSettings";
 import { getBoardManagementPeople } from "@/lib/board-management";
 import { getAccounts } from "@/lib/accounts";
+import { boardSettingsRevisions } from "@/lib/board-settings-revision";
 import { EDITABLE_FIELD_KEYS, LEGACY_FINANCE_FIELD_KEYS, type TriggerKind } from "@/lib/constants";
 import { getTriggerAssignmentConfigs } from "@/lib/trigger-assignments";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -74,6 +77,8 @@ export default async function BoardSettingsPage({
   const { id } = await params;
   const boardId = Number(id);
   const { user, board } = await requireBoardSettingsAccess(boardId);
+  // Vor den Inhalten gelesen: Eine Änderung dazwischen fällt beim Speichern auf, statt überschrieben zu werden.
+  const revisions = await boardSettingsRevisions(boardId);
   const fullManagement = await canManageBoard(user, board);
   const managementPeople = fullManagement ? await getBoardManagementPeople(boardId) : null;
 
@@ -148,11 +153,11 @@ export default async function BoardSettingsPage({
     .select({ id: users.id, username: users.username })
     .from(users)
     .where(eq(users.isActive, true))
-    .orderBy(users.username);
+    .orderBy(byText(users.username));
   const allGroups = await db
     .select({ id: groups.id, name: groups.name })
     .from(groups).where(activeRows.groups)
-    .orderBy(groups.name);
+    .orderBy(byText(groups.name));
 
   const archiveTriggerIds = statuses
     .filter((s) => s.isArchiveTrigger)
@@ -177,13 +182,14 @@ export default async function BoardSettingsPage({
         .select({ id: users.id, username: users.username, name: users.name, avatarPath: users.avatarPath })
         .from(users)
         .where(inArray(users.id, triggerUserIds))
-        .orderBy(users.username)
+        .orderBy(byText(users.username))
     : [];
   const assignmentForm = (trigger: TriggerKind, when: string) => {
     const cfg = triggerConfigs.get(trigger);
     return (
       <TriggerAssignmentForm
         action={setTriggerAssignmentAction.bind(null, boardId, trigger)}
+        revision={revisions(`trigger:${trigger}`)}
         boardId={boardId}
         when={when}
         initialClear={cfg?.clearAssignees ?? false}
@@ -239,7 +245,7 @@ export default async function BoardSettingsPage({
       </CollapsibleSection>}
 
       {board.isApplicationBoard && <CollapsibleSection id="sperrspalten" title="Pflichtspalten">
-        <LockColumnsForm boardId={boardId} statuses={statuses} completedStatusId={board.completedStatusId} expiredStatusId={board.expiredStatusId} rejectedStatusId={board.rejectedStatusId} withdrawnStatusId={board.withdrawnStatusId} resubmitStatusId={board.resubmitStatusId} receiptToStatusId={board.receiptToStatusId} receipts={receiptsActive(board)} issues={roleIssues}/>
+        <LockColumnsForm boardId={boardId} revision={revisions("roles")} statuses={statuses} completedStatusId={board.completedStatusId} expiredStatusId={board.expiredStatusId} rejectedStatusId={board.rejectedStatusId} withdrawnStatusId={board.withdrawnStatusId} resubmitStatusId={board.resubmitStatusId} receiptToStatusId={board.receiptToStatusId} receipts={receiptsActive(board)} issues={roleIssues}/>
         <div className="mt-6 space-y-4 border-t border-slate-100 pt-4">
           <h3 className="text-sm font-semibold text-slate-700">Automatische Zuweisungen</h3>
           <div className="space-y-1"><p className="text-sm font-medium text-slate-700">Nach einer Nachreichung</p>{assignmentForm("resubmit", "Wird ausgeführt, sobald ein Antragsteller über den Status-Link eine Nachreichung einreicht.")}</div>
@@ -250,7 +256,7 @@ export default async function BoardSettingsPage({
       <CollapsibleSection id="email" title="Email-Settings"><BoardEmailSettings boardId={boardId} /></CollapsibleSection>
 
       {fullManagement && <CollapsibleSection id="buerokraft" title="Bürokraft aktivieren">
-        <OfficeRoleForm boardId={boardId} people={people} statuses={statuses} initial={{ enabled: officeRole?.enabled ?? false, userId: officeRole?.userId ?? null,
+        <OfficeRoleForm boardId={boardId} revision={revisions("office")} people={people} statuses={statuses} initial={{ enabled: officeRole?.enabled ?? false, userId: officeRole?.userId ?? null,
           sourceStatusIds: officeStatuses.filter(row => row.direction === "source").map(row => row.statusId),
           targetStatusIds: officeStatuses.filter(row => row.direction === "target").map(row => row.statusId) }} />
       </CollapsibleSection>}
@@ -261,7 +267,7 @@ export default async function BoardSettingsPage({
         </p>
         <p className="mb-3 text-sm text-slate-500">Bei mehreren direkten oder Gruppenfreigaben gelten die höchsten Rechte. Eigentümer und Admins behalten volle Rechte.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <form
+          <ActionForm
             action={addAccessUserAction.bind(null, boardId)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
@@ -283,9 +289,9 @@ export default async function BoardSettingsPage({
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
             <SubmitButton className="btn-primary">+</SubmitButton>
-          </form>
+          </ActionForm>
 
-          <form
+          <ActionForm
             action={addAccessGroupAction.bind(null, boardId)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
@@ -307,7 +313,7 @@ export default async function BoardSettingsPage({
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
             <SubmitButton className="btn-primary">+</SubmitButton>
-          </form>
+          </ActionForm>
         </div>
 
         <div className="mt-4 space-y-2">
@@ -335,15 +341,15 @@ export default async function BoardSettingsPage({
                   <><Icon icon={UsersRound} size={14} className="text-muted" /> {a.groupName} (Gruppe)</>
                 )}
               </span>
-              <form action={updateAccessLevelAction.bind(null, boardId, a.id)} className="flex flex-wrap items-center gap-2 max-sm:contents">
+              <ActionForm action={updateAccessLevelAction.bind(null, boardId, a.id)} className="flex flex-wrap items-center gap-2 max-sm:contents">
                 <div className="w-full sm:w-56"><Select name="accessLevel" key={`${a.id}-${a.accessLevel}`} ariaLabel={`Zugriff für ${a.userName ?? a.groupName ?? "Freigabe"}`} defaultValue={a.accessLevel} options={ACCESS_LEVEL_OPTIONS} /></div>
                 <SubmitButton className="btn-secondary max-sm:flex-1">Speichern</SubmitButton>
-              </form>
-              <form action={removeAccessAction.bind(null, boardId, a.id)} className="max-sm:flex-1">
+              </ActionForm>
+              <ActionForm action={removeAccessAction.bind(null, boardId, a.id)} className="max-sm:flex-1">
                 <SubmitButton className="btn-secondary w-full">
                   Entfernen
                 </SubmitButton>
-              </form>
+              </ActionForm>
             </div>
           ))}
         </div>
@@ -362,7 +368,7 @@ export default async function BoardSettingsPage({
             isArchiveTrigger: s.isArchiveTrigger,
           }))}
         />
-        <form
+        <ActionForm
           action={addStatusAction.bind(null, boardId)}
           className="mt-3 flex items-end gap-2"
         >
@@ -371,7 +377,7 @@ export default async function BoardSettingsPage({
             <input name="name" className="input" placeholder="Spaltenname" /></label>
           </div>
           <SubmitButton className="btn-primary">Hinzufügen</SubmitButton>
-        </form>
+        </ActionForm>
       </CollapsibleSection>
 
       <CollapsibleSection id="kartenfelder" title="Kartenfelder">
@@ -381,6 +387,7 @@ export default async function BoardSettingsPage({
         </p>
         <CardFieldsForm
           boardId={boardId}
+          revision={revisions("fields")}
           visibility={visibility}
           fieldOrder={fieldOrder}
           requiredFields={requiredFields}
@@ -446,6 +453,7 @@ export default async function BoardSettingsPage({
           </p>
           <ArchiveTriggerForm
             action={setReceiptFromStatusAction.bind(null, boardId)}
+            revision={revisions("receiptTrigger")}
             statuses={statuses}
             initial={statuses.filter((s) => s.isReceiptTrigger).map((s) => s.id)}
           />
@@ -472,6 +480,7 @@ export default async function BoardSettingsPage({
           </h3>
           <DoneColumnForm
             boardId={boardId}
+            revision={revisions("done")}
             statuses={statuses.map((s) => ({ id: s.id, name: s.name }))}
             config={{
               doneStatusId: board.doneStatusId,
@@ -486,6 +495,7 @@ export default async function BoardSettingsPage({
       <CollapsibleSection id="standardkonto" title="Konten">
         <BoardAccountsForm
           boardId={boardId}
+          revision={revisions("accounts")}
           accounts={accounts.filter((a) => !yearAccounts || yearAccounts.includes(a.id)).map((a) => ({ id: a.id, name: a.name }))}
           yearScoped={!!yearAccounts}
           allowedIds={(await db.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(trashAnd(activeRows.boardAccounts, eq(boardAccounts.boardId, boardId)))).map((row) => row.accountId)}
@@ -526,11 +536,13 @@ export default async function BoardSettingsPage({
             action={setArchiveTriggerAction.bind(null, boardId)}
             statuses={statuses.map((s) => ({ id: s.id, name: s.name }))}
             initial={archiveTriggerIds}
+            revision={revisions("archiveTrigger")}
           />
           {assignmentForm("archive", "Wird ausgeführt, sobald eine Karte eine der Nextcloud-Trigger-Spalten erreicht — auch wenn die Archivierung unten deaktiviert ist.")}
         </div>
         <ArchiveSettings
           boardId={boardId}
+          revision={revisions("archive")}
           config={{
             enabled: archiveCfg?.enabled ?? false,
             ncUrl: archiveCfg?.ncUrl ?? null,

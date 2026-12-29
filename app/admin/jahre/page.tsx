@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { counted } from "@/lib/plural";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { fiscalYearOverview, listFiscalYears } from "@/lib/fiscal-years";
@@ -38,7 +39,7 @@ export default async function AdminYearsPage() {
                     <span className="text-lg font-bold text-primary tabular-nums">{year.year}</span>
                     {year.archivedAt ? <Badge tone="neutral">Archiviert</Badge> : closed && closed === total ? <Badge tone="warning">Bereit zum Archivieren</Badge> : <Badge tone="brand">Offen</Badge>}
                   </div>
-                  <p className="text-sm text-secondary">{year.accounts.length} Konto/Konten · {year.boards.length} Antragsboard(s) · {closed} von {total} gesperrt</p>
+                  <p className="text-sm text-secondary">{counted(year.accounts.length, "Konto", "Konten")} · {counted(year.boards.length, "Antragsboard", "Antragsboards")} · {closed} von {total} gesperrt</p>
                 </Link>
               </li>
             );

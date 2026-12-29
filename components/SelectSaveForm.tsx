@@ -3,9 +3,9 @@
 
 "use client";
 
-import { useState } from "react";
 import { Select } from "@/components/Select";
 import { useFormAction } from "@/components/useFormAction";
+import { useServerValue } from "@/components/useServerValue";
 
 type State = { error?: string; success?: string };
 
@@ -33,7 +33,7 @@ export function SelectSaveForm({
   submitClassName?: string;
 }) {
   const [state, formAction, pending, formRef] = useFormAction(action, {} as State);
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useServerValue(initial);
   return (
     <div>
       <form ref={formRef} action={formAction} className="flex flex-wrap items-end gap-2">
@@ -51,7 +51,7 @@ export function SelectSaveForm({
           {submitLabel}
         </button>
       </form>
-      {state.error && <p className="mt-2 text-sm text-red-600">{state.error}</p>}
+      {state.error && <p role="alert" className="mt-2 text-sm text-red-600">{state.error}</p>}
       {state.success && (
         <p className="mt-2 text-sm text-green-600">{state.success}</p>
       )}

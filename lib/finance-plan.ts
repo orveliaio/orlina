@@ -41,9 +41,9 @@ export function davonSumWithinLimit(sum: number | null): boolean {
   return sum == null || Math.abs(sum) <= MAX_AMOUNT_CENTS;
 }
 
-/** Anzeige-Bezeichnung einer davon-Position. */
+/** Anzeige-Bezeichnung einer davon-Position. Ein bereits mit eingegebenes „davon“ wird nicht verdoppelt. */
 export function davonLabel(title: string): string {
-  return `davon ${title.trim() || "(ohne Bezeichnung)"}`;
+  return `davon ${title.trim().replace(/^davon(?:\s+|$)/i, "") || "(ohne Bezeichnung)"}`;
 }
 
 export type ExpenseLeaf = {

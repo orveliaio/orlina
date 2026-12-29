@@ -7,6 +7,7 @@ import { isResourceOwner, additionalOwnedIds } from "@/lib/board-ownership";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   inventoryBoardAccess,
   inventoryBoardManagers,
@@ -86,7 +87,7 @@ export async function getAccessibleInventoryBoards(
 ): Promise<InventoryBoard[]> {
   if (!user.isActive) return [];
   if (user.role === "admin") {
-    return db.select().from(inventoryBoards).where(activeRows.inventoryBoards).orderBy(inventoryBoards.name);
+    return db.select().from(inventoryBoards).where(activeRows.inventoryBoards).orderBy(byText(inventoryBoards.name));
   }
   const groupIds = await getUserGroupIds(user.id);
   const ownerRows = await db
@@ -111,7 +112,7 @@ export async function getAccessibleInventoryBoards(
     .select()
     .from(inventoryBoards)
     .where(trashAnd(activeRows.inventoryBoards, inArray(inventoryBoards.id, ids)))
-    .orderBy(inventoryBoards.name);
+    .orderBy(byText(inventoryBoards.name));
 }
 
 export async function getInventoryBoardById(

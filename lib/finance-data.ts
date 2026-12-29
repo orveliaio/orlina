@@ -5,6 +5,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   accounts,
   cards,
@@ -31,7 +32,6 @@ export type AntragRow = {
   budgetTitle: string | null;
   title: string;
   applicant: string;
-  decisionRef: string | null;
   instructionDate: string | null;
   transferDate: string | null;
   approvedAmount: number | null;
@@ -140,7 +140,7 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
     .from(financeBoardAccounts)
     .innerJoin(accounts, trashAnd(activeRows.accounts, eq(accounts.id, financeBoardAccounts.accountId)))
     .where(eq(financeBoardAccounts.financeBoardId, fb.id))
-    .orderBy(asc(accounts.name));
+    .orderBy(asc(byText(accounts.name)));
   const accountIds = accountRows.map((a) => a.id);
   const accountIdSet = new Set(accountIds);
 
@@ -152,7 +152,7 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
     .from(financeBoardExpenseAccounts)
     .innerJoin(accounts, trashAnd(activeRows.accounts, eq(accounts.id, financeBoardExpenseAccounts.accountId)))
     .where(eq(financeBoardExpenseAccounts.financeBoardId, fb.id))
-    .orderBy(asc(accounts.name));
+    .orderBy(asc(byText(accounts.name)));
   const validOverride = expenseAccountRows.filter((a) => accountIdSet.has(a.id));
   const expenseAccountsOverridden = validOverride.length > 0;
   const expenseSet = new Set(
@@ -175,7 +175,6 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
             budgetTitle: cards.budgetTitle,
             title: cards.title,
             applicant: cards.applicant,
-            decisionRef: cards.decisionRef,
             instructionDate: cards.instructionDate,
             transferDate: cards.transferDate,
             approvedAmount: cards.approvedAmount,
@@ -228,7 +227,8 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
     expenseAccountNames: expenseAccountsOverridden
       ? validOverride.map((a) => a.name)
       : accountRows.map((a) => a.name),
-    expenseAccountsOverridden,
+    // Mit Kassenbuch zählen dessen Buchungen; die Kontenauswahl hat dann keine Wirkung.
+    expenseAccountsOverridden: expenseAccountsOverridden && !ledgerProjection,
     accessibleCount: accessible.length,
     inaccessible,
     incomeTops,

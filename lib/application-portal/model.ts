@@ -144,6 +144,8 @@ export function visibleSteps(data: DraftData): StepKey[] {
 }
 
 export const offersRequired = (item: DraftItem, thresholdCents: number) => item.invoice && (item.amountCents ?? 0) >= thresholdCents;
+/** Angebote unterhalb der Schwelle zeigt der Assistent nicht mehr an und prüft sie nicht; sie gehören dann auch nicht zum Antrag. */
+export const withoutHiddenOffers = (data: DraftData, thresholdCents: number): DraftData => ({ ...data, items: data.items.map((item) => offersRequired(item, thresholdCents) ? item : { ...item, offers: [], offerReason: "" }) });
 export const cheaperOffer = (item: DraftItem) => item.offers.some((offer) => offer.priceCents != null && item.amountCents != null && offer.priceCents < item.amountCents);
 
 function validUrl(value: string): boolean {

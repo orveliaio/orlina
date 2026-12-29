@@ -136,6 +136,7 @@ export function ItemFormModal({
     <Modal
       open
       portal
+      guardInput
       busy={pending || delPending}
       onClose={onClose}
       title={isEdit ? "Gegenstand bearbeiten" : "Neuer Gegenstand"}

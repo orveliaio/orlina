@@ -3,12 +3,13 @@
 
 "use client";
 
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Icon } from "./ui/Icon";
 import { DialogBusyContext } from "./ui/dialog-busy";
 import { useDialog } from "./ui/use-dialog";
+import { ConfirmFooter, ConfirmLead } from "./ui/ConfirmParts";
 
 export function Modal({
   open,
@@ -20,6 +21,7 @@ export function Modal({
   portal = false,
   keepMounted = false,
   busy: ownBusy = false,
+  guardInput = false,
   maxWidth = "max-w-2xl",
 }: {
   open: boolean;
@@ -42,6 +44,11 @@ export function Modal({
    * Formulare mit `SubmitButton` oder `MeetingActionForm` melden das selbst (`useDialogBusy`).
    */
   busy?: boolean;
+  /**
+   * Für Dialoge mit längeren Eingaben: Escape, X und ein Klick daneben fragen nach,
+   * sobald etwas eingetippt wurde. Ein eigener „Abbrechen“-Button schließt weiter sofort.
+   */
+  guardInput?: boolean;
   maxWidth?: "max-w-2xl" | "max-w-4xl" | "max-w-6xl";
 }) {
   const titleId = useId();
@@ -52,18 +59,33 @@ export function Modal({
   const [running, setRunning] = useState(0);
   const reportBusy = useCallback((change: 1 | -1) => setRunning((count) => count + change), []);
   const busy = ownBusy || running > 0;
-  const close = () => { if (!busy) onClose(); };
+  const typed = useRef(false);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!open) { typed.current = false; setAsking(false); return; }
+    // Nach dem Speichern setzt React das Formular zurück, ohne `onReset` aufzurufen (siehe useRetainedForm).
+    // Verhindert das Formular das Zurücksetzen nach einem Fehler, bleibt die Eingabe ungespeichert.
+    const node = panel.current;
+    const saved = (event: Event) => { if (!event.defaultPrevented) typed.current = false; };
+    node?.addEventListener("reset", saved);
+    return () => node?.removeEventListener("reset", saved);
+  }, [open]);
+  const close = () => {
+    if (busy) return;
+    if (guardInput && typed.current) setAsking(true);
+    else onClose();
+  };
   useDialog(open, panel, close);
 
   if (!open && !keepMounted) return null;
   if (portal && typeof document === "undefined") return null;
 
   // DESIGN.md §6.7: overlay, rounded dialog with soft entrance; below `sm`
-  // the dialog becomes a bottom sheet.
+  // the dialog becomes a bottom sheet. `!m-0`: in einem `space-y-*`-Bereich bliebe oben sonst ein Streifen frei.
   const content = (
     <div
       style={!open ? { display: "none" } : undefined}
-      className="fixed inset-0 z-modal flex items-end justify-center overflow-y-auto bg-overlay animate-fade-in backdrop-blur-[2px] sm:items-start sm:p-8"
+      className="fixed inset-0 z-modal !m-0 flex items-end justify-center overflow-y-auto bg-overlay animate-fade-in backdrop-blur-[2px] sm:items-start sm:p-8"
       onMouseDown={(e) => { pressedOutside.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (pressedOutside.current && e.target === e.currentTarget) close(); }}
     >
@@ -96,9 +118,18 @@ export function Modal({
             )}
           </div>
         </div>
-        <div className="max-h-[calc(92vh-5rem)] overflow-y-auto px-6 pb-6 pt-5 sm:max-h-[calc(100vh-10rem)]"><DialogBusyContext.Provider value={reportBusy}>{children}</DialogBusyContext.Provider></div>
+        <div className="max-h-[calc(92vh-5rem)] overflow-y-auto px-6 pb-6 pt-5 sm:max-h-[calc(100vh-10rem)]" onInput={() => { typed.current = true; }}><DialogBusyContext.Provider value={reportBusy}>{children}</DialogBusyContext.Provider></div>
       </div>
     </div>
   );
-  return portal ? createPortal(content, document.body) : content;
+  return <>
+    {portal ? createPortal(content, document.body) : content}
+    {asking && open && <Modal portal open title="Eingaben verwerfen?" onClose={() => setAsking(false)}>
+      <ConfirmLead><p>Deine Eingaben sind noch nicht gespeichert und gehen beim Schließen verloren.</p></ConfirmLead>
+      <ConfirmFooter>
+        <button type="button" className="btn-secondary" data-dialog-focus onClick={() => setAsking(false)}>Weiter bearbeiten</button>
+        <button type="button" className="btn-danger" onClick={() => { setAsking(false); onClose(); }}>Verwerfen</button>
+      </ConfirmFooter>
+    </Modal>}
+  </>;
 }

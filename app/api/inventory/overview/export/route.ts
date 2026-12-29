@@ -48,7 +48,9 @@ export async function GET(request: Request) {
     "Seriennummer",
     "Kaufdatum",
     "Händler",
+    "Stückzahl",
     "Einzelpreis (EUR)",
+    "Gesamtpreis (EUR)",
   ];
   const rows = items.map((it) => [
     it.boardName,
@@ -58,9 +60,11 @@ export async function GET(request: Request) {
     it.serialNumber,
     it.purchaseDate,
     it.vendor,
+    it.quantity,
     euro(it.price),
+    euro(it.value),
   ]);
-  const totalRow = ["", "", "Gesamtwert", "", "", "", "", euro(total)];
+  const totalRow = ["", "", "Gesamtwert", "", "", "", "", "", "", euro(total)];
 
   const csv = buildCsv([header, ...rows, totalRow]);
 

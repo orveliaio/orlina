@@ -11,7 +11,8 @@ export async function POST(req: Request) {
   if (!oauthRate(req, "revoke"))
     return oauthError("temporarily_unavailable", "Zu viele Anfragen.", 429);
   const p = await oauthForm(req);
-  if (!p?.get("token") || !p.get("client_id"))
+  // PostgreSQL lehnt NUL ab; eine solche Kennung gibt es nicht.
+  if (!p?.get("token") || !p.get("client_id") || p.get("client_id")!.includes("\u0000"))
     return oauthError("invalid_request", "Token und client_id erforderlich.");
   const [row] = await db
     .select({ id: mcpGrants.id })

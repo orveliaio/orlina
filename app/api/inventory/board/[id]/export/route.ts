@@ -25,6 +25,7 @@ function euro(cents: number | null): string {
 function availabilityText(it: InventoryItemView): string {
   if (it.condition !== "active") return conditionLabel(it.condition);
   if (!it.lendable) return "nicht entleihbar";
+  if (it.quantity > 1) return `${it.availableQuantity} von ${it.quantity} verfügbar`;
   return it.availability === "available" ? "verfügbar" : "entliehen";
 }
 
@@ -49,6 +50,8 @@ const COLUMNS: { field?: InventoryFieldKey; label: string; value: (it: Inventory
   { field: "number", label: "Inventarnummer", value: (it) => it.number },
   { field: "serial_number", label: "Seriennummer", value: (it) => it.serialNumber },
   { label: "Bezeichnung", value: (it) => it.name },
+  { field: "group", label: "Obergruppe", value: (it) => it.groupName },
+  { label: "Stückzahl", value: (it) => it.quantity },
   { field: "category", label: "Kategorien", value: (it) => it.categoryNames.join(", ") },
   { field: "location", label: "Standort", value: (it) => it.locationName },
   { field: "condition", label: "Zustand", value: (it) => conditionLabel(it.condition) },
@@ -75,7 +78,7 @@ export async function GET(
   const { id } = await params;
   const board = await getInventoryBoardById(Number(id));
   if (!board || !(await canAccessInventoryBoard(user, board))) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Not found", { status: 404 });
   }
 
   const visible = await getVisibleInventoryFieldKeys(board.id);

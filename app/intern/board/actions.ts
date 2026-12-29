@@ -20,12 +20,13 @@ import { createBoardFromTemplate } from "@/lib/boards";
 import { generateToken, isTokenConflict } from "@/lib/token";
 import { assignCardNumber } from "@/lib/numbering";
 import { doneSinceForStatus } from "@/lib/done-archive";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
 
 const boardSchema = z.object({
-  name: z.string().min(1, "Bitte einen Board-Namen angeben.").max(120),
-  description: z.string().max(500).optional(),
+  name: z.preprocess(sanitizeSingleLine, z.string().min(1, "Bitte einen Board-Namen angeben.").max(120, "Der Name darf höchstens 120 Zeichen haben.")),
+  description: z.string().max(500, "Die Beschreibung darf höchstens 500 Zeichen haben.").optional().transform((value) => value && sanitizeMultiLine(value)),
 });
 
 export async function createBoardAction(
@@ -82,6 +83,8 @@ export async function createBlankCardAction(
   if (!board || !(await canEditBoard(user, board))) {
     return { error: "Kein Zugriff auf dieses Board." };
   }
+  // Leihkarten entstehen nur mit einem Vorgang; ohne ihn ließe sich die Karte nicht mehr löschen.
+  if (board.inventoryBoardId != null) return { error: "Leihvorgang-Karten bitte über das Inventar verwalten." };
   const [firstStatus] = await db
     .select({ id: boardStatuses.id })
     .from(boardStatuses)

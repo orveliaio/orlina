@@ -5,6 +5,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import {and,eq,inArray,isNull} from "drizzle-orm";
 import {db} from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {boards,financeBoards,inventoryBoards,boardOwners,financeBoardOwners,inventoryBoardOwners,roadmaps,roadmapOwners,users,type User} from "@/lib/db/schema";
 export type OwnershipKind="board"|"finance"|"inventory"|"roadmap";
 const resources={board:boards,finance:financeBoards,inventory:inventoryBoards,roadmap:roadmaps};
@@ -18,7 +19,7 @@ export async function additionalOwnedIds(kind:OwnershipKind,userId:number){const
 export async function resourceOwners(kind:OwnershipKind,id:number){
   const t=resources[kind],m=memberships[kind];const [r]=await db.select({ownerId:t.ownerId}).from(t).where(and(eq(t.id,id),isNull(t.deletedAt)));if(!r)return [];
   const extra=await db.select({id:m.userId}).from(m).where(eq(m.boardId,id));
-  return db.select({id:users.id,username:users.username,name:users.name,isActive:users.isActive}).from(users).where(inArray(users.id,[r.ownerId,...extra.map(x=>x.id)])).orderBy(users.username);
+  return db.select({id:users.id,username:users.username,name:users.name,isActive:users.isActive}).from(users).where(inArray(users.id,[r.ownerId,...extra.map(x=>x.id)])).orderBy(byText(users.username));
 }
 /** Lock the resource to serialize appointments, departures and last-owner checks. */
 export async function changeOwnership(actor:User,kind:OwnershipKind,id:number,targetId:number,operation:"add"|"remove",confirmation:string){

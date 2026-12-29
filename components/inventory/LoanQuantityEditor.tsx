@@ -3,6 +3,7 @@
 
 "use client";
 
+import { ActionForm } from "@/components/ActionForm";
 import { useState } from "react";
 import Link from "next/link";
 import { Select } from "@/components/Select";
@@ -85,7 +86,7 @@ export function LoanQuantityEditor({
                   </span>
                 )}
               </Link>
-              <>{canEdit && <form action={removeLoanItemAction} className="shrink-0">
+              <>{canEdit && <ActionForm action={removeLoanItemAction} className="shrink-0">
                 <input type="hidden" name="loanId" value={loanId} />
                 <input type="hidden" name="itemId" value={it.id} />
                 <SubmitButton
@@ -94,14 +95,14 @@ export function LoanQuantityEditor({
                 >
                   {it.quantity > 1 ? "Eine weniger" : "Entfernen"}
                 </SubmitButton>
-              </form>}</>
+              </ActionForm>}</>
             </li>
           ))}
         </ul>
       </div>
 
       {addable.length > 0 ? (
-        <>{canEdit && <form
+        <>{canEdit && <ActionForm
           action={addLoanItemAction}
           className="flex flex-wrap items-end gap-2 border-t border-subtle pt-3"
         >
@@ -132,7 +133,7 @@ export function LoanQuantityEditor({
           >
             Hinzufügen
           </SubmitButton>
-        </form>}</>
+        </ActionForm>}</>
       ) : (
         <p className="border-t border-subtle pt-3 text-xs text-muted">
           Aktuell sind keine weiteren Einheiten dieser Obergruppe verfügbar.

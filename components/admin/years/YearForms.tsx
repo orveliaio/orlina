@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useActionState, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Select } from "@/components/Select";
 import { useFormAction } from "@/components/useFormAction";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -49,10 +49,10 @@ export function AddYearAccountForm({ yearId, accounts, cashbooks, financeBoards,
   financeBoards: Option[];
   templates: Option[];
 }) {
-  const [state, action, pending] = useActionState(addYearAccountAction.bind(null, yearId), {} as YearState);
+  const [state, action, pending, formRef] = useFormAction<YearState>(addYearAccountAction.bind(null, yearId), {});
   const [financeChoice, setFinanceChoice] = useState("");
   return (
-    <form action={action} noValidate onReset={(event) => event.preventDefault()} className="space-y-4">
+    <form ref={formRef} action={action} noValidate onReset={(event) => event.preventDefault()} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor={`year-account-${yearId}`}>Konto</label>
@@ -81,10 +81,10 @@ export function AddYearAccountForm({ yearId, accounts, cashbooks, financeBoards,
 }
 
 export function AssignBoardForm({ yearId, boards }: { yearId: number; boards: Option[] }) {
-  const [state, action, pending] = useActionState(assignBoardToYearAction.bind(null, yearId), {} as YearState);
+  const [state, action, pending, formRef] = useFormAction<YearState>(assignBoardToYearAction.bind(null, yearId), {});
   if (!boards.length) return null;
   return (
-    <form action={action} noValidate className="flex flex-wrap items-end gap-3">
+    <form ref={formRef} action={action} noValidate className="flex flex-wrap items-end gap-3">
       <div className="w-full sm:w-72">
         <label className="label" htmlFor={`assign-board-${yearId}`}>Vorhandenes Antragsboard zuordnen</label>
         <Select id={`assign-board-${yearId}`} name="boardId" searchable placeholder="Antragsboard auswählen" options={boards.map((b) => ({ value: String(b.id), label: b.name }))} />
@@ -188,7 +188,7 @@ export function TransferCardsForm({ yearId, board, cards, targets }: {
       <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2">
         <legend className="sr-only">Karten auswählen</legend>
         {cards.map((card) => (
-          <label key={card.id} className="flex gap-2 rounded-lg bg-slate-50 p-3 text-sm">
+          <label key={card.id} className="flex gap-2 rounded-lg bg-slate-50 p-3 text-sm [overflow-wrap:anywhere]">
             <input type="checkbox" name="cardId" value={card.id} />
             <span className="min-w-0"><span className="font-medium text-primary">{card.label}</span><span className="block text-xs text-muted">{card.statusName}</span></span>
           </label>
@@ -242,10 +242,10 @@ export function MoveEntriesForm({ yearId, targetId, targetName, entries }: {
 }
 
 export function GrantArchiveForm({ users, groups }: { users: Option[]; groups: Option[] }) {
-  const [state, action, pending] = useActionState(grantArchiveAction, {} as YearState);
+  const [state, action, pending, formRef] = useFormAction<YearState>(grantArchiveAction, {});
   const [kind, setKind] = useState("user");
   return (
-    <form action={action} noValidate onReset={(event) => event.preventDefault()} className="flex flex-wrap items-end gap-3">
+    <form ref={formRef} action={action} noValidate onReset={(event) => event.preventDefault()} className="flex flex-wrap items-end gap-3">
       <div className="w-36">
         <label className="label" htmlFor="archive-kind">Art</label>
         <Select id="archive-kind" name="kind" value={kind} onChange={setKind} options={[{ value: "user", label: "Person" }, { value: "group", label: "Gruppe" }]} />

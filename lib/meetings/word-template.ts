@@ -258,7 +258,8 @@ function fillMetadata(xml:string,values:Record<string,string>){
       }
       if(from||pieces.length)range.value=pieces.join("")+range.value.slice(from);
     }
-    for(const range of ranges)patches.push({...bounds(part,range.node),text:filledText(part,range.node,range.value)});
+    // Ein Textfeld ist ein Absatz im Absatz: Sein Text ist mit dem äußeren schon ersetzt.
+    for(const range of ranges){filled.add(range.node);patches.push({...bounds(part,range.node),text:filledText(part,range.node,range.value)});}
   }
   return patch(part,patches);
 }
@@ -282,7 +283,8 @@ function sectionProperties(part:Part){
 /** Patch only the document body, numbering and field-refresh flag; opaque package parts stay byte-identical. */
 export function buildWordFromTemplate(buffer:Buffer,configuration:MeetingWordConfiguration,content:WordExportContent):Buffer{
   validateWordConfiguration(buffer,configuration);const source=load(buffer),mapping=configuration.styles;
-  source.document=parse(ensureWordPrefix(source.document.xml,"document"));
+  // Vor dem Einfügen der TOPs: Platzhalter gelten nur für die Vorlage, nicht für frei eingegebenen TOP-Text.
+  source.document=parse(fillMetadata(ensureWordPrefix(source.document.xml,"document"),content.values));
   const part=source.document,body=mainBody(part),blocks=children(body).filter(node=>tag(node)),patches:Patch[]=[],nums=numbering(source,mapping,content.settings);
   let bookmarkId=Math.max(0,...descendants(root(part,"document")!,"bookmarkStart").map(node=>Number(attr(node,"id"))||0))+1;
   const prefix=`Orlina${bookmarkId}_`,bookmarks=new Map<number,{id:number;name:string}>();
@@ -362,7 +364,7 @@ export function buildWordFromTemplate(buffer:Buffer,configuration:MeetingWordCon
       patches.push({start:bounds(part,tocStart).start,end:bounds(part,node).end,text:cache});tocStart=undefined;
     }
   }
-  let document=fillMetadata(patch(part,patches),content.values);
+  let document=patch(part,patches);
   if(hyperlinks.size)document=document.replace(/<([\w]+:)?document\b[^>]*>/,opening=>/xmlns:r=/.test(opening)?opening:opening.slice(0,-1)+' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
   parse(document);
   const files=source.files.map(file=>{

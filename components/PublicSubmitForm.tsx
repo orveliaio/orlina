@@ -30,7 +30,7 @@ export function PublicSubmitForm({
       <button type="submit" disabled={pending || busy} className="btn-success">
         {label}
       </button>
-      {state.error && <p className="mt-2 text-sm text-red-600">{state.error}</p>}
+      {state.error && <p role="alert" className="mt-2 text-sm text-red-600">{state.error}</p>}
       {state.success && (
         <p className="mt-2 text-sm text-green-600">{state.success}</p>
       )}

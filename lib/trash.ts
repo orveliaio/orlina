@@ -16,6 +16,9 @@ export { TrashError } from "@/lib/trash-error";
 import { requireMeeting, requireTopic } from "@/lib/meetings/access";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { requireRoadmap, RoadmapError } from "@/lib/roadmaps/access";
+import { isTopicScope, reconcileRestoredTopics, releasePredecessors } from "@/lib/meetings/trash";
+import { getLocationRequiredFieldKeys, missingBoardFields } from "@/lib/location-board-fields";
+import { LOAN_CONTRACT_PROVIDED_COLUMN, LOAN_CONTRACT_SIGNED_COLUMN } from "@/lib/boards";
 
 export const trashKinds = {
  attachment:{table:"attachments",label:"Datei"},card:{table:"cards",label:"Karte"},
@@ -26,8 +29,8 @@ export const trashKinds = {
  resolution_register:{table:"resolution_registers",label:"Beschlussregister"},resolution:{table:"resolutions",label:"Beschluss"},
 } as const;
 export type TrashKind = keyof typeof trashKinds;
-type ResourceRow = {id:number;roadmap_id?:number;register_id?:number;number?:string;legacy_sources?:boolean;account_id?:number|null;year?:number|null;board_id?:number;locked_at?:Date|null;owner_id?:number;name?:string;title?:string;label?:string;is_application_board?:boolean;inventory_board_id?:number|null;revision?:number;is_finance_topic?:boolean;is_finance_item?:boolean;confidential?:boolean;area_id?:number;parent_id?:number|null;meeting_id?:number|null;origin_topic_id?:number|null;state?:string;transferred?:boolean;loan_board_id?:number|null;loan_active_status_id?:number|null;loan_returned_status_id?:number|null};
-type TrashContext = {boards?:number[];tracking?:{inventoryId:number;activeStatusId:number|null;returnedStatusId:number|null;links:{id:number;card_id:number}[]};children?:{id:number;parent_id:number;confidential:boolean;snapshot:Record<string,unknown>}[];purgeScope?:Record<string,number[]>};
+type ResourceRow = {id:number;roadmap_id?:number;register_id?:number;number?:string;legacy_sources?:boolean;account_id?:number|null;year?:number|null;board_id?:number;locked_at?:Date|null;owner_id?:number;name?:string;title?:string;label?:string;is_application_board?:boolean;inventory_board_id?:number|null;revision?:number;is_finance_topic?:boolean;is_finance_item?:boolean;confidential?:boolean;area_id?:number;parent_id?:number|null;meeting_id?:number|null;origin_topic_id?:number|null;state?:string;transferred?:boolean;loan_board_id?:number|null;loan_active_status_id?:number|null;loan_returned_status_id?:number|null;target_board_id?:number|null;enabled?:boolean};
+type TrashContext = {releasedTopics?:number[];boards?:number[];tracking?:{inventoryId:number;activeStatusId:number|null;returnedStatusId:number|null;links:{id:number;card_id:number}[]};children?:{id:number;parent_id:number;confidential:boolean;snapshot:Record<string,unknown>}[];purgeScope?:Record<string,number[]>};
 type TrashRow = {id:number;kind:TrashKind;entity_id:number;deleted_at:Date;expires_at:Date;state:string;context:TrashContext;cleanup_paths:string[]};
 
 function kindInfo(kind:TrashKind){if(!Object.hasOwn(trashKinds,kind))throw new TrashError("Ungültiger Papierkorb-Eintrag.");return trashKinds[kind];}
@@ -143,9 +146,35 @@ export async function moveToTrash(user:User,kind:TrashKind,id:number,confirmatio
   await client.query("select set_config('orlina.trash_move',$1,true)",[String(entry.id)]);
   await client.query(`update ${table} set deleted_at=$1 where id=$2`,[deletedAt,id]);
   if(kind==="inventory"&&context.boards?.length)await client.query("update boards set deleted_at=$1 where id=any($2)",[deletedAt,context.boards]);
+  if(isTopicScope(kind)){const released=await releasePredecessors(client,{kind,id});if(released.length)await client.query("update trash_entries set context=context||$2::jsonb where id=$1",[entry.id,JSON.stringify({releasedTopics:released})]);}
   await client.query("COMMIT");return entry.id as number;
  }catch(error){await client.query("ROLLBACK");throw error;}});
 }
+/** Solange der Eintrag im Papierkorb lag, waren die Pflichtfelder seines Boards nicht gesperrt. Fehlt inzwischen eines, bleibt er bis zur Klärung deaktiviert. */
+async function disableIncompleteRouting(client:PoolClient,table:string,id:number,boardId:number|null){
+ const reader=drizzle(client) as unknown as Parameters<typeof missingBoardFields>[2];
+ const live=boardId!=null&&(await client.query("select 1 from boards where id=$1 and deleted_at is null for update",[boardId])).rowCount;
+ if(live&&!(await missingBoardFields(boardId,await getLocationRequiredFieldKeys(boardId,reader),reader)).length)return;
+ await client.query(`update ${table} set enabled=false where id=$1`,[id]);
+}
+/**
+ * Leihvorgänge laufen ohne Trackingboard weiter. Nach dem Wiederherstellen führt wieder die Kartenspalte: Die Karten
+ * rücken deshalb in die Spalte des aktuellen Vorgangsstands, sonst stimmte der Bestand nicht (doppelte Ausleihe).
+ */
+async function alignLoanCards(client:PoolClient,boardId:number,tracking:NonNullable<TrashContext["tracking"]>){
+ const columns=(await client.query<{id:number;name:string;position:number}>("select id,name,position from board_statuses where board_id=$1",[boardId])).rows;
+ const rows=(await client.query<{card_id:number;status_id:number;status:string}>("select c.id as card_id,c.status_id,l.status from inventory_loans l join cards c on c.id=l.card_id where l.id=any($1) and c.board_id=$2 and c.deleted_at is null order by c.id for update of c",[tracking.links.map(link=>link.id),boardId])).rows;
+ for(const row of rows){
+  const from=columns.find(column=>column.id===row.status_id);
+  const contract=row.status==="contract_provided"?LOAN_CONTRACT_PROVIDED_COLUMN:row.status==="contract_signed"?LOAN_CONTRACT_SIGNED_COLUMN:null;
+  // Vertragsschritte rücken nur vor: „Ausleihe bestätigt“ hat keinen eigenen Vorgangsstand.
+  const target=row.status==="active"?columns.find(column=>column.id===tracking.activeStatusId):row.status==="returned"?columns.find(column=>column.id===tracking.returnedStatusId):contract?columns.find(column=>column.name===contract&&from!=null&&column.position>from.position):undefined;
+  if(!target||target.id===row.status_id)continue;
+  await client.query("update cards set status_id=$1,position=(select coalesce(max(position),-1)+1 from cards where status_id=$1 and deleted_at is null),resubmitted_at=null,archived_at=null,updated_at=now() where id=$2",[target.id,row.card_id]);
+  await client.query("insert into card_activity(card_id,user_id,type,detail) values($1,null,'status',$2)",[row.card_id,`${from?.name??"?"} → ${target.name}`]);
+ }
+}
+
 export async function restoreTrashEntry(user:User,id:number,confirmation:unknown){
  if(!Number.isSafeInteger(id)||id<1)throw new TrashError("Ungültiger Eintrag.");
  if(typeof confirmation!=="string"||confirmation.trim()!=="WIEDERHERSTELLEN")throw new TrashError("Bitte WIEDERHERSTELLEN genau so eingeben.");
@@ -182,8 +211,10 @@ export async function restoreTrashEntry(user:User,id:number,confirmation:unknown
   // Der Bereich des Haupt-TOPs kann sich inzwischen geändert haben; Unter-TOPs im Papierkorb erhalten solche Änderungen nicht.
   if(entry.kind==="topic"&&row.parent_id!=null)await client.query("update meeting_topics t set section=p.section from meeting_topics p where t.id=$1 and p.id=t.parent_id and t.section<>p.section",[entry.entity_id]);
   if(context.boards?.length)await client.query("update boards set deleted_at=null where id=any($1) and deleted_at=$2",[context.boards,entry.deleted_at]);
-  if(context.tracking){const t=context.tracking;await client.query("update inventory_boards set loan_board_id=$1,loan_active_status_id=$2,loan_returned_status_id=$3 where id=$4",[entry.entity_id,t.activeStatusId,t.returnedStatusId,t.inventoryId]);for(const link of t.links)await client.query("update inventory_loans set card_id=$1 where id=$2 and card_id is null",[link.card_id,link.id]);}
+  if(context.tracking){const t=context.tracking;await client.query("update inventory_boards set loan_board_id=$1,loan_active_status_id=$2,loan_returned_status_id=$3 where id=$4",[entry.entity_id,t.activeStatusId,t.returnedStatusId,t.inventoryId]);for(const link of t.links)await client.query("update inventory_loans set card_id=$1 where id=$2 and card_id is null",[link.card_id,link.id]);await alignLoanCards(client,entry.entity_id,t);}
   if(context.children?.length)for(const child of context.children)await client.query("update meeting_topics set parent_id=$1,confidential=$4 where id=$2 and parent_id is null and deleted_at is null and to_jsonb(meeting_topics)=$3::jsonb and not exists(select 1 from meeting_topics c where c.parent_id=$2)",[entry.entity_id,child.id,JSON.stringify(child.snapshot),child.confidential]);
+  if(isTopicScope(entry.kind))await reconcileRestoredTopics(client,{kind:entry.kind,id:entry.entity_id},context.releasedTopics??[]);
+  if((entry.kind==="location"||entry.kind==="feedback")&&row.enabled)await disableIncompleteRouting(client,info.table,entry.entity_id,row.target_board_id??null);
   if(entry.kind==="topic"&&row.meeting_id!=null)await client.query("update meetings set revision=revision+1 where id=$1",[row.meeting_id]);
   if(entry.kind==="resolution")await client.query("insert into resolution_activity(resolution_id,user_id,type,detail) values($1,$2,'restored','Beschluss aus dem Papierkorb wiederhergestellt.')",[entry.entity_id,user.id]);
   if(entry.kind==="roadmap_goal")await client.query("insert into roadmap_activity(roadmap_id,goal_id,goal_title,user_id,type,detail) values($1,$2,$3,$4,'goal_restored','Ziel aus dem Papierkorb wiederhergestellt.')",[row.roadmap_id,entry.entity_id,row.title,user.id]);
@@ -230,9 +261,11 @@ async function purgeSnapshot(client:PoolClient,entry:TrashRow){
 
  return {scope,paths:[...new Set(paths)]};
 }
-async function fileStillReferenced(path:string){
- return !!(await pool.query(`select 1 where exists(select 1 from trash_entries where kind='attachment' and state='trashed' and cleanup_paths @> jsonb_build_array($1::text)) or exists(select 1 from attachments where path=$1 or original_path=$1) or exists(select 1 from inventory_attachments where path=$1) or exists(select 1 from meeting_documents where path=$1) or exists(select 1 from meeting_result_protocols where path=$1) or exists(select 1 from cashbook_working_files where path=$1) or exists(select 1 from cashbook_supplements where files @> jsonb_build_array(jsonb_build_object('path',$1::text))) or exists(select 1 from board_instruction_forms where path=$1) or exists(select 1 from form_documents where path=$1) or exists(select 1 from application_drafts where student_card_path=$1) or exists(select 1 from meeting_areas where word_template_path=$1) or exists(select 1 from users where avatar_path=$1 or signature_path=$1) or exists(select 1 from cashbooks where config->>'templatePath'=$1) or exists(select 1 from cashbook_entries where files @> jsonb_build_array(jsonb_build_object('path',$1::text)))`,[path])).rowCount;
+/** Welche dieser Pfade kein Datensatz mehr verwendet. Neue Spalten mit Dateipfaden müssen hier ergänzt werden. */
+export async function unreferencedFiles(paths:string[]):Promise<string[]>{
+ return (await pool.query(`select p.path from unnest($1::text[]) p(path) where not (exists(select 1 from trash_entries where kind='attachment' and state='trashed' and cleanup_paths @> jsonb_build_array(p.path)) or exists(select 1 from attachments where path=p.path or original_path=p.path) or exists(select 1 from inventory_attachments where path=p.path) or exists(select 1 from meeting_documents where path=p.path) or exists(select 1 from meeting_result_protocols where path=p.path) or exists(select 1 from cashbook_working_files where path=p.path) or exists(select 1 from cashbook_supplements where files @> jsonb_build_array(jsonb_build_object('path',p.path))) or exists(select 1 from board_instruction_forms where path=p.path) or exists(select 1 from form_documents where path=p.path) or exists(select 1 from application_drafts where student_card_path=p.path) or exists(select 1 from meeting_areas where word_template_path=p.path) or exists(select 1 from users where avatar_path=p.path or signature_path=p.path) or exists(select 1 from cashbooks where config->>'templatePath'=p.path) or exists(select 1 from cashbook_entries where files @> jsonb_build_array(jsonb_build_object('path',p.path))))`,[paths])).rows.map(row=>row.path);
 }
+const fileStillReferenced=async(path:string)=>!(await unreferencedFiles([path])).length;
 /** Endgültige Löschung einer einzelnen Karte: je aktiver Datei und je Datei im
  * Datei-Papierkorb dieser Karte eine „purge"-Zeile (vor dem Löschen der Karte). */
 async function logCardPurge(client:PoolClient,entry:TrashRow,user:User|null,hashes:FileHashes){
@@ -272,7 +305,11 @@ export async function purgeTrashEntry(user:User|null,id:number,confirmation:unkn
    const {scope,paths:storedPaths}=await purgeSnapshot(client,entry);paths=storedPaths;
    await client.query("update trash_entries set context=context||jsonb_build_object('purgeScope',$1::jsonb) where id=$2",[JSON.stringify(scope),id]);
    await client.query("select set_config('orlina.trash_purge',$1,true)",[String(id)]);
-   if(scope.boards?.length)for(const routing of ["locations","feedback_areas"])await client.query(`update ${routing} set target_board_id=null,target_status_id=null where target_board_id=any($1) and deleted_at is not null`,[scope.boards]);
+   // Auch ein wiederhergestellter Standort oder Umfragebereich zeigt noch auf das Board (deaktiviert); sonst scheiterte jeder Löschlauf.
+   if(scope.boards?.length)for(const routing of ["locations","feedback_areas"]){
+    await client.query(`update ${routing} set enabled=false where target_board_id=any($1) and deleted_at is null`,[scope.boards]);
+    await client.query(`update ${routing} set target_board_id=null,target_status_id=null where target_board_id=any($1)`,[scope.boards]);
+   }
    // Dateiprotokoll: Eine einzelne Karte endgültig zu löschen beendet ihr Protokoll
    // NICHT (card_id wird NULL, die Zeilen bleiben für das Board lesbar); jede ihrer
    // Dateien erhält eine „purge"-Zeile. Nur das endgültige Löschen eines ganzen

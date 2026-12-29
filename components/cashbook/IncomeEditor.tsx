@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
+import { actionErrorText } from "@/components/callAction";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { BudgetTitleSelect } from "@/components/BudgetTitleSelect";
@@ -47,7 +48,7 @@ export function IncomeEditor({ bookId, year, titles, maxDocuments }: { bookId: n
             // Bis der Vorgang offen ist, bleibt alles gesperrt: Ein zweiter Klick buchte die Einnahme doppelt.
             router.push(result.id ? `/intern/kassenbuch/vorgang/${result.id}` : `/intern/kassenbuch/${bookId}`);
             router.refresh();
-        } catch { setError("Die Einnahme konnte nicht gebucht werden. Bitte erneut versuchen."); setPending(false); }
+        } catch (error) { setError(actionErrorText(error, "Die Einnahme konnte nicht gebucht werden. Bitte erneut versuchen.")); setPending(false); }
     }
     return <section data-live-refresh-managed data-live-refresh-dirty={dirty} data-live-refresh-block={dirty || pending || review} className="card space-y-5 p-5">
         <p className="rounded-lg bg-success-50 px-4 py-3 text-sm text-success-900">Einnahmen sind bereits auf dem Konto eingegangen. Sie werden ohne Anweisung und Unterschriften direkt verbindlich gebucht und sind danach nur noch über eine Korrekturbuchung änderbar.</p>
@@ -57,7 +58,7 @@ export function IncomeEditor({ bookId, year, titles, maxDocuments }: { bookId: n
             <label className="min-w-0 text-sm">Erhalten von<input className="input mt-1" maxLength={200} placeholder="z. B. Hochschule Anhalt" value={holder} onChange={event => setHolder(event.target.value)}/></label>
             <div className="min-w-0 text-sm"><span>Buchungstag (Eingang auf dem Konto)</span><div className="mt-1"><DatePicker {...cashbookDateBounds(year)} portal ariaLabel="Buchungstag" value={bookingDate} onChange={setBookingDate}/></div></div>
             <label className="min-w-0 text-sm sm:col-span-2">Verwendungszweck (optional)<input className="input mt-1" maxLength={1000} placeholder="z. B. Semesterbeiträge Wintersemester" value={purpose} onChange={event => setPurpose(event.target.value)}/></label>
-            <div className="min-w-0 text-sm sm:col-span-2"><label htmlFor="income-files">Belege (optional, PDF oder E-Rechnung als XML, höchstens {maxDocuments})</label><input id="income-files" type="file" accept={RECEIPT_ACCEPT} multiple className="mt-1 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-neutral-100 file:px-3 file:py-2 file:text-sm file:font-medium" onChange={event => setFiles([...(event.target.files ?? [])])}/><p className="mt-1 text-xs text-muted">Zum Beispiel der Kontoauszug. Belege gehören nach dem Buchen unveränderlich zum Vorgang.</p></div>
+            <div className="min-w-0 text-sm sm:col-span-2"><label htmlFor="income-files">Belege (optional, PDF oder E-Rechnung als XML, höchstens {maxDocuments})</label><input id="income-files" type="file" accept={RECEIPT_ACCEPT} multiple className="mt-1 block w-full text-sm text-secondary file:mr-3 file:inline-flex file:h-9 file:cursor-pointer file:items-center file:rounded-lg file:border file:border-solid file:border-strong file:bg-surface file:px-3.5 file:text-sm file:font-medium file:text-neutral-800 hover:file:bg-surface-hover" onChange={event => setFiles([...(event.target.files ?? [])])}/><p className="mt-1 text-xs text-muted">Zum Beispiel der Kontoauszug. Belege gehören nach dem Buchen unveränderlich zum Vorgang.</p></div>
         </fieldset>
         {error && !review && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2"><button type="button" className="btn-primary" disabled={pending} onClick={check}>Einnahme prüfen und buchen</button></div>

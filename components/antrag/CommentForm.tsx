@@ -27,7 +27,7 @@ export function CommentForm({ cardId }: { cardId: number }) {
       <div className="flex items-center gap-3">
         <SubmitButton className="btn-primary">Kommentieren</SubmitButton>
         {state.error && (
-          <span className="text-sm text-danger-600">{state.error}</span>
+          <span role="alert" className="text-sm text-danger-600">{state.error}</span>
         )}
       </div>
     </form>

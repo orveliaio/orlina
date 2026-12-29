@@ -104,6 +104,12 @@ export function SortableCardGrid({
     dragging.current = false;
   }
 
+  /** Ohne neue Reihenfolge: während des Ziehens eingetroffene Server-Daten nachholen. */
+  function settle() {
+    finish();
+    setItems(initial);
+  }
+
   function onDragStart() {
     dragging.current = true;
   }
@@ -111,7 +117,7 @@ export function SortableCardGrid({
   function onDragEnd(e: DragEndEvent) {
     finish();
     const { active, over } = e;
-    if (!over || active.id === over.id) return;
+    if (!over || active.id === over.id) return settle();
     const oldIndex = items.findIndex((i) => i.id === Number(active.id));
     const newIndex = items.findIndex((i) => i.id === Number(over.id));
     if (oldIndex < 0 || newIndex < 0) return;
@@ -132,7 +138,7 @@ export function SortableCardGrid({
       collisionDetection={closestCenter}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      onDragCancel={finish}
+      onDragCancel={settle}
       accessibility={{ announcements, screenReaderInstructions: SORT_INSTRUCTIONS }}
     >
       {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}

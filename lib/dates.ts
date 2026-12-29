@@ -8,6 +8,11 @@ const TIME_ZONE = "Europe/Berlin";
 // Ein Formatter je Aufruf kostet rund 50 µs und blockierte Auswertungen über Tausende Zeilen spürbar.
 const ISO_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
 
+/** Kalendertag eines Zeitpunkts als "YYYY-MM-DD" in Europe/Berlin. */
+export function berlinDay(d: Date | string | number): string {
+  return ISO_DAY.format(new Date(d));
+}
+
 /** Heutiges Datum als "YYYY-MM-DD" in Europe/Berlin (nicht UTC). */
 export function todayInBerlin(): string {
   // en-CA formatiert als YYYY-MM-DD.

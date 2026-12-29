@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { actionErrorText } from "@/components/callAction";
 import { FileInput } from "@/components/FileInput";
 import { CircleAlert, CircleCheck, FileText, Loader2 } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
@@ -36,9 +37,9 @@ export function UploadQueue({ upload, label = "Dateien hochladen", onBusy, disab
           const result = await upload(entry.file);
           entry.state = result.error ? "error" : "success";
           entry.message = result.error ?? result.success ?? "Hochgeladen";
-        } catch {
+        } catch (error) {
           entry.state = "error";
-          entry.message = "Verbindung unterbrochen. Bitte vor einem erneuten Versuch die Dateiliste prüfen.";
+          entry.message = actionErrorText(error, "Verbindung unterbrochen. Bitte vor einem erneuten Versuch die Dateiliste prüfen.");
         }
         publish();
       }

@@ -119,6 +119,8 @@
   /* Raster ohne ausdrückliche Grundspalte: Lange Namen dürfen die Spalte nicht über die Seite hinaus aufdrücken.
      Jede `grid-cols-*`-Klasse hat Vorrang. */
   :where(.grid) { grid-template-columns: minmax(0, 1fr); }
+  /* Browser machen eine Feldgruppe mindestens so breit wie ihr längstes Wort. */
+  :where(fieldset) { min-width: 0; }
   body {
     @apply bg-app font-sans text-sm text-primary antialiased;
     /* Lange Dateinamen und Links brechen um, statt die Seite auf dem Handy zu verbreitern. */

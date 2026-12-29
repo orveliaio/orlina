@@ -87,7 +87,7 @@ export async function submitContractAction(
   }
   const existing = await listLoanAttachments(loan.id);
   const uploaded = existing.filter(
-    (a) => a.kind === "loan_contract" && a.uploadedBy === null,
+    (a) => a.kind === "loan_contract" && a.fromBorrower,
   );
   if (uploaded.length === 0) {
     return { error: "Bitte lade zuerst deine unterschriebenen Dokumente hoch." };

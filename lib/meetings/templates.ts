@@ -5,6 +5,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import {asc,and,eq,sql} from "drizzle-orm";
 import {db} from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {meetingAreaTemplates,meetingAreas,type User} from "@/lib/db/schema";
 import {canManageTemplates} from "@/lib/auth";
 import {isUniqueViolation} from "@/lib/db-errors";
@@ -14,7 +15,7 @@ import {defaultTopicsInput,type DefaultTopic} from "./presets";
 function manager(user:User){if(!user.isActive||!canManageTemplates(user))throw new MeetingError("Vorlagenverwaltung erfordert Admin- oder Vorlagenverwalterrechte.");}
 function topics(raw:unknown):DefaultTopic[]{const parsed=defaultTopicsInput.safeParse(raw);if(!parsed.success)throw new MeetingError("Bitte Titel, Dauer und maximal 200 Standard-TOPs prüfen.");return parsed.data;}
 function revision(value:number){if(!Number.isSafeInteger(value)||value<0)throw new MeetingError("Bitte neu laden.");}
-export async function meetingTemplates(user:User){if(!user.isActive)throw new MeetingError("Kein Zugriff.");return db.select().from(meetingAreaTemplates).where(activeRows.meetingAreaTemplates).orderBy(asc(meetingAreaTemplates.name));}
+export async function meetingTemplates(user:User){if(!user.isActive)throw new MeetingError("Kein Zugriff.");return db.select().from(meetingAreaTemplates).where(activeRows.meetingAreaTemplates).orderBy(asc(byText(meetingAreaTemplates.name)));}
 export async function saveMeetingTemplate(user:User,id:number|null,name:string,description:string,raw:unknown,rev:number){
  manager(user);revision(rev);name=sanitizeSingleLine(name);description=sanitizeMultiLine(description);
  if(!name||name.length>120||description.length>5000)throw new MeetingError("Bitte einen gültigen Vorlagennamen und eine Beschreibung angeben.");

@@ -6,7 +6,7 @@ Studierendenvertretungen, Vereinen, Verbänden oder Ausschüssen. Ein
 Kanban-Boards** ein, auf denen das Gremium sie bearbeitet — mit Rollen & Gruppen,
 optionaler Nextcloud-Archivierung und einer schmalen REST-API.
 
-Sechs Module teilen sich Nutzer, Gruppen und dasselbe Freigabemodell:
+Sieben Module teilen sich Nutzer, Gruppen und dasselbe Freigabemodell:
 
 | Modul | Bereich | Kurz |
 |-------|---------|------|
@@ -14,6 +14,7 @@ Sechs Module teilen sich Nutzer, Gruppen und dasselbe Freigabemodell:
 | **Finanzen** | `/finanzen` | Haushaltsplan und Ausgabenauswertung über Quell-Boards |
 | **Inventar & Ausleihe** | `/intern/inventar`, `/inventar` | Gegenstände, Leihvorgänge, Anlagenverzeichnis |
 | **Vorlagen** | `/vorlagen` | Board- und Finanzvorlagen |
+| **Sitzungen** | `/intern/sitzungen` | Sitzungsplanung, Themenspeicher und Tagesordnung |
 | **Vorhaben** | `/intern/vorhaben` | Längerfristige Planung (z. B. einer Legislatur) mit Abschnitten, Zielen und Zeitstrahl |
 | **Beschlussregister** | `/intern/beschlussregister`, `/beschlussregister` | Beschlüsse in Unterregistern mit automatischer Beschlussnummer, optional öffentlich |
 
@@ -228,10 +229,22 @@ davor. Nach außen gemappt wird er auf **`127.0.0.1:3010`** — genau dorthin
 proxyt das nginx-Beispiel. Persistente Volumes sind zwingend, sonst gehen DB und
 Uploads beim Rebuild verloren.
 
+### Erststart
+
 ```bash
-cp .env.example .env          # echte Secrets eintragen (siehe oben)
-docker compose up -d          # startet PostgreSQL (db) + App
+cp .env.example .env                                      # echte Secrets eintragen (siehe oben)
+mkdir -p uploads && sudo chown 1001:1001 uploads          # Upload-Ordner für den App-Nutzer
+docker compose up -d                                      # startet PostgreSQL (db) + App
+docker compose exec app node seed.cjs                     # optional: Startbestand anlegen
 ```
+
+Die App läuft im Container ohne Root-Rechte als Nutzer `1001`. Legt Docker den Ordner `uploads` beim
+ersten Start selbst an, gehört er `root`, und jeder Upload scheitert. Im Protokoll (`docker compose logs
+app`) steht dann „Der Uploadordner ist nicht beschreibbar“; `sudo chown -R 1001:1001 uploads` behebt es
+im laufenden Betrieb.
+
+Der Startbestand umfasst Standorte, Prioritäten und die Vorlage „Antragsboard“. Der Befehl lässt sich
+wiederholen: Vorhandenes bleibt unverändert.
 
 Das App-Image wird **nicht lokal gebaut**, sondern fertig aus der GitHub
 Container Registry gezogen (`ghcr.io/orveliaio/orlina`, `pull_policy:
@@ -243,12 +256,12 @@ lokalen Quellstand bauen will, ergänzt einen `build:`-Abschnitt in einer
 - `init: true` am App-Dienst räumt beendete Chromium-Prozesse der PDF-Erzeugung ab. Wer eine
   eigene oder ältere `docker-compose.yml` verwendet, ergänzt die Zeile (mit `docker run`: `--init`).
 - Beim Start laufen automatisch **nur die Migrationen** (Instrumentation-Hook) —
-  **kein** Auto-Seed. Startbestand bei Bedarf einmalig mit `npm run db:seed`.
+  **kein** Auto-Seed. Startbestand siehe „Erststart“ (`npm run db:seed` gibt es nur in der Entwicklung).
 - **Bestehende Gremio-Installation?** Vor dem ersten Start
   [`docs/UPGRADE_VON_GREMIO.md`](docs/UPGRADE_VON_GREMIO.md) lesen (Backup,
   Datenbankname, alte Boards, Jahreswechsel).
-- Daten liegen in `./pgdata` (PostgreSQL) und `./uploads` (Dateien) — **beides
-  sichern**. Optionale Nextcloud-Archive werden separat gesichert.
+- Daten liegen in `./pgdata` (PostgreSQL) und `./uploads` (Dateien), siehe „Backup und
+  Wiederherstellung“. Optionale Nextcloud-Archive werden separat gesichert.
 - nginx-Beispiel: [`deploy/nginx.conf.example`](deploy/nginx.conf.example) — weist
   fremde Host-Header ab (`default_server` → 444), reicht
   `X-Forwarded-Proto`/`-For` + `Host` weiter und setzt `client_max_body_size 105m`
@@ -258,6 +271,29 @@ lokalen Quellstand bauen will, ergänzt einen `build:`-Abschnitt in einer
 ```
 Browser ──HTTPS──> nginx (SSL) ──HTTP──> App-Container (Next.js, Node) ──> PostgreSQL-Container
                                                               └──> /uploads (Volume)
+```
+
+### Backup und Wiederherstellung
+
+Drei Dinge gehören zusammen und sollten vom selben Zeitpunkt stammen: Datenbank, `uploads` und `.env`.
+
+```bash
+docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > orlina.dump
+sudo tar czf uploads.tar.gz uploads
+```
+
+- `pgdata` nicht im laufenden Betrieb kopieren: Eine solche Kopie ist in der Regel unbrauchbar.
+- Ohne den `ENCRYPTION_KEY` aus der `.env` sind Nextcloud- und SMTP-Passwörter, die
+  Signatur-Zertifikate der Konten und die Schlüssel der Siegelzertifikate verloren. Bewahre die
+  `.env` getrennt vom übrigen Backup auf, denn zusammen geben beide alles preis.
+
+Wiederherstellen in eine leere Installation, bevor die App startet:
+
+```bash
+docker compose up -d --wait db
+docker compose exec -T db sh -c 'pg_restore --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < orlina.dump
+sudo tar xzf uploads.tar.gz && sudo chown -R 1001:1001 uploads
+docker compose up -d
 ```
 
 ---

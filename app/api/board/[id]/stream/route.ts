@@ -23,7 +23,7 @@ export async function GET(
   const boardId = Number(id);
   const board = await getBoardById(boardId);
   if (!board || !(await canAccessBoard(user, board))) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Not found", { status: 404 });
   }
 
   const session = await getSession();

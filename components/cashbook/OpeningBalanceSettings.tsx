@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
+import { actionErrorText } from "@/components/callAction";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { BudgetTitleSelect } from "@/components/BudgetTitleSelect";
@@ -30,7 +31,7 @@ export function OpeningBalanceSettings({ id, revision, year, openingBalance, ope
         try {
             const result = await openingBalanceAction(id, draft.revision, amount, amount.trim() ? title || null : null);
             if (result.error) setMessage({ error: result.error }); else { draft.markSaved(); setMessage({ success: "Gespeichert." }); router.refresh(); }
-        } catch { setMessage({ error: "Speichern fehlgeschlagen. Bitte erneut versuchen." }); }
+        } catch (error) { setMessage({ error: actionErrorText(error, "Speichern fehlgeschlagen. Bitte erneut versuchen.") }); }
         finally { setPending(false); }
     }
     return <section id="bereich-anfangsbestand" data-settings-section="Anfangsbestand" data-settings-group="Kontostand" data-live-refresh-managed data-live-refresh-dirty={dirty} data-live-refresh-block={dirty || pending} className="card space-y-4 p-5 scroll-mt-20 md:scroll-mt-6">

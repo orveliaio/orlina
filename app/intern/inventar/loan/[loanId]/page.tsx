@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
 import { Icon } from "@/components/ui/Icon";
 import { ArrowRight } from "lucide-react";
@@ -158,21 +159,21 @@ export default async function InventoryLoanPage({
                   vorliegt.
                 </span>
               )}
-              <form action={rejectLoanAction}>
+              <ActionForm action={rejectLoanAction}>
                 <input type="hidden" name="loanId" value={loan.id} />
                 <SubmitButton className="btn-danger-outline">
                   Ablehnen
                 </SubmitButton>
-              </form>
+              </ActionForm>
             </>
           )}
           {canEdit && !cardProgress && loan.status === "active" && (
-            <form action={returnLoanAction}>
+            <ActionForm action={returnLoanAction}>
               <input type="hidden" name="loanId" value={loan.id} />
               <SubmitButton className="btn-secondary">
                 Rückgabe erfolgt
               </SubmitButton>
-            </form>
+            </ActionForm>
           )}
           {canEdit && <DeleteConfirm action={deleteLoanConfirmedAction.bind(null,loan.id)} wordInModal recycleBin={false} compact buttonLabel="Vorgang löschen" buttonClassName="btn-ghost text-muted hover:bg-danger-50 hover:text-danger-700" title="Leihvorgang endgültig löschen" message="Der Leihvorgang und seine Tracking-Karte werden endgültig gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."/>}
         </div>

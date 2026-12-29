@@ -3,13 +3,19 @@
 
 "use client";
 
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { CircleAlert } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
+import { loginPath } from "@/lib/auth/next-path";
+import { isSessionExpired } from "@/lib/auth/session-expired";
 
 const INTERNAL = /^\/(intern|finanzen|admin|vorlagen|archiv)(\/|$)/;
 
-export default function Error() {
+export default function Error({ error }: { error: Error & { digest?: string } }) {
+  // Aufrufe ohne eigene Fehlerbehandlung: wie bei Seitenaufrufen zur Anmeldung und danach hierher zurück.
+  const expired = isSessionExpired(error);
+  useEffect(() => { if (expired) window.location.assign(loginPath(window.location.pathname + window.location.search)); }, [expired]);
   const home = INTERNAL.test(usePathname() ?? "") ? "/intern" : "/";
   return (
     <main className="flex min-h-screen items-center justify-center bg-app px-4 py-12">

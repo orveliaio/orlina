@@ -7,6 +7,7 @@ import { isResourceOwner, additionalOwnedIds, resourceOwners } from "@/lib/board
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   boardAccess,
   boardManagers,
@@ -144,7 +145,7 @@ export async function getAccessibleBoards(user: User): Promise<Board[]> {
 async function accessibleBoardsIncludingArchived(user: User): Promise<Board[]> {
   if (!user.isActive) return [];
   if (user.role === "admin") {
-    return db.select().from(boards).where(activeRows.boards).orderBy(boards.name);
+    return db.select().from(boards).where(activeRows.boards).orderBy(byText(boards.name));
   }
 
   const groupIds = await getUserGroupIds(user.id);
@@ -201,7 +202,7 @@ async function accessibleBoardsIncludingArchived(user: User): Promise<Board[]> {
     // System boards inherit inventory rights exclusively. Ignore stale normal
     // grants/owners even when they contributed an ID to the candidate set.
     .where(trashAnd(activeRows.boards, and(inArray(boards.id, ids), or(isNull(boards.inventoryBoardId), invIds.length ? inArray(boards.inventoryBoardId, invIds) : undefined))))
-    .orderBy(boards.name);
+    .orderBy(byText(boards.name));
 }
 
 export async function getBoardById(boardId: number): Promise<Board | undefined> {
@@ -285,7 +286,7 @@ export async function getBoardMemberUsers(
     })
     .from(users)
     .where(and(inArray(users.id, ids), eq(users.isActive, true)))
-    .orderBy(users.username);
+    .orderBy(byText(users.username));
 }
 
 /** Guard: Login + Board-Zugriff. 404 sonst. */

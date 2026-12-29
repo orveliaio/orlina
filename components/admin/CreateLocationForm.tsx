@@ -21,7 +21,7 @@ export function CreateLocationForm({module="locations"}:{module?:"locations"|"fi
     >
       <div className="flex-1">
         <label htmlFor={`new-${module}-location`} className="label">Neuer Standort</label>
-        <input id={`new-${module}-location`} name="name" className="input" placeholder="Standort-Name" required />
+        <input id={`new-${module}-location`} name="name" className="input" placeholder="Standort-Name" maxLength={80} required />
       </div>
       <button type="submit" disabled={pending} className="btn-primary">
         {"Anlegen"}

@@ -5,6 +5,7 @@ import { EInvoiceError, isXml, validateReceiptUpload } from "@/lib/e-invoice/upl
 import { logActivity } from "@/lib/activity";
 import { archiveAfterCommit } from "@/lib/archive";
 import { applyStatusTriggerAssignments, applyTriggerAssignments } from "@/lib/trigger-assignments";
+import { logUnexpected } from "@/lib/reports/errors";
 import { allowFormRequest } from "@/lib/rate-limit";
 import { resolveApplicationCardId } from "@/lib/public-status";
 import { assertPublicUploadAllowed, storePublicAttachment, submitPublicWorkflow, PublicWorkflowError } from "@/lib/public-workflow";
@@ -30,7 +31,9 @@ export async function addPublicFileAction(token: string, _prev: PublicUploadStat
   let filename: string;
   try { await assertPublicUploadAllowed(cardId, purpose); filename = await storePublicAttachment(cardId, purpose, file, itemIds); }
   catch (e) {
-    return { error: e instanceof PublicWorkflowError || e instanceof EInvoiceError ? e.message : "Datei konnte nicht zugeordnet werden. Bitte erneut versuchen." };
+    if (e instanceof PublicWorkflowError || e instanceof EInvoiceError) return { error: e.message };
+    logUnexpected("status-upload", e);
+    return { error: "Datei konnte nicht zugeordnet werden. Bitte erneut versuchen." };
   }
   // Committed uploads remain successful even if ancillary activity logging fails.
   try { await logActivity(cardId, null, "attachment_added", `Datei eingereicht (öffentlich, ${purpose}): ${filename}`); } catch { /* upload remains successful */ }
@@ -57,6 +60,8 @@ export async function submitPublicAction(token: string, _prev: PublicUploadState
     revalidatePath(`/intern/board/${result.boardId}`);
     return { success: "Eingereicht. Vielen Dank!" };
   } catch (e) {
-    return { error: e instanceof PublicWorkflowError ? e.message : "Einreichen konnte nicht abgeschlossen werden. Bitte den Status prüfen." };
+    if (e instanceof PublicWorkflowError) return { error: e.message };
+    logUnexpected("status-submit", e);
+    return { error: "Einreichen konnte nicht abgeschlossen werden. Bitte den Status prüfen." };
   }
 }

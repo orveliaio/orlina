@@ -32,7 +32,7 @@ export default async function SealPage() {
   const certificates = await listSealCertificates();
   const active = certificates.find((row) => !row.retiredAt && row.notAfter.getTime() > Date.now());
   const branding = await getReceiptBranding();
-  return <div className="mx-auto max-w-3xl space-y-6">
+  return <div className="max-w-3xl space-y-6">
     <div><h2 className="text-xl font-semibold">Antragssiegel</h2><p className="mt-1 text-sm text-slate-500">Orlina siegelt jedes über das Antragsportal eingereichte Antrags-PDF. Jede spätere Änderung am PDF macht das Siegel ungültig. Fingerabdrücke stehen öffentlich unter <Link className="text-link" href="/antragssiegel">Antragssiegel</Link>.</p></div>
     {!active && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Es ist kein gültiges Siegelzertifikat aktiv. Anträge werden angenommen, aber nicht gesiegelt; ein nachträgliches Siegeln ist nicht möglich.</p>}
     {active && <section className="card space-y-1 p-5"><h3 className="font-semibold">Aktives Zertifikat</h3><p className="text-sm">{active.subject}</p><p className="text-sm text-slate-500">Gültig {date(active.notBefore)} bis {date(active.notAfter)} · {active.source === "generated" ? "von Orlina erzeugt" : "hochgeladen"}</p><p className="break-all font-mono text-xs">SHA-256 {active.fingerprintSha256}</p></section>}

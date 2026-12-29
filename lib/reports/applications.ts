@@ -33,13 +33,13 @@ async function addApplications(report:ReportPdf,user:User,ids:number[]) {
     // Antragsportal: Deckblatt → Antragsbescheid (ungesperrt als Entwurf gekennzeichnet) → eingereichter Antrag.
     const cover=await portalCoverRows(card);
     if(cover){
-      await report.facts(`${number} / ${card.title}`,board.name,[...cover,["Unterlagen",files.map(f=>f.kind==="decision"&&!card.lockedAt?`${f.filename} (Entwurf)`:f.filename).join("; ")||"Keine freigegebenen Antragsunterlagen vorhanden"]],1);
+      await report.facts(`${number} / ${card.title}`,board.name,[...cover,["Unterlagen",files.map(f=>f.kind==="decision"&&!card.lockedAt?`${f.filename} (Entwurf)`:f.filename).join("\n")||"Keine freigegebenen Antragsunterlagen vorhanden"]],1);
     }else await report.facts(`${number} / ${card.title}`,board.name,[
       ["Antragsnummer",number],["Antragsteller",visible.has("applicant")?card.applicant:"Nicht freigegeben"],["Genehmigter / eingeplanter Betrag",amount==null?"Nicht freigegeben":formatCents(amount)],
       ["Beantragter Betrag",visible.has("requested_amount")?formatCents(card.requestedAmount):"Nicht freigegeben"],
-      ["Haushaltstitel",plan?plan.allocations.map(p=>`${p.budgetTitle}: ${formatCents(p.amount)}`).join("; "):visible.has("budget_title")?(positions.length?positions.map(p=>p.budgetTitle).filter(Boolean).join(", "):card.budgetTitle)||"-":"Nicht freigegeben"],
+      ["Haushaltstitel",plan?plan.allocations.map(p=>`${p.budgetTitle}: ${formatCents(p.amount)}`).join("\n"):visible.has("budget_title")?(positions.length?positions.map(p=>p.budgetTitle).filter(Boolean).join(", "):card.budgetTitle)||"-":"Nicht freigegeben"],
       ["Beschlussreferenz",visible.has("decision_ref")?card.decisionRef||"-":"Nicht freigegeben"],
-      ["Unterlagen",files.map(f=>f.filename).join("; ")||"Keine freigegebenen Antragsunterlagen vorhanden"],
+      ["Unterlagen",files.map(f=>f.filename).join("\n")||"Keine freigegebenen Antragsunterlagen vorhanden"],
     ],1);
     const order=["decision","finance_request","annex_a","annex_b","student_card"];
     for(const file of files.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind)||a.id-b.id)){

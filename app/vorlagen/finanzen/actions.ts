@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -14,7 +15,7 @@ import { db } from "@/lib/db";
 import { financeTemplates, financeTemplateItems } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
 import { parseEuroToCents } from "@/lib/money";
-import { sanitizeSingleLine } from "@/lib/text";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { canCarryYearEndReserve, davonSum, davonSumWithinLimit, parseYearEndReserveInput } from "@/lib/finance-plan";
 
 export type State = { error?: string; success?: string };
@@ -24,9 +25,9 @@ export async function createFinanceTemplateAction(
   formData: FormData,
 ): Promise<State> {
   await requireTemplateManager();
-  const name = String(formData.get("name") ?? "").trim();
+  const name = sanitizeSingleLine(formData.get("name"));
   if (!name) return { error: "Name erforderlich." };
-  const description = String(formData.get("description") ?? "").slice(0, 500);
+  const description = sanitizeMultiLine(formData.get("description")).slice(0, 500);
   const [t] = await db
     .insert(financeTemplates)
     .values({ name: name.slice(0, 120), description: description || null })
@@ -40,9 +41,9 @@ export async function renameFinanceTemplateAction(
   formData: FormData,
 ): Promise<State> {
   await requireTemplateManager();
-  const name = String(formData.get("name") ?? "").trim();
+  const name = sanitizeSingleLine(formData.get("name"));
   if (!name) return { error: "Name erforderlich." };
-  const description = String(formData.get("description") ?? "").slice(0, 500);
+  const description = sanitizeMultiLine(formData.get("description")).slice(0, 500);
   await db
     .update(financeTemplates)
     .set({ name: name.slice(0, 120), description: description || null })
@@ -54,7 +55,7 @@ export async function renameFinanceTemplateAction(
 export async function deleteFinanceTemplateAction(id: number, confirmation?: unknown,entityName?:unknown): Promise<{ error?: string } | void> {
   const user=await requireTemplateManager();
   try { await moveToTrash(user, "finance_template", id, confirmation,{entityName}); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "vorlagen/finanzen")}; }
   revalidatePath("/vorlagen/finanzen"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }
 

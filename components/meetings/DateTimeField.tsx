@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useState } from "react";
 import { DatePicker } from "@/components/DatePicker";
 import { Select } from "@/components/Select";
+import { useServerValue } from "@/components/useServerValue";
 export function MeetingDateTimeField({name,label,initial=""}:{name:string;label:string;initial?:string}) {
-  const [date,setDate]=useState(initial.slice(0,10));
-  const [hour,setHour]=useState(initial.slice(11,13)||"18");
-  const [minute,setMinute]=useState(initial.slice(14,16)||"00");
+  const [date,setDate]=useServerValue(initial.slice(0,10));
+  const [hour,setHour]=useServerValue(initial.slice(11,13)||"18");
+  const [minute,setMinute]=useServerValue(initial.slice(14,16)||"00");
   const options=(count:number)=>Array.from({length:count},(_,i)=>({value:String(i).padStart(2,"0"),label:String(i).padStart(2,"0")}));
   return <div className="space-y-1"><label className="block"><span className="label">{label}</span><input type="hidden" name={name} value={date?`${date}T${hour}:${minute}`:""}/></label>
     <DatePicker portal value={date} onChange={setDate} ariaLabel={`${label}: Datum`} />

@@ -14,6 +14,7 @@ import { clsx } from "clsx";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { Icon } from "./ui/Icon";
 import { AnchoredPopover } from "./AnchoredPopover";
+import { useServerValue } from "./useServerValue";
 
 export type SelectOption = { value: string; label: string };
 
@@ -47,7 +48,7 @@ export function Select({
   portal?: boolean;
 }) {
   const isControlled = value !== undefined;
-  const [internal, setInternal] = useState(defaultValue ?? "");
+  const [internal, setInternal] = useServerValue(defaultValue ?? "");
   const current = isControlled ? value : internal;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");

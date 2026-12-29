@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PDFBool, PDFDocument, PDFName } from "pdf-lib";
+import { PDFBool, PDFDocument, PDFName, degrees } from "pdf-lib";
 import {
   APP_TEXT_KEY,
   LEGACY_APP_TEXT_KEY,
@@ -191,4 +191,16 @@ test("free text marker: new fields use the current marker, fields with the older
     texts: [{ name: legacy.name, page: 0, xRatio: 0, yRatio: 0, text: "" }],
   });
   assert.equal((await readPdfFields(removed.pdf)).length, 0, "an old free text can still be removed");
+});
+
+test("a new free text lands where it was placed on rotated and cropped pages", async () => {
+  for (const cropped of [false, true]) for (const rotation of [0, 90, 180, 270]) {
+    const doc = await PDFDocument.create(), page = doc.addPage([600, 800]);
+    if (cropped) page.setCropBox(50, 60, 400, 600);
+    page.setRotation(degrees(rotation));
+    const { pdf } = await applyPdfEdits(Buffer.from(await doc.save()), { texts: [{ page: 0, xRatio: 0.3, yRatio: 0.4, text: "Ein Vermerk", sizeRatio: 0.02 }] });
+    const [field] = await readPdfFields(pdf), label = `${rotation}° ${cropped ? "mit" : "ohne"} CropBox`;
+    assert.ok(Math.abs(field.rect!.xRatio - 0.3) < 0.002 && Math.abs(field.rect!.yRatio - 0.4) < 0.002, label);
+    assert.ok(field.rect!.wRatio > field.rect!.hRatio, `${label}: die Box bleibt eine Zeile`);
+  }
 });

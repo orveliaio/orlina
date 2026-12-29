@@ -965,18 +965,20 @@ async function loanShortageError(tx: Tx, loanId: number): Promise<string | null>
  */
 export async function loanActivationError(tx: Tx, cardId: number, statusId: number): Promise<string | null> {
   const [loan] = await tx
-    .select({ id: inventoryLoans.id })
+    .select({ id: inventoryLoans.id, status: inventoryLoans.status })
     .from(inventoryLoans)
     .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId))
     .innerJoin(inventoryBoards, eq(inventoryBoards.id, inventoryItems.boardId))
     .where(trashAnd(activeRows.inventoryLoans, and(
       eq(inventoryLoans.cardId, cardId),
       eq(inventoryBoards.loanActiveStatusId, statusId),
-      // Endzustände belegen nie Bestand, egal wo ihre Karte liegt.
-      notInArray(inventoryLoans.status, ["rejected", "withdrawn"]),
     )))
     .limit(1);
-  return loan ? loanShortageError(tx, loan.id) : null;
+  if (!loan) return null;
+  // Endzustände belegen nie Bestand: Die Karte stünde in „in Ausleihe“, der Gegenstand gälte aber als frei.
+  const ended = loan.status === "withdrawn" ? "zurückgezogen" : loan.status === "rejected" ? "abgelehnt" : null;
+  if (ended) return `Diese Anfrage wurde ${ended} und kann nicht mehr ausgeliehen werden. Bitte lege im Inventar eine neue Ausleihe an.`;
+  return loanShortageError(tx, loan.id);
 }
 
 /** Anfrage annehmen → laufender Vorgang (nur aus einem Pending-Zustand und bei ausreichendem Bestand). */
@@ -1012,15 +1014,20 @@ export async function rejectLoan(loanId: number): Promise<void> {
 
 /** Anfrage vom Einreicher zurückziehen (öffentlich). */
 export async function withdrawLoan(loanId: number): Promise<void> {
-  await db
-    .update(inventoryLoans)
-    .set({ status: "withdrawn" })
-    .where(
-      and(
-        eq(inventoryLoans.id, loanId),
-        inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    const [loan] = await tx
+      .update(inventoryLoans)
+      .set({ status: "withdrawn" })
+      .where(
+        and(
+          eq(inventoryLoans.id, loanId),
+          inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
+        ),
+      )
+      .returning({ cardId: inventoryLoans.cardId });
+    // Die Karte bleibt liegen; ohne Eintrag sähe dort niemand den Rückzug.
+    if (loan?.cardId != null) await tx.insert(cardActivity).values({ cardId: loan.cardId, userId: null, type: "loan_withdrawn", detail: "Ausleihanfrage zurückgezogen" });
+  });
 }
 
 /** Auto: Vertrag bereitgestellt (intern hochgeladen). */
@@ -1127,6 +1134,12 @@ export async function submitLoanContract(loanId: number): Promise<boolean> {
       .where(trashAnd(activeRows.cards, eq(cards.id, cardId)))
       .limit(1);
     if (!card) return true;
+    // Bleibt die Karte stehen, zeigen Kennzeichnung und Verlauf den Eingang; sonst fiele er auf dem Leihboard nicht auf.
+    const markArrival = async () => {
+      await tx.update(cards).set({ resubmittedAt: new Date(), updatedAt: new Date() }).where(eq(cards.id, card.id));
+      await tx.insert(cardActivity).values({ cardId: card.id, userId: null, type: "loan_contract", detail: "Vertrag vom Entleiher eingesendet" });
+      return true;
+    };
     const cols = await tx
       .select({ id: boardStatuses.id, name: boardStatuses.name })
       .from(boardStatuses)
@@ -1141,7 +1154,7 @@ export async function submitLoanContract(loanId: number): Promise<boolean> {
       );
     const from = cols.find((c) => c.name === LOAN_CONTRACT_PROVIDED_COLUMN);
     const to = cols.find((c) => c.name === LOAN_CONTRACT_SIGNED_COLUMN);
-    if (!from || !to) return true;
+    if (!from || !to) return markArrival();
     const [maxRow] = await tx
       .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
       .from(cards)
@@ -1167,14 +1180,13 @@ export async function submitLoanContract(loanId: number): Promise<boolean> {
       .returning({ id: cards.id });
     // Aktivitätseintrag nur, wenn die Karte tatsächlich bewegt wurde — sonst
     // stünde in der Historie ein Statuswechsel, den es nie gab.
-    if (moved.length) {
-      await tx.insert(cardActivity).values({
-        cardId: card.id,
-        userId: null,
-        type: "status",
-        detail: "Vertrag vom Entleiher eingesendet → Vertrag unterschrieben",
-      });
-    }
+    if (!moved.length) return markArrival();
+    await tx.insert(cardActivity).values({
+      cardId: card.id,
+      userId: null,
+      type: "status",
+      detail: "Vertrag vom Entleiher eingesendet → Vertrag unterschrieben",
+    });
     return true;
   });
 }
@@ -1189,6 +1201,8 @@ export type BoardLoanCard = {
   borrower: string;
   itemName: string;
   endDate: string | null;
+  /** Unterschriebener Vertrag eingegangen, während die Karte in ihrer Spalte stehen blieb. */
+  contractArrived: boolean;
 };
 
 /**
@@ -1210,6 +1224,7 @@ export async function listInventoryBoardLoanCards(
       borrower: inventoryLoans.borrower,
       itemName: inventoryItems.name,
       endDate: inventoryLoans.endDate,
+      contractArrived: sql<boolean>`${inventoryLoans.status} = 'contract_signed' and ${cards.resubmittedAt} is not null`,
     })
     .from(inventoryLoans)
     .innerJoin(inventoryItems, trashAnd(activeRows.inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId)))
@@ -1330,8 +1345,10 @@ export async function getActiveLoanMap(
           ? ne(inventoryLoans.id, opts.excludeLoanId)
           : undefined,
         or(
-          // Kartengeführt: Karte liegt in der „ausgeliehen"-Spalte (und der
-          // Vorgang ist nicht bereits zurückgegeben).
+          // Kartengeführt: Karte liegt in der „ausgeliehen"-Spalte. `returnedAt`
+          // zählt hier bewusst nicht: Wird eine zurückgegebene Karte wieder
+          // hineingezogen, setzt erst `syncLoanFromCard` den Vorgang auf laufend.
+          // Zwei gleichzeitige Züge übersähen sich sonst gegenseitig.
           //
           // Die Endzustände `rejected`/`withdrawn` sind ausgenommen: Sie
           // erreicht `syncLoanFromCard` nicht mehr (sein UPDATE ist auf
@@ -1344,7 +1361,6 @@ export async function getActiveLoanMap(
             isNotNull(inventoryBoards.loanActiveStatusId),
             isNotNull(inventoryLoans.cardId),
             eq(cards.statusId, inventoryBoards.loanActiveStatusId),
-            isNull(inventoryLoans.returnedAt),
             notInArray(inventoryLoans.status, ["rejected", "withdrawn"]),
           ),
           // Fallback: klassischer aktiver Vorgang ohne Karten-Trigger.
@@ -1361,13 +1377,19 @@ export async function getActiveLoanMap(
     )
     .orderBy(desc(inventoryLoans.createdAt));
   // Nach createdAt DESC sortiert → das erste Vorkommen je Gegenstand ist der
-  // jüngste Vorgang (liefert borrower/Datum); weitere laufende Vorgänge desselben
-  // Mengen-Gegenstands summieren nur noch die verliehene Menge dazu.
+  // jüngste Vorgang (liefert das Datum). Mengen-Gegenstände können mehrere
+  // laufende Vorgänge haben: Mengen summieren, alle Entleihenden nennen.
   const map = new Map<number, ActiveLoan>();
+  const holders = new Map<number, string[]>();
   for (const r of rows) {
     const existing = map.get(r.itemId);
+    const names = holders.get(r.itemId) ?? [];
+    holders.set(r.itemId, [...names, `${r.borrower} (${r.quantity})`]);
     if (existing) {
       existing.lentQuantity += r.quantity;
+      existing.borrower = holders.get(r.itemId)!.join(", ");
+      // „Entliehen bis“: Dann wird das erste Stück wieder frei.
+      if (r.endDate && (!existing.endDate || r.endDate < existing.endDate)) existing.endDate = r.endDate;
     } else {
       map.set(r.itemId, {
         borrower: r.borrower,

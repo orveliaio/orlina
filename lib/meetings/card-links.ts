@@ -9,7 +9,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { accessibleMeetings, canManageMeeting, requireMeeting } from "./access";
 import { touchMeeting } from "./service";
 import { berlinInputDate } from "./validation";
-import { scheduleFinancialCard, finishFinancialMove, WITHDRAWN_PLAN_ERROR, type FinancialMove } from "./finance-status";
+import { lockFinanceMeetings, scheduleFinancialCard, finishFinancialMove, withdrawOtherFinanceTopics, WITHDRAWN_PLAN_ERROR, type FinancialMove } from "./finance-status";
 import { syncCardCashbookDocuments } from "@/lib/cashbook/documents";
 
 export async function meetingOptions(user:User) {
@@ -35,8 +35,11 @@ export async function linkCardMeeting(user:User,cardId:number,meetingId:number|n
     const ids=[...new Set([oldMeetingId,target?.id].filter((id):id is number=>id!=null))].sort((a,b)=>a-b);
     // Eine Sitzung im Papierkorb ist eingefroren: Ihr TOP bleibt unverändert, die Karte lässt sich trotzdem lösen.
     const affected=ids.length?await tx.select().from(meetings).where(sql`${activeRows.meetings} and ${meetings.id} in (${sql.join(ids.map(id=>sql`${id}`),sql`,`)})`):[];
-    for(const areaId of [...new Set(affected.map(m=>m.areaId))].sort((a,b)=>a-b))await tx.select().from(meetingAreas).where(eq(meetingAreas.id,areaId)).for("share");
-    for(const id of ids)await tx.select().from(meetings).where(eq(meetings.id,id)).for("update");
+    if(target)await lockFinanceMeetings(tx,cardId,target,affected);
+    else{
+      for(const areaId of [...new Set(affected.map(m=>m.areaId))].sort((a,b)=>a-b))await tx.select().from(meetingAreas).where(eq(meetingAreas.id,areaId)).for("share");
+      for(const id of ids)await tx.select().from(meetings).where(eq(meetings.id,id)).for("update");
+    }
     const [actor]=await tx.select().from(users).where(eq(users.id,user.id)).for("share");
     const [liveBoard]=await tx.select().from(boards).where(and(activeRows.boards,eq(boards.id,source.board.id))).for("share");
     if(!actor?.isActive||!liveBoard||!await canAccessBoard(actor,liveBoard,"write"))throw new Error("Kein Schreibzugriff.");
@@ -57,10 +60,12 @@ export async function linkCardMeeting(user:User,cardId:number,meetingId:number|n
         if(!root)[root]=await tx.insert(meetingTopics).values({meetingId:live.id,title:"Finanzanträge",isFinanceTopic:true,kind:"decision",state:"scheduled",createdBy:actor.id,position:max.n}).returning();
         if(!["scheduled","treated"].includes(root.state))throw new Error("Der Finanzanträge-Haupt-TOP muss zunächst wieder eingeplant werden.");
         if(!existing){const [area]=await tx.select().from(meetingAreas).where(eq(meetingAreas.id,live.areaId));const [topic]=await tx.insert(meetingTopics).values({meetingId:live.id,parentId:root.id,section:root.section,confidential:root.confidential,title:"Finanzantrag",isFinanceItem:true,financeCardId:cardId,motion:area.financeMotionTemplate,kind:"decision",state:"scheduled",createdBy:actor.id,position:max.n+1}).returning();await tx.insert(meetingTopicCards).values({topicId:topic.id,cardId});}
-        else if(existing.state==="withdrawn")await tx.update(meetingTopics).set({state:"scheduled",parentId:root.id}).where(eq(meetingTopics.id,existing.id));
+        else if(!["scheduled","treated"].includes(existing.state))await tx.update(meetingTopics).set({state:"scheduled",parentId:root.id}).where(eq(meetingTopics.id,existing.id));
         const [area]=await tx.select().from(meetingAreas).where(eq(meetingAreas.id,live.areaId));
         // Configured status transitions retain the normal source restrictions and card lock rules.
         if(!card.lockedAt&&area.financeBoardId===liveBoard.id&&area.financeTargetStatusId&&(!area.financeSourceStatusIds.length||area.financeSourceStatusIds.includes(card.statusId)))move=await scheduleFinancialCard(tx,actor,cardId,live,root.id);
+        // Auch ohne Spaltenwechsel steht der Antrag nur auf einer offenen Tagesordnung.
+        else await withdrawOtherFinanceTopics(tx,cardId,live.id);
       }
       if(!card.lockedAt)await tx.update(cards).set({meeting:live.startsAt?berlinInputDate(live.startsAt).slice(0,10):null,updatedAt:new Date()}).where(eq(cards.id,cardId));
     }else if(!card.lockedAt)await tx.update(cards).set({meeting:null,updatedAt:new Date()}).where(eq(cards.id,cardId));

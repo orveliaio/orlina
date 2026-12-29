@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -13,7 +14,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { boards, boardStatuses, feedbackAreas } from "@/lib/db/schema";
 import { FEEDBACK_REQUIRED_CARD_FIELD_KEYS } from "@/lib/constants";
-import { lockLocationBoard, missingBoardFields, missingBoardFieldsMessage } from "@/lib/location-board-fields";
+import { CLOSED_BOARD_MESSAGE, lockLocationBoard, missingBoardFields, missingBoardFieldsMessage } from "@/lib/location-board-fields";
 import { requireAdmin } from "@/lib/auth";
 import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-errors";
 import { sanitizeSingleLine } from "@/lib/text";
@@ -33,7 +34,7 @@ export type State = { error?: string; success?: string };
 const nameSchema = z.object({
   name: z
     .preprocess(sanitizeSingleLine, z.string())
-    .pipe(z.string().min(1, "Name erforderlich.").max(80)),
+    .pipe(z.string().min(1, "Name erforderlich.").max(80, "Der Name darf höchstens 80 Zeichen haben.")),
 });
 
 export async function createFeedbackAreaAction(
@@ -120,7 +121,7 @@ export async function renameFeedbackAreaAction(
 export async function deleteFeedbackAreaAction(areaId: number, confirmation?: unknown): Promise<{ error?: string } | void> {
   const user=await requireAdmin();
   try { await moveToTrash(user, "feedback", areaId, confirmation); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "admin/umfragen")}; }
   revalidatePath("/admin/umfragen"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }
 
@@ -160,7 +161,7 @@ export async function setFeedbackAreaTargetAction(
   // Wie beim Standort-Routing: Leih-System-Boards scheiden als Ziel aus
   // (Begründung in app/admin/standorte/actions.ts).
   const [zielBoard] = await db
-    .select({ inventoryBoardId: boards.inventoryBoardId })
+    .select({ inventoryBoardId: boards.inventoryBoardId, closedAt: boards.closedAt })
     .from(boards)
     .where(trashAnd(activeRows.boards, eq(boards.id, boardId)))
     .limit(1);
@@ -171,6 +172,7 @@ export async function setFeedbackAreaTargetAction(
         "Leihvorgang-Boards können kein Ziel sein — sie werden über das Inventar verwaltet. Bitte ein normales Board wählen.",
     };
   }
+  if (zielBoard.closedAt) return { error: CLOSED_BOARD_MESSAGE };
   const [status] = await db
     .select({ id: boardStatuses.id })
     .from(boardStatuses)
@@ -220,6 +222,8 @@ export async function toggleFeedbackAreaEnabledAction(
   const geaendert = await db.transaction(async tx=>{
     if(!area.enabled&&area.targetBoardId){
       await lockLocationBoard(tx,area.targetBoardId);
+      const [target]=await tx.select({closedAt:boards.closedAt}).from(boards).where(trashAnd(activeRows.boards, eq(boards.id,area.targetBoardId)));
+      if(!target||target.closedAt)return {error:CLOSED_BOARD_MESSAGE};
       const missing=await missingBoardFields(area.targetBoardId,FEEDBACK_REQUIRED_CARD_FIELD_KEYS,tx);
       if(missing.length)return {error:missingBoardFieldsMessage(missing)};
     }

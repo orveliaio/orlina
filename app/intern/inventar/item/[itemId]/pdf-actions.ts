@@ -92,8 +92,8 @@ export async function saveInventoryPdfEditsAction(
             path: saved.relPath,
             size: saved.size,
             mime: "application/pdf",
+            // `uploadedBy` bleibt: Daran erkennt der Leihvorgang Unterlagen der entleihenden Person.
             uploadedAt: new Date(),
-            uploadedBy: user.id,
           })
           .where(and(eq(inventoryAttachments.id, att.id), eq(inventoryAttachments.path, oldPath)))
           .returning();

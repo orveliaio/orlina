@@ -123,8 +123,8 @@ export function StatusLinkBox({
           schmalen Bildschirmen rutscht der Button unter den Text. */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-subtle bg-warning-50/55 px-4 py-3 sm:px-5">
         <p className="min-w-[14rem] flex-1 text-small font-medium text-warning-800">
-          Ohne diesen Link kommst du nicht mehr an {subject} — er wird nicht per
-          E-Mail verschickt.
+          Ohne diesen Link kommst du nicht mehr an {subject}. Bitte speichere ihn
+          jetzt.
         </p>
         {pdfHref && (
           <a href={pdfHref} className="btn-primary shrink-0 whitespace-nowrap">

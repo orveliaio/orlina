@@ -4,6 +4,7 @@
 import { redirect } from "next/navigation";
 import { ArrowRight, BookOpenText, CalendarDays, Columns3, Lock } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
+import { safeNextPath } from "@/lib/auth/next-path";
 import { Icon } from "@/components/ui/Icon";
 
 export const metadata = { title: "Login — Orlina" };
@@ -13,6 +14,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   inactive: "Dein Konto ist deaktiviert. Bitte wende dich an einen Administrator.",
   state: "Die Anmeldung ist abgelaufen. Bitte versuche es erneut.",
   callback: "Die Anmeldung konnte nicht abgeschlossen werden. Bitte erneut versuchen.",
+  username_conflict: "Diese Kennung ist bereits mit einem anderen Konto verknüpft. Bitte wende dich an die Administration.",
+  provision_failed: "Dein Konto konnte nicht angelegt werden. Bitte versuche es erneut oder wende dich an die Administration.",
   access_denied: "Die Anmeldung wurde abgebrochen.",
 };
 
@@ -25,12 +28,13 @@ const HIGHLIGHTS = [
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; next?: string }>;
+  searchParams: Promise<{ error?: string; next?: string | string[] }>;
 }) {
+  const { error, next: requested } = await searchParams;
+  const next = safeNextPath(requested);
   const user = await getCurrentUser();
-  if (user) redirect("/intern");
+  if (user) redirect(next ?? "/intern");
 
-  const { error, next } = await searchParams;
   const msg = error ? (Object.hasOwn(ERROR_MESSAGES, String(error)) ? ERROR_MESSAGES[String(error)] : "Anmeldung fehlgeschlagen.") : null;
   const loginHref = `/api/auth/login${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 

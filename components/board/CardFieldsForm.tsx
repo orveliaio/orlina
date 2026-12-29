@@ -5,7 +5,7 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { GripVertical } from "lucide-react";
-import { startTransition, useActionState, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import {
   DndContext,
   closestCenter,
@@ -19,6 +19,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { callAction } from "@/components/callAction";
+import { useServerValue } from "@/components/useServerValue";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import {
   CARD_FIELD_LABELS,
@@ -81,35 +82,36 @@ export function CardFieldsForm({
   fieldOrder,
   requiredFields = [],
   fixedAttachmentFields = [],
+  revision,
 }: {
   boardId: number;
   visibility: Record<string, boolean>;
   fieldOrder: string[];
   requiredFields?: readonly string[];
   fixedAttachmentFields?: readonly string[];
+  revision: string;
 }) {
   const [state, dispatch, pending] = useActionState(
     (previous: State, form: FormData): Promise<State> => callAction(() => setCardFieldsAction(boardId, previous, form)),
     {},
   );
-  const [order, setOrder] = useState<string[]>(fieldOrder);
+  const [order, setOrder] = useServerValue<string[]>(fieldOrder);
 
   // Sichtbarkeit aller (ab-)wählbaren Felder als kontrollierter Zustand.
   const allKeys = [...fieldOrder, "other_pdfs"];
-  const [checked, setChecked] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(allKeys.map((k) => [k, requiredFields.includes(k) || (visibility[k] ?? true)])),
-  );
+  // Gemerkt wird nur, was hier umgeschaltet wurde: Alles andere folgt dem gespeicherten Stand.
+  const [changed, setChanged] = useState<Record<string, boolean>>({});
+  const checked = Object.fromEntries(allKeys.map((k) => [k, requiredFields.includes(k) || (changed[k] ?? visibility[k] ?? true)]));
+  useEffect(() => { if (state.success) setChanged({}); }, [state]);
 
+  // Die Häkchen stehen in keinem Formular: Nur echte Abweichungen halten die Live-Aktualisierung an.
+  const dirty = JSON.stringify(order) !== JSON.stringify(fieldOrder) || allKeys.some((k) => !requiredFields.includes(k) && checked[k] !== (visibility[k] ?? true));
   const sensors = useSortSensors();
 
   const toggle = (key: string) =>
-    !requiredFields.includes(key) && setChecked((prev) => ({ ...prev, [key]: !prev[key] }));
+    !requiredFields.includes(key) && setChanged((prev) => ({ ...prev, [key]: !checked[key] }));
   const setAll = (value: boolean) =>
-    setChecked((prev) => {
-      const next: Record<string, boolean> = {};
-      for (const k of Object.keys(prev)) next[k] = requiredFields.includes(k) || value;
-      return next;
-    });
+    setChanged(Object.fromEntries(allKeys.map((k) => [k, requiredFields.includes(k) || value])));
 
   function onDragEnd(e: DragEndEvent) {
     const { active, over } = e;
@@ -127,6 +129,7 @@ export function CardFieldsForm({
   function save() {
     const fd = new FormData();
     fd.set("order", order.join(","));
+    fd.set("revision", revision);
     for (const key of Object.keys(checked)) {
       if (requiredFields.includes(key) || checked[key]) fd.set(`field_${key}`, "on");
     }
@@ -134,7 +137,7 @@ export function CardFieldsForm({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-live-refresh-managed data-live-refresh-dirty={dirty || pending}>
       {requiredFields.some(key=>visibility[key]!==true)&&<p role="alert" className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Folgende Pflichtfelder sind noch nicht aktiv: {requiredFields.filter(key=>visibility[key]!==true).map(key=>CARD_FIELD_LABELS[key as CardFieldKey]??key).join(", ")}. Bitte diese Einstellungen speichern, um sie zu aktivieren.</p>}
       {requiredFields.length > 0 && <p className="text-sm text-slate-500">Pflichtfelder können nicht deaktiviert werden: Auf Antragsboards füllt der eingereichte Antrag sie aus; sonst bleiben sie aktiv, solange das Board einem Standort, einer Umfrage oder einem Inventar zugeordnet ist.</p>}
       <div className="flex items-center gap-2">
@@ -210,7 +213,7 @@ export function CardFieldsForm({
           Kartenfelder speichern
         </button>
         {state.success && (
-          <span className="text-sm text-green-600">{state.success}</span>
+          <span role="status" className="text-sm text-green-600">{state.success}</span>
         )}
       </div>
       {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}

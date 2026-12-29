@@ -707,6 +707,7 @@ Betrifft: Board-Tabellenansicht, Kassenbuch-Hauptbuch, Finanz-Antragsübersicht,
 - Aufbau: Kopf `px-6 pt-5 pb-4` (Titel 16/600, optional Beschreibung 13 muted, Schließen-`IconButton` rechts oben) · Körper `px-6 pb-6`, scrollt intern (`max-h-[calc(100vh-10rem)] overflow-y-auto`) · Fuß `px-6 py-4 border-t border-subtle flex justify-end gap-2`, sticky.
 - Mobil (< `sm`): alle Dialoge außer `full` werden **Bottom-Sheets** (`rounded-t-2xl`, volle Breite, max. 92 vh, Griff oben).
 - Fokusfalle, `Escape` schließt (außer während laufender Aktion), Fokus kehrt zum Auslöser zurück. Scrollsperre, Fokus und `Escape` kommen für jeden Dialog aus `useDialog` (`components/ui/use-dialog.ts`). Ein offenes Menü, ein Kalender oder eine Vorschlagsliste schließt bei `Escape` zuerst nur sich selbst. Ein Klick auf den Hintergrund schließt nur, wenn er dort auch begonnen hat. Auswahlmenüs und Kalender öffnen überall als Portal (`AnchoredPopover`): nach oben, wenn unten kein Platz ist, und nie außerhalb des Bildes.
+- Dialoge mit längeren Eingaben (`guardInput`) fragen bei Escape, X und Klick daneben „Eingaben verwerfen?“, sobald etwas eingetippt wurde. „Abbrechen“ im Dialog schließt ohne Rückfrage.
 - **Modal ist nicht die erste Wahl:** Inline-Bearbeitung, Popover oder eigene Seite bevorzugen. Modals nur für: Bestätigungen, kurze fokussierte Formulare, Vorschau/PDF, Spaltenkonfiguration.
 
 **Bestätigungsdialoge mit Tippwort (`DeleteConfirm`, `ConfirmButton`, `ConfirmDialog`) — einheitliches Muster:**
@@ -1015,7 +1016,7 @@ Einstellungs-Layout mit Navigation „Board-Vorlagen · Finanz-Vorlagen · Sitzu
 
 ### 8.13 Konto (`/intern/konto`, `/verbindungen`)
 
-Einstellungs-Layout, Navigation: Profil · Signatur (Zertifikat + Unterschriftsbild) · API-Tokens · Verbindungen (MCP). Profil: Avatar 64 px mit „Bild ändern/entfernen“, SSO-Werte als DescriptionList mit Hinweis „Wird im SSO gepflegt“ (`Callout info`) und „Profil neu abgleichen“ (`secondary`). Zertifikat: Status-Card (Inhaber, gültig bis — `warning`-Badge wenn < 30 Tage, `danger` wenn abgelaufen). Tokens: Tabelle; neu erzeugter Token einmalig in einer `bg-neutral-50`-Box mit mono Text + Kopieren und `Callout warning` „Nur jetzt sichtbar“.
+Einstellungs-Layout, Navigation: Profil · Signatur (Zertifikat + Unterschriftsbild) · API-Tokens · Verbindungen (MCP). Profil: Avatar 64 px (Bild kommt aus dem SSO), SSO-Werte als DescriptionList mit Hinweis „Wird im SSO gepflegt“ (`Callout info`) und „Profil neu abgleichen“ (`secondary`). Zertifikat: Status-Card (Inhaber, gültig bis — `warning`-Badge wenn < 30 Tage, `danger` wenn abgelaufen). Tokens: Tabelle; neu erzeugter Token einmalig in einer `bg-neutral-50`-Box mit mono Text + Kopieren und `Callout warning` „Nur jetzt sichtbar“.
 
 ### 8.14 Administration (`/admin/*`)
 

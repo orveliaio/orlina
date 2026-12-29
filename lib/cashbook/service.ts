@@ -19,6 +19,7 @@ import { canAccessFinanceBoard, getFinanceBoardById } from "@/lib/finance";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
 import { buildCardNumber } from "@/lib/numbering";
 import { defaultCashbookConfig, type CashbookConfig, type CashbookPayment, type CashbookRole } from "@/lib/cashbook-types";
+import { isYearBound } from "@/lib/fiscal-years";
 import { cashbookWriters, requireCashbook, requireCashbookEntry } from "./access";
 import { cashbookConfigSchema, validDate, validPurpose, validateIncome, validatePayment } from "./validation";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -53,6 +54,8 @@ await db.transaction(async (tx) => { const [current] = await tx.select().from(ca
     const calendarYear=year??current.year;if(!validCashbookYear(calendarYear))throw new Error("Bitte ein gültiges Kassenbuchjahr zwischen 1900 und 9998 eingeben.");
     if(calendarYear!==current.year){const [posted]=await tx.select({id:cashbookEntries.id}).from(cashbookEntries).where(and(eq(cashbookEntries.cashbookId,id),eq(cashbookEntries.state,"posted"))).limit(1);if(posted)throw new Error("Das Kassenbuchjahr ist nach der ersten verbindlichen Buchung unveränderlich.");}
     const nextAccount=accountId===undefined?current.accountId:accountId;
+    // Sonst stünde das Konto im Haushaltsjahr ohne Kassenbuch da und das Jahr ließe sich unvollständig abschließen.
+    if((nextAccount!==current.accountId||calendarYear!==current.year)&&await isYearBound(current.accountId,current.year,tx))throw new Error(`Konto und Jahr sind durch das Haushaltsjahr ${current.year} festgelegt.`);
     if(nextAccount!==current.accountId||(nextAccount!=null&&calendarYear!==current.year)){const [posted]=await tx.select({id:cashbookEntries.id}).from(cashbookEntries).where(and(eq(cashbookEntries.cashbookId,id),eq(cashbookEntries.state,"posted"))).limit(1);if(posted&&nextAccount!==current.accountId)throw new Error("Das Konto eines Kassenbuchs ist nach der ersten verbindlichen Buchung unveränderlich.");if(nextAccount!=null)await assertCashbookAccount(tx,nextAccount,calendarYear,id);}
     if(config.bookingNumbering.year?.trim())config={...config,bookingNumbering:{...config.bookingNumbering,year:String(calendarYear)}};
     if(config.numbering.year.trim())config={...config,numbering:{...config.numbering,year:String(calendarYear)}};
@@ -127,7 +130,7 @@ export async function saveCashbookDraft(user: User, bookId: number, entryId: num
     await syncCashbookDocuments(savedId).catch(()=>{});
     return savedId;
 }
-export async function transitionCashbook(user: User, id: number, revision: number, action: "submit" | "return" | "authorize" | "office" | "bookingDate" | "resolveFlag", options: {
+export async function transitionCashbook(user: User, id: number, revision: number, action: "submit" | "return" | "authorize" | "office" | "bookingDate" | "resolveFlag" | "takeOver", options: {
     secondSignerId?: number;
     comment?: string;
     date?: string;
@@ -157,9 +160,18 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
             update = { ...update, state: "submitted", secondSignerId: second };
         }
         else if (action === "return") {
-            if (!writable || entry.state !== "submitted" || entry.secondSignerId !== user.id || !options.comment?.trim())
+            // Kann die zugewiesene Person nicht mehr unterschreiben, holen anlegende Person oder Verwaltung den Vorgang zurück.
+            const blocked = !writers.some(u => u.id === entry.secondSignerId);
+            if (!writable || entry.state !== "submitted" || !(entry.secondSignerId === user.id || blocked && (entry.creatorId === user.id || permission === "manage")) || !options.comment?.trim())
                 throw new Error("Zurückgeben erfordert die zugewiesene zweite Person und eine Begründung.");
             update = { ...update, state: "draft", firstSignedAt: null, secondSignedAt: null, files: replaceInstructionFiles(entry.files) };
+        }
+        else if (action === "takeOver") {
+            if (permission !== "manage" || entry.state !== "draft" || writers.some(u => u.id === entry.creatorId))
+                throw new Error("Übernehmen kann die Verwaltung nur Entwürfe von Personen, die nicht mehr buchen dürfen.");
+            // Wer für die andere Rolle hinterlegt ist, unterschreibt auch dort.
+            const role = book.config.speakerId === user.id ? "speaker" : book.config.financeId === user.id ? "finance" : entry.role;
+            update = { ...update, creatorId: user.id, role, firstSignedAt: null, secondSignedAt: null, files: replaceInstructionFiles(entry.files) };
         }
         else if (action === "authorize") {
             if (!writable || entry.state !== "submitted" || entry.secondSignerId !== user.id || !entry.firstSignedAt || !entry.secondSignedAt)
@@ -183,9 +195,9 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
             update = { ...update, bookingDate: options.date };
         }
         await tx.update(cashbookEntries).set(update).where(eq(cashbookEntries.id, id));
-        await activity(tx, user, book.id, id, action, { before: { state: entry.state, bookingDate: entry.bookingDate, officeDone: entry.officeDone, secondSignerId: entry.secondSignerId }, after: update, comment: options.comment ?? null });
+        await activity(tx, user, book.id, id, action, { before: { state: entry.state, bookingDate: entry.bookingDate, officeDone: entry.officeDone, secondSignerId: entry.secondSignerId, ...(action === "takeOver" ? { creatorId: entry.creatorId } : {}) }, after: update, comment: options.comment ?? null });
     });
-    if(action==="return")await removeReplacedInstructions(sourceEntry.files);
+    if(action==="return"||action==="takeOver")await removeReplacedInstructions(sourceEntry.files);
     if(action==="bookingDate"||action==="authorize")await syncCashbookDocuments(id).catch(()=>{});
     if(action==="bookingDate")await waitForDelivery(maybeArchiveCashbookEntry(id).catch(error=>console.error(`[cashbook-archive] Entry #${id} remains queued`,error instanceof Error?error.name:"Error")));
 }
@@ -193,7 +205,7 @@ export async function correctCashbookEntry(user: User, id: number, revision: num
     throw new Error("Bitte die Korrektur begründen und BESTÄTIGEN eingeben.");
     // Einnahmen behalten ihre Art und ihren Buchungstag; korrigierbar sind Betrag, Einnahmetitel, „Erhalten von“ und Zweck.
     const income = entry.kind === "income";
-    const data = income ? validateIncome(raw) : validatePayment(raw); if (!["amount", "budgetTitle", "holder", "iban", "bank", "purpose"].some(key => data[key as keyof CashbookPayment] !== entry.data[key as keyof CashbookPayment]))
+    const data = income ? validateIncome(raw, true) : validatePayment(raw); if (!["amount", "budgetTitle", "holder", "iban", "bank", "purpose"].some(key => data[key as keyof CashbookPayment] !== entry.data[key as keyof CashbookPayment]))
     throw new Error("Bitte mindestens einen Buchungswert ändern."); data.place = entry.data.place; data.date = entry.data.date; data.number = entry.data.number; data.cardId = entry.data.cardId; data.business = entry.data.business; data.receiptIds = entry.data.receiptIds; const createdId = await db.transaction(async (tx) => { const [currentBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("update"); await requireCashbook(user, book.id, "write"); await validateCashbookBudgetTitle(tx, currentBook, data.budgetTitle, entry.data.budgetTitle, income ? "income" : "expense"); const [fresh] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update"); if (!fresh || fresh.cashbookId !== book.id || fresh.state !== "posted" || fresh.revision !== revision || fresh.kind !== entry.kind)
     throw new Error("Die Originalbuchung wurde geändert. Bitte neu laden."); const [existing] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.correctsId, id))); if (existing)
     throw new Error("Bitte die jüngste Korrekturbuchung auswählen."); const [created] = await tx.insert(cashbookEntries).values({ cashbookId: book.id, creatorId: user.id, kind: fresh.kind, state: "posted", data, role: fresh.role, files: fresh.files, authorizedAt: new Date(), correctsId: id, correctionReason: reason.trim(), ...(income ? { bookingDate: fresh.bookingDate } : {}) }).returning(); await activity(tx, user, book.id, created.id, "correction", { originalId: id, before: fresh.data, after: data, reason }); return created.id; });

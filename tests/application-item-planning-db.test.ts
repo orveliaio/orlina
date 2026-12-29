@@ -126,7 +126,7 @@ test("item planning: per-item titles, approved sync, carry-over, decision, publi
     assert.deepEqual(carried.allocations.map((row) => [row.itemId, row.amount, row.budgetTitle, row.accountId]), [[grill2.id, 2900, "1400", account.id]]);
     assert.equal(carried.revision, revision + 1, "carry-over invalidates open drafts of the old items");
     revision = carried.revision;
-    assert.ok((await db.select().from(s.cardActivity).where(eq(s.cardActivity.cardId, cardId))).some((row) => /an neue Fassung angepasst: 1 Position\(en\) übernommen, 1 entfallen/.test(row.detail ?? "")));
+    assert.ok((await db.select().from(s.cardActivity).where(eq(s.cardActivity.cardId, cardId))).some((row) => /an neue Fassung angepasst: 1 Position übernommen, 1 entfallen/.test(row.detail ?? "")));
     await assert.rejects(writeBudgetPlan(admin, cardId, revision, [{ itemId: sausages.id, amount: "1", budgetTitle: "1300", accountId: account.id }], { explicitItems: true, confirmAccountChange: true }), /aktuellen Fassung/);
     revision = await writeBudgetPlan(admin, cardId, revision, [{ itemId: grill2.id, amount: "1", budgetTitle: "1400", accountId: account.id }, { itemId: grillgut.id, amount: "1", budgetTitle: "1300", accountId: account.id }], { explicitItems: true, confirmAccountChange: true });
 

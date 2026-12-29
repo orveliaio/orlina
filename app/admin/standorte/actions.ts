@@ -3,11 +3,12 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 
-import { acceptsApplications, lockLocationBoard, missingBoardFields, missingBoardFieldsMessage, NO_APPLICATION_UPLOADS_MESSAGE } from "@/lib/location-board-fields";
+import { acceptsApplications, CLOSED_BOARD_MESSAGE, lockLocationBoard, missingBoardFields, missingBoardFieldsMessage, NO_APPLICATION_UPLOADS_MESSAGE } from "@/lib/location-board-fields";
 import { boardRoleIssues } from "@/lib/application-board-roles";
 import { revalidatePath } from "next/cache";
 import { and, eq, max } from "drizzle-orm";
@@ -27,7 +28,7 @@ export type State = { error?: string; success?: string };
 const nameSchema = z.object({
   name: z
     .preprocess(sanitizeSingleLine, z.string())
-    .pipe(z.string().min(1, "Name erforderlich.").max(80)),
+    .pipe(z.string().min(1, "Name erforderlich.").max(80, "Der Name darf höchstens 80 Zeichen haben.")),
 });
 
 async function createModuleLocation(module:"locations"|"finance", formData:FormData):Promise<State> {
@@ -109,12 +110,13 @@ export async function renameLocationAction(
 export async function deleteLocationAction(locationId: number, confirmation?: unknown): Promise<{ error?: string } | void> {
   const user=await requireAdmin();
   try { await moveToTrash(user, "location", locationId, confirmation); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "admin/standorte")}; }
   revalidatePath("/admin/standorte"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }
 
 /** Warum ein Board (noch) keine Anträge annehmen kann; dieselben Bedingungen wie im öffentlichen Formular. */
 async function routingProblem(module: string, board: Board, tx: Parameters<Parameters<typeof db.transaction>[0]>[0]): Promise<string | null> {
+  if (board.closedAt) return CLOSED_BOARD_MESSAGE;
   if (!acceptsApplications(board)) return NO_APPLICATION_UPLOADS_MESSAGE;
   const missing = await missingBoardFields(board.id, APPLICATION_REQUIRED_CARD_FIELD_KEYS, tx);
   if (missing.length) return missingBoardFieldsMessage(missing);

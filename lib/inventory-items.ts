@@ -6,6 +6,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   attachments,
   cards,
@@ -55,7 +56,7 @@ export async function getInventoryOptions(
     .select()
     .from(inventoryOptions)
     .where(eq(inventoryOptions.boardId, boardId))
-    .orderBy(asc(inventoryOptions.name));
+    .orderBy(asc(byText(inventoryOptions.name)));
   return {
     category: rows.filter((r) => r.kind === "category"),
     location: rows.filter((r) => r.kind === "location"),
@@ -223,7 +224,7 @@ export async function listInventoryItems(
           )
         : eq(inventoryItems.boardId, boardId)),
     )
-    .orderBy(asc(inventoryItems.name), asc(inventoryItems.id));
+    .orderBy(asc(byText(inventoryItems.name)), asc(inventoryItems.id));
   if (!items.length) return [];
 
   // Optionen, Kategorien, laufende Vorgänge und Mängel sind voneinander

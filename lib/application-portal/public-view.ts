@@ -10,7 +10,8 @@ import { attachments, boards, cards } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { resolveApplicationCardId } from "@/lib/public-status";
 import { maskIban } from "@/lib/application-portal/model";
-import { amendmentGateTx } from "@/lib/application-portal/submission";
+import { listPortalLocations } from "@/lib/application-portal/settings";
+import { amendmentGate } from "@/lib/application-portal/submission";
 import { withdrawalGate } from "@/lib/application-portal/withdrawal";
 import { cardVersions, currentVersion, itemTotals, versionItems, versionPayload } from "@/lib/application-portal/versions";
 import { itemPlanTitles } from "@/lib/application-portal/item-plan-db";
@@ -30,7 +31,8 @@ export async function portalPublicView(statusToken: string) {
   const pdfIds = versions.map((row) => row.pdfAttachmentId).filter((id): id is number => id != null);
   const pdfs = pdfIds.length ? await db.select({ id: attachments.id, filename: attachments.filename }).from(attachments).where(inArray(attachments.id, pdfIds)) : [];
   const [decision] = locked ? await db.select({ id: attachments.id, filename: attachments.filename, mime: attachments.mime }).from(attachments).where(and(eq(attachments.cardId, card.id), eq(attachments.kind, "decision"))) : [];
-  const amendment = await amendmentGateTx(db, card, board);
+  const portalLocations = await listPortalLocations();
+  const amendment = await amendmentGate(card, board, portalLocations);
   const withdraw = await withdrawalGate(card);
   // Eingeplanter Haushaltstitel je Position (Nummer und Bezeichnung, kein Konto): nicht vertraulich,
   // damit Antragstellende Käufe verschiedener Titel auf getrennten Quittungen abrechnen.
@@ -54,7 +56,7 @@ export async function portalPublicView(statusToken: string) {
     canAmend: amendment.allowed,
     amendReason: amendment.allowed ? null : amendment.reason,
     canWithdraw: withdraw.allowed,
-    canReplace: !amendment.allowed && withdraw.allowed,
+    canReplace: !amendment.allowed && withdraw.allowed && portalLocations.length > 0,
   };
 }
 

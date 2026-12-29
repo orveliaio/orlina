@@ -8,6 +8,7 @@ import { provisionUser } from "@/lib/auth/provision";
 import { env } from "@/lib/env";
 import { refreshIdentity, SESSION_TTL_SECONDS } from "@/lib/auth/session-identity";
 import { checkSsoSession } from "@/lib/auth/sso";
+import { loginPath } from "@/lib/auth/next-path";
 
 export const dynamic = "force-dynamic";
 
@@ -18,17 +19,26 @@ export async function GET(req: NextRequest) {
   const session = await getSession();
   const oauth = session.oauth;
 
+  const state = sp.get("state");
+  const expired = !!oauth?.startedAt && Date.now() - oauth.startedAt > 10 * 60_000;
+
+  let oversized = false;
   const fail = async (error: string) => {
-    session.oauth = undefined;
-    await saveSession(session);
-    return NextResponse.redirect(`${base}/login?error=${encodeURIComponent(error)}`);
+    // Eine in einem anderen Tab begonnene, noch laufende Anmeldung bleibt gültig.
+    if (expired || state === oauth?.state) {
+      session.oauth = undefined;
+      // Waren die neuen Zugangsdaten zu groß für das Cookie, scheiterte auch dieses Speichern.
+      if (oversized) for (const key of ["userId", "sessionVersion", "idToken", "refreshToken", "accessToken", "ssoSubject", "refreshTokenHash", "authExpiresAt"] as const) delete session[key];
+      await saveSession(session);
+    }
+    const target = new URL(loginPath(oauth?.next), base);
+    target.searchParams.set("error", error);
+    return NextResponse.redirect(target);
   };
 
   if (sp.get("error")) return fail(sp.get("error")!);
 
   const code = sp.get("code");
-  const state = sp.get("state");
-  const expired = !!oauth?.startedAt && Date.now() - oauth.startedAt > 10 * 60_000;
   if (!oauth || expired || !code || !state || state !== oauth.state) {
     return fail("state");
   }
@@ -63,6 +73,7 @@ export async function GET(req: NextRequest) {
     // from a previous login in this browser.
     Object.assign(session, credentials);
     session.oauth = undefined;
+    oversized = true;
     await saveSession(session);
 
     const next = oauth.next || "/intern";

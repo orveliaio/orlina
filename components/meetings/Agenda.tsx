@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
+import { actionErrorText } from "@/components/callAction";
 import { Icon } from "@/components/ui/Icon";
 import { ArrowRight, Banknote, ChevronRight, ChevronsDownUp, ChevronsUpDown, Clock, EyeOff, GripVertical, Paperclip, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
@@ -10,7 +11,7 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { reorderTopicsAction } from "@/app/intern/sitzungen/actions";
-import { agendaTopics, agendaSections, agendaSectionLabels, type AgendaSettings, type AgendaSection } from "@/lib/meetings/agenda";
+import { agendaMinutes, agendaTopics, agendaSections, agendaSectionLabels, type AgendaSettings, type AgendaSection } from "@/lib/meetings/agenda";
 import { topicKinds,topicStates } from "@/lib/meetings/validation";
 type AgendaItem = { isFinanceItem?:boolean;motion?:string; isMiscellaneous?:boolean; section?:AgendaSection; transferred?:boolean; isFinanceTopic?:boolean; documentCount?:number; parentId: number|null; position:number;state:string;id: number; title: string; durationMinutes: number; kind: keyof typeof topicKinds; confidential: boolean; presenter: string };
 type Fold = { count: number; collapsed: boolean; toggle: () => void };
@@ -84,11 +85,11 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
     next=agendaTopics(next.map((row,index)=>({...row,position:index})),settings).map((row,index)=>({...row,position:index}));
     setRows(next);setSaving(true);setError("");
     try { const result = await reorderTopicsAction(meetingId,next.map(row=>row.id),revision); if (result.error) {setRows(items);setError(result.error);} router.refresh(); }
-    catch {setRows(items);setError("Die Reihenfolge konnte nicht gespeichert werden.");}
+    catch(error) {setRows(items);setError(actionErrorText(error,"Die Reihenfolge konnte nicht gespeichert werden."));}
     finally {setSaving(false);}
   }
   let elapsed = 0;
-  const total = rows.reduce((sum,row)=>sum+row.durationMinutes,0);
+  const total = rows.reduce((sum,row)=>sum+agendaMinutes(row),0);
   const ordered = agendaTopics(rows,settings);
   // Only sub-TOPs shown under their main TOP fold away; standalone ones (parent not on the agenda) stay.
   const shownIds = new Set(ordered.map(item=>item.id));
@@ -100,7 +101,8 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
   const toggle = (id: number) => { const next = new Set(collapsed); if (next.has(id)) next.delete(id); else next.add(id); saveCollapsed(next); };
   const endTime = startsAt ? new Date(new Date(startsAt).getTime()+total*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}) : "";
   return <div data-live-refresh-block={saving} className="space-y-5">
-    {hydrating&&parents.length>0&&<script dangerouslySetInnerHTML={{__html:collapseBeforePaint(storageKey)}}/>}
+    {/* `hidden` nimmt das Skript aus der Abstandsregel (space-y); sonst rutscht die Tagesordnung hoch, sobald es verschwindet. */}
+    {hydrating&&parents.length>0&&<script hidden dangerouslySetInnerHTML={{__html:collapseBeforePaint(storageKey)}}/>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-secondary"><span className="font-medium tabular-nums text-primary">{rows.length} TOP{rows.length===1?"":"s"} · {total} Minuten geplant</span>{startsAt&&<span className="tabular-nums"> · Voraussichtliches Ende: {endTime} Uhr</span>}</p>
       {parents.length>0&&<button type="button" onClick={()=>saveCollapsed(allCollapsed?new Set():new Set(parents))} className="btn-ghost -mr-2"><Icon icon={allCollapsed?ChevronsUpDown:ChevronsDownUp}/>{allCollapsed?"Alle Unter-TOPs einblenden":"Alle Unter-TOPs ausblenden"}</button>}
@@ -109,10 +111,10 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
     <DndContext id={`agenda-${meetingId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}><SortableContext items={ordered.filter(row=>!isHidden(row)).map(row=>row.id)} strategy={verticalListSortingStrategy}>
       {agendaSections(settings).map(section=>{const sectionItems=ordered.filter(item=>item.section===section);return <section key={section} aria-label={agendaSectionLabels[section]} className="space-y-2"><h3 className="flex items-center justify-between gap-3 px-1 text-sm font-semibold text-primary"><span className="flex items-center gap-2">{agendaSectionLabels[section]}<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-neutral-150 px-1.5 text-2xs font-semibold tabular-nums text-secondary">{sectionItems.length}</span></span><span className="text-xs font-normal tabular-nums text-muted">{sectionItems.reduce((sum,item)=>sum+item.durationMinutes,0)} Min.</span></h3>
         {sectionItems.length?<ol className="divide-y divide-subtle rounded-xl border border-subtle bg-surface">
-        {sectionItems.map(item=>{ const time=startsAt?new Date(new Date(startsAt).getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";elapsed+=item.durationMinutes;if(isHidden(item))return null;const count=childCount.get(item.id);return <AgendaRow key={item.id} item={item} group={item.parentId!=null&&shownIds.has(item.parentId)?item.parentId:undefined} number={item.number} time={time} editable={editable&&!saving} showGrip={editable} actions={actions[item.id]} trail={trails[item.id]} fold={count?{count,collapsed:collapsed.has(item.id),toggle:()=>toggle(item.id)}:undefined}/>;})}
+        {sectionItems.map(item=>{ const time=startsAt&&agendaMinutes(item)?new Date(new Date(startsAt).getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";elapsed+=agendaMinutes(item);if(isHidden(item))return null;const count=childCount.get(item.id);return <AgendaRow key={item.id} item={item} group={item.parentId!=null&&shownIds.has(item.parentId)?item.parentId:undefined} number={item.number} time={time} editable={editable&&!saving} showGrip={editable} actions={actions[item.id]} trail={trails[item.id]} fold={count?{count,collapsed:collapsed.has(item.id),toggle:()=>toggle(item.id)}:undefined}/>;})}
       </ol>:<p className="rounded-xl border border-dashed border-subtle px-4 py-3 text-small text-muted">Keine TOPs in diesem Bereich eingeplant.</p>}</section>;})}
     </SortableContext></DndContext>
-    {editable && <p className="text-xs text-muted">Zeiten beziehen sich auf die sichtbaren TOPs einschließlich Unter-TOPs. Am Griff ziehen oder mit Leertaste und Pfeiltasten sortieren; Haupt-TOPs nehmen ihre Unter-TOPs mit.</p>}
+    {editable && <p className="text-xs text-muted">Zeiten beziehen sich auf die sichtbaren TOPs einschließlich Unter-TOPs, ohne vertagte und zurückgezogene. Am Griff ziehen oder mit Leertaste und Pfeiltasten sortieren; Haupt-TOPs nehmen ihre Unter-TOPs mit.</p>}
     {saving && <p role="status" className="text-sm text-slate-500">Reihenfolge wird gespeichert …</p>}{error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;
 }

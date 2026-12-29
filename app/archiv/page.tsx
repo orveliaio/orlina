@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { counted } from "@/lib/plural";
 import Link from "next/link";
 import { Archive, FolderClosed } from "lucide-react";
 import { notFound } from "next/navigation";
@@ -29,7 +30,7 @@ export default async function ArchivePage() {
                 <Icon icon={FolderClosed} size={24} className="mt-0.5 text-brand-600" />
                 <span className="min-w-0">
                   <span className="block text-lg font-bold tabular-nums text-primary">{year.year}</span>
-                  <span className="block text-sm text-secondary">{year.boards.length} Antragsboard(s) · {year.accounts.filter((a) => a.cashbook).length} Kassenbuch/-bücher · {year.accounts.filter((a) => a.financeBoard).length} Finanzübersicht(en)</span>
+                  <span className="block text-sm text-secondary">{counted(year.boards.length, "Antragsboard", "Antragsboards")} · {counted(year.accounts.filter((a) => a.cashbook).length, "Kassenbuch", "Kassenbücher")} · {counted(year.accounts.filter((a) => a.financeBoard).length, "Finanzübersicht", "Finanzübersichten")}</span>
                   {year.archivedAt && <span className="mt-1 block text-xs text-muted">Archiviert am {formatDateTime(year.archivedAt)}</span>}
                 </span>
               </Link>

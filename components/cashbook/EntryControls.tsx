@@ -9,7 +9,7 @@ import { DatePicker } from "@/components/DatePicker";
 import { Select } from "@/components/Select";
 import { Modal } from "@/components/Modal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { callAction } from "@/components/callAction";
+import { actionErrorText, callAction } from "@/components/callAction";
 import { useFormAction } from "@/components/useFormAction";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 import { Icon } from "@/components/ui/Icon";
@@ -24,9 +24,9 @@ import { cashbookDateBounds, currentCashbookYear, defaultCashbookDate } from "@/
 import { todayInBerlin } from "@/lib/dates";
 import { markCashbookInstructionIncorrectAction, prepareCashbookSignatureAction, correctCashbookAction, signCashbookAction, transitionCashbookAction, uploadBusinessReceiptAction, type CashbookActionState } from "@/app/intern/kassenbuch/actions";
 
-type Dialog = "submit" | "authorize" | "return" | "date" | "confirmDate" | "correction" | "flag" | "resolveFlag" | null;
-type TransitionName = "submit" | "authorize" | "return" | "office" | "bookingDate" | "resolveFlag";
-const ACTION_LABELS: Record<TransitionName, string> = { submit: "Vorlegen", authorize: "Anweisung erteilen", return: "Zurückgeben", office: "Ändern des Bürostatus", bookingDate: "Speichern des Buchungstags", resolveFlag: "Klären der Rücksprache" };
+type Dialog = "takeOver" | "submit" | "authorize" | "return" | "date" | "confirmDate" | "correction" | "flag" | "resolveFlag" | null;
+type TransitionName = "takeOver" | "submit" | "authorize" | "return" | "office" | "bookingDate" | "resolveFlag";
+const ACTION_LABELS: Record<TransitionName, string> = { submit: "Vorlegen", authorize: "Anweisung erteilen", return: "Zurückgeben", office: "Ändern des Bürostatus", bookingDate: "Speichern des Buchungstags", resolveFlag: "Klären der Rücksprache", takeOver: "Übernehmen" };
 
 export type EntryControlsProps = {
     /** Einnahmen haben keine Anweisung; ihre Korrektur umfasst nur die Einnahmefelder. */
@@ -38,6 +38,10 @@ export type EntryControlsProps = {
     data: CashbookPayment;
     canDraft: boolean;
     canSecond: boolean;
+    /** Zurückholen, weil die zugewiesene zweite Person nicht mehr unterschreiben darf. */
+    canRecall?: boolean;
+    /** Entwurf einer Person übernehmen, die nicht mehr buchen darf (Verwaltung). */
+    canTakeOver?: boolean;
     canWrite: boolean;
     canFlag: boolean;
     canResolveFlag: boolean;
@@ -109,7 +113,7 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
     const [flagConfirmation, setFlagConfirmation] = useState("");
     const [flagReason, setFlagReason] = useState("");
     const [chooseSecond, setChooseSecond] = useState(false);
-    const setDialog = (next: Dialog) => { setError(""); showDialog(next); };
+    const setDialog = (next: Dialog) => { setError(""); if (next === "return") setComment(""); showDialog(next); };
     const [secondPlace, setSecondPlace] = useState(secondPreparation?.place ?? "");
     const [secondDate, setSecondDate] = useState(secondPreparation?.date ?? todayInBerlin());
     const [signaturePreview, setSignaturePreview] = useState<{revision:number;fileId:string} | null>(null);
@@ -120,7 +124,7 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
         try {
             const result = await prepareCashbookSignatureAction(id, revision, { place: secondPlace, date: secondDate });
             if ("error" in result) setError(result.error); else setSignaturePreview(result);
-        } catch { setError("Die Vorbereitung ist fehlgeschlagen. Bitte erneut versuchen."); } finally { setPending(false); }
+        } catch (error) { setError(actionErrorText(error, "Die Vorbereitung ist fehlgeschlagen. Bitte erneut versuchen.")); } finally { setPending(false); }
     }
     const [uploadState, uploadAction, uploadPending, uploadFormRef] = useFormAction(uploadBusinessReceiptAction.bind(null, id, revision), {} as CashbookActionState);
     async function action(name: TransitionName) { if (pending)
@@ -133,8 +137,8 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
             router.refresh();
         }
     }
-    catch {
-        setError(`${ACTION_LABELS[name]} fehlgeschlagen. Bitte erneut versuchen.`);
+    catch (error) {
+        setError(actionErrorText(error, `${ACTION_LABELS[name]} fehlgeschlagen. Bitte erneut versuchen.`));
     }
     finally {
         setPending(false);
@@ -161,16 +165,17 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
     <div data-live-refresh-managed data-live-refresh-dirty={signatureDirty} data-live-refresh-block={pending || !!signaturePreview || signatureDirty || correcting || dialog === "date" || dialog === "confirmDate"}>{children}</div>
     {signaturePreview && <PdfViewerModal open onClose={() => {setSignaturePreview(null);router.refresh();}} src={`/api/cashbook/${id}/file?file=${signaturePreview.fileId}`} filename="Anweisungsformular.pdf" mime="application/pdf" attachmentId={id} editable signOnly hasCert={hasCert} activeSignatureSlotId={activeSignatureSlotId} sourceVersion={String(signaturePreview.revision)} saveAction={input => signCashbookAction(id,signaturePreview.revision,input)}/>}
  <Modal portal manageFocus busy={pending} open={dialog === "submit"} onClose={() => setDialog(null)} title="Zur Unterschrift vorlegen"><div className="space-y-4">{error && <p role="alert" className="text-red-700">{error}</p>}<p className="text-sm">Mit der Übergabe werden alle Angaben und Unterlagen eingefroren. Die zweite Person ergänzt ihren eigenen Ort und ihr Datum, kann unterschreiben oder den Vorgang mit Begründung zurückgeben.</p><div className="flex flex-col gap-2 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><Select ariaLabel="Zweite unterschreibende Person" searchable portal disabled={!!defaultSecond && !chooseSecond} value={second} onChange={setSecond} options={[{ value: "", label: "Zweite unterschreibende Person auswählen" }, ...writers.map(u => ({ value: String(u.id), label: u.name }))]}/></div>{!!defaultSecond && !chooseSecond && <button type="button" className="btn-secondary shrink-0" onClick={() => { setChooseSecond(true); setSecond(""); }}>Anderer Person zuweisen</button>}</div><ConfirmFooter><button disabled={pending || !second} className="btn-primary" onClick={() => void action("submit")}>Verbindlich vorlegen</button></ConfirmFooter></div></Modal>
- <Modal portal manageFocus busy={pending} open={dialog === "return"} onClose={() => setDialog(null)} title="Zur Überarbeitung zurückgeben">{error && <p role="alert" className="text-red-700">{error}</p>}<label className="block text-sm">Begründung (Pflichtfeld)<textarea className="input mt-1" rows={4} value={comment} onChange={e => setComment(e.target.value)} maxLength={4000}/></label><ConfirmFooter><button disabled={pending || !comment.trim()} className="btn-primary" onClick={() => void action("return")}>Begründet zurückgeben</button></ConfirmFooter></Modal>
+ <Modal portal manageFocus guardInput busy={pending} open={dialog === "return"} onClose={() => setDialog(null)} title="Zur Überarbeitung zurückgeben">{error && <p role="alert" className="text-red-700">{error}</p>}<label className="block text-sm">Begründung (Pflichtfeld)<textarea className="input mt-1" rows={4} value={comment} onChange={e => setComment(e.target.value)} maxLength={4000}/></label><ConfirmFooter><button disabled={pending || !comment.trim()} className="btn-primary" onClick={() => void action("return")}>Begründet zurückgeben</button></ConfirmFooter></Modal>
  <Modal portal manageFocus open={dialog === "date"} onClose={() => setDialog(null)} title="Buchungstag auswählen"><p className="mb-4 text-sm">Wähle einen Buchungstag aus dem Kalenderjahr {bookingYear}. Vor dem verbindlichen Speichern bestätigst du das Datum noch einmal.</p><DatePicker {...cashbookDateBounds(bookingYear)} portal ariaLabel="Buchungstag" value={date} onChange={setDate}/><ConfirmFooter><button disabled={pending || !date} className="btn-primary" onClick={() => setDialog("confirmDate")}>Weiter zur Bestätigung</button></ConfirmFooter></Modal>
  <ConfirmDialog open={dialog === "confirmDate"} title="Buchungstag verbindlich speichern" message={`${bookingNumber ?? `Vorgang #${id}`}: ${date.split("-").reverse().join(".")}. Das Datum kann anschließend nicht mehr geändert werden.`} confirmLabel="Buchungstag speichern" disabled={pending} error={error} onClose={() => { if (!pending) setDialog("date"); }} onConfirm={() => void action("bookingDate")}/>
 
  <Modal portal manageFocus busy={pending} open={dialog === "flag"} onClose={() => setDialog(null)} title="Anweisung im Notfall als falsch markieren"><div className="space-y-4"><p className="text-sm text-red-800">Nur für den absoluten Notfall: Diese offene Anweisung wird für die Bürokraft rot hervorgehoben. Vor der Bearbeitung ist Rücksprache erforderlich. Die Markierung bleibt dokumentiert; Buchungswerte und Unterlagen werden dadurch weder geändert noch storniert.</p><label className="block text-sm">Hinweis für die Bürokraft (optional)<textarea className="input mt-1" rows={3} maxLength={4000} value={flagReason} onChange={e => setFlagReason(e.target.value)}/></label><label className="block text-sm">Zur Bestätigung MARKIEREN eingeben<input className="input mt-1" value={flagConfirmation} onChange={e => setFlagConfirmation(e.target.value)}/></label>{error && <p role="alert" className="text-red-700">{error}</p>}<ConfirmFooter><button type="button" className="btn-secondary" onClick={() => setDialog(null)}>Abbrechen</button><button className="btn-danger" disabled={pending || flagConfirmation !== "MARKIEREN"} onClick={() => void flag()}>Verbindlich als falsch markieren</button></ConfirmFooter></div></Modal>
  <ConfirmDialog open={dialog === "resolveFlag"} onClose={() => setDialog(null)} title="Rücksprache als geklärt markieren" message="Ist die Rücksprache abgeschlossen? Der rote Hinweis verschwindet aus den Übersichten und den Vorgangsdetails. Markierung und Klärung bleiben im Aktivitätsverlauf dokumentiert; die Buchungswerte bleiben unverändert." confirmLabel="Rücksprache geklärt" disabled={pending} error={error} onConfirm={() => void action("resolveFlag")}/>
+ <ConfirmDialog open={dialog === "takeOver"} onClose={() => setDialog(null)} title="Entwurf übernehmen" message="Du bearbeitest den Entwurf danach selbst weiter. Ein vorhandenes Formular und die bisherige Unterschrift verfallen; Angaben und Quittungen bleiben erhalten." confirmLabel="Entwurf übernehmen" disabled={pending} error={error} onConfirm={() => void action("takeOver")}/>
  <ConfirmDialog open={dialog === "authorize"} onClose={() => setDialog(null)} title="Anweisung erteilen" message="Diese Anweisung jetzt verbindlich buchen? Alle Werte und Unterlagen bleiben danach unveränderlich erhalten." confirmLabel="Anweisung erteilen" disabled={pending} error={error} onConfirm={() => void action("authorize")}/>
- <ConfirmDialog open={dialog === "correction"} onClose={() => setDialog(null)} title="Korrekturbuchung anlegen" message="Die Originalbuchung bleibt unverändert erhalten. Eine Korrekturbuchung wird zusätzlich gespeichert und muss begründet werden. Möchtest du fortfahren?" confirmLabel="Korrektur vorbereiten" onConfirm={() => { setDialog(null); setCorrecting(true); }}/>
+ <ConfirmDialog open={dialog === "correction"} onClose={() => setDialog(null)} title="Korrekturbuchung anlegen" message="Die Originalbuchung bleibt unverändert erhalten. Eine Korrekturbuchung wird zusätzlich gespeichert und muss begründet werden. Möchtest du fortfahren?" confirmLabel="Korrektur vorbereiten" onConfirm={() => { setDialog(null); setCorrected(data); setReason(""); setReview(false); setConfirmation(""); setCorrecting(true); }}/>
  {/* Korrektur: Bearbeitung und verbindliche Bestätigung als zwei Schritte im selben Dialog. */}
- <Modal portal manageFocus maxWidth={review ? "max-w-2xl" : "max-w-4xl"} open={correcting} onClose={() => { if (pending) return; if (review) setReview(false); else setCorrecting(false); }} title={review ? "Korrekturbuchung verbindlich bestätigen" : `Korrekturbuchung zu ${bookingNumber ?? `Vorgang #${id}`}`}>
+ <Modal portal manageFocus guardInput={!review} maxWidth={review ? "max-w-2xl" : "max-w-4xl"} open={correcting} onClose={() => { if (pending) return; if (review) setReview(false); else setCorrecting(false); }} title={review ? "Korrekturbuchung verbindlich bestätigen" : `Korrekturbuchung zu ${bookingNumber ?? `Vorgang #${id}`}`}>
   {review ? <div className="space-y-4">{error && <p role="alert" className="text-red-700">{error}</p>}<p className="text-sm">Die folgenden Werte ändern sich. Die Originalbuchung und alle früheren Korrekturen bleiben erhalten.</p><dl className="divide-y divide-subtle rounded-lg border border-subtle">{changed.map(f => <div key={f.key} className="grid gap-1 px-3 py-2.5 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1fr)] sm:gap-3"><dt className="font-medium text-primary">{f.label}</dt><dd className="break-all text-muted"><span className="sr-only">Vorher: </span><span aria-hidden className="text-xs sm:hidden">Vorher: </span><s>{shown(f.key, data)}</s></dd><dd className="break-all font-medium text-primary"><span className="sr-only">Nachher: </span><span aria-hidden className="text-xs font-normal text-muted sm:hidden">Nachher: </span>{shown(f.key, corrected)}</dd></div>)}</dl><p className="break-words rounded-lg bg-neutral-50 p-3 text-sm">Begründung: {reason}</p><label className="block text-sm">Zur Bestätigung BESTÄTIGEN eingeben<input className="input mt-1" value={confirmation} onChange={e => setConfirmation(e.target.value)}/></label><ConfirmFooter><button type="button" className="btn-secondary" disabled={pending} onClick={() => setReview(false)}>Zurück zur Bearbeitung</button><button className="btn-primary" disabled={pending || confirmation !== "BESTÄTIGEN"} onClick={() => void correct()}>Korrekturbuchung endgültig anlegen</button></ConfirmFooter></div>
   : <div className="space-y-5"><div className="grid gap-6 lg:grid-cols-2"><div className="rounded-lg bg-neutral-50 p-4"><h3 className="mb-4 text-sm font-semibold text-primary">Unveränderliche Originalwerte</h3><dl className="space-y-3">{fields.map(f => <div key={f.key}><dt className="text-xs font-medium text-muted">{f.label}</dt><dd className={clsx("break-all text-sm text-primary", f.key === "amount" && "font-semibold tabular-nums")}>{f.key === "amount" ? formatCents(data.amount) : data[f.key] || "—"}</dd></div>)}</dl></div><div><h3 className="mb-4 text-sm font-semibold text-primary">Neue Werte</h3><PaymentFields kind={kind} value={corrected} onChange={setCorrected} budgetTitles={budgetTitles} preservedTitle={data.budgetTitle}/>{corrected.amount < 0 && <p role="alert" className="mt-3 text-sm text-red-700">Bitte einen gültigen Betrag eingeben, z. B. 1.234,56.</p>}</div></div><label className="block text-sm">Begründung (Pflichtfeld)<textarea rows={4} className="input mt-1" value={reason} onChange={e => setReason(e.target.value)} maxLength={4000}/></label><ConfirmFooter><button type="button" className="btn-secondary" onClick={() => setCorrecting(false)}>Abbrechen</button><button className="btn-primary" disabled={!reason.trim() || !changed.length || corrected.amount < 0} onClick={() => { setError(""); setReview(true); }}>Korrekturbuchung prüfen</button></ConfirmFooter></div>}
  </Modal>
@@ -208,8 +213,10 @@ export function EntryTaskBox({ className }: { className?: string }) {
         if (!headline) { tone = "success"; icon = CircleCheck; eyebrow = "Stand"; headline = c.isCorrection ? "Korrektur gebucht" : c.kind === "income" ? "Einnahme gebucht" : officeDone ? "Abgeschlossen" : bookingDate ? "Gebucht" : "Angewiesen"; text = c.isCorrection ? "Diese Korrekturbuchung ist verbindlich gespeichert." : c.kind === "income" ? "Diese Einnahme ist verbindlich gebucht." : officeDone ? "Die Anweisung ist gebucht und von der Bürokraft erledigt." : bookingDate ? "Die Anweisung ist gebucht." : "Die Anweisung ist erteilt; der Buchungstag fehlt noch."; }
     } else {
         tone = "neutral"; eyebrow = "Stand";
+        if (c.canRecall) secondary.push({ key: "return", label: "Zur Überarbeitung zurückholen", onClick: () => setDialog("return") });
+        if (c.canTakeOver) secondary.push({ key: "takeOver", label: "Entwurf übernehmen", onClick: () => setDialog("takeOver"), disabled: pending });
         headline = state === "submitted" ? "Liegt zur zweiten Unterschrift vor" : "Entwurf in Bearbeitung";
-        text = state === "submitted" ? (c.secondSignerName ? `Zugewiesen an ${c.secondSignerName}.` : "Noch keine zweite Person zugewiesen.") : "Nur die anlegende Person kann den Entwurf bearbeiten, unterschreiben und vorlegen.";
+        text = state === "submitted" ? c.canRecall ? `${c.secondSignerName ?? "Die zugewiesene Person"} hat keinen Schreibzugriff mehr. Hole den Vorgang zurück, um ihn neu vorzulegen.` : (c.secondSignerName ? `Zugewiesen an ${c.secondSignerName}.` : "Noch keine zweite Person zugewiesen.") : c.canTakeOver ? "Die anlegende Person hat keinen Schreibzugriff mehr. Du kannst den Entwurf übernehmen und weiterbearbeiten." : "Nur die anlegende Person kann den Entwurf bearbeiten, unterschreiben und vorlegen.";
     }
     if (canResolveFlag) { tone = "danger"; icon = TriangleAlert; eyebrow = "Zuerst"; headline = "Rücksprache halten"; text = "Nach erfolgter Rücksprache den Hinweis als geklärt markieren. Erst danach mit der Bearbeitung fortfahren."; }
     if (signing && !canResolveFlag) icon = PenLine;

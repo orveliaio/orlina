@@ -93,7 +93,7 @@ export function LoanBoardEditor({
           Aufgabentracking aktivieren
         </button>
         {state.error && (
-          <span className="text-sm text-red-600">{state.error}</span>
+          <span role="alert" className="text-sm text-red-600">{state.error}</span>
         )}
         {state.success && (
           <span className="text-sm text-green-600">{state.success}</span>

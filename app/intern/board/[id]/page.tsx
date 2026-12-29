@@ -7,6 +7,7 @@ import { bookedCardIds } from "@/lib/card-final-status";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
+import { closedStatusIds } from "@/lib/application-board-roles";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Archive, ChartColumn, Settings, Trash2, Columns3 } from "lucide-react";
@@ -221,7 +222,7 @@ export default async function BoardPage({
                 <span className="hidden lg:inline">Einstellungen</span>
               </Link>
             ))}
-          {canEdit && <NewCardButton
+          {canEdit && board.inventoryBoardId == null && <NewCardButton
             boardId={boardId}
             visible={visible}
             priorities={priorities}
@@ -258,6 +259,7 @@ export default async function BoardPage({
           officeMoveRules={officeMoveRules}
           canEdit={canEdit}
           finalStatusIds={[board.expiredStatusId, board.rejectedStatusId, board.withdrawnStatusId].filter((id): id is number => id != null)}
+          closedStatusIds={closedStatusIds(board)}
           bookedCardIds={board.isApplicationBoard ? [...(await bookedCardIds(kanbanCards.map((c) => c.id)))] : []}
           preferenceKey={`orlina:board:${boardId}:user:${user.id}`}
           viewCookie={{ boardId, userId: user.id, initial: readBoardView((await cookies()).get(BOARD_VIEW_COOKIE)?.value, boardId, user.id) }}

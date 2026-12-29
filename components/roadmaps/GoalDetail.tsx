@@ -20,6 +20,7 @@ import { Icon } from "@/components/ui/Icon";
 import { GOAL_STATUS_OPTIONS, type GoalStatus, type RoadmapPerson, type SectionView } from "@/lib/roadmaps/model";
 import type { CommentView, StepView } from "@/lib/roadmaps/query";
 import { personOptions, sectionOptions } from "./dialogs";
+import { useUnsavedGuard } from "@/components/useUnsavedGuard";
 import { useRoadmapAction } from "./use-roadmap-action";
 
 type GoalText = { id: number; title: string; description: string; result: string; revision: number };
@@ -40,7 +41,7 @@ export function GoalTextButtons({ goal }: { goal: GoalText }) {
   return <>
     <button type="button" className="btn-secondary" onClick={() => open("result")}><Icon icon={Flag} />{resultLabel}</button>
     <button type="button" className="btn-secondary" onClick={() => open("text")}><Icon icon={Pencil} />Bearbeiten</button>
-    {draft && <Modal portal manageFocus open busy={pending} onClose={() => setDraft(null)} title={mode === "result" ? resultLabel : "Ziel bearbeiten"}>
+    {draft && <Modal portal manageFocus guardInput open busy={pending} onClose={() => setDraft(null)} title={mode === "result" ? resultLabel : "Ziel bearbeiten"}>
       <form onSubmit={submit} noValidate>
         <div className="space-y-4">
           {mode === "result"
@@ -130,8 +131,8 @@ function StepRow({ goalId, step, canEdit }: { goalId: number; step: StepView; ca
 }
 
 export function GoalSteps({ goalId, steps: initial, canEdit }: { goalId: number; steps: StepView[]; canEdit: boolean }) {
-  const [steps, setSteps] = useState(initial), [title, setTitle] = useState("");
-  const field = useRef<HTMLInputElement>(null);
+  const [steps, setSteps] = useState(initial), [title, setTitle] = useState(""), [waiting, setWaiting] = useState<string[]>([]), [halted, setHalted] = useState(false);
+  const field = useRef<HTMLInputElement>(null), saveNext = useRef(() => {});
   const { pending, run } = useRoadmapAction();
   useEffect(() => setSteps(initial), [initial]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
@@ -143,18 +144,30 @@ export function GoalSteps({ goalId, steps: initial, canEdit }: { goalId: number;
   }
   function add(event: FormEvent) {
     event.preventDefault();
-    if (pending || !title.trim()) return;
-    // Sofort leeren: Wer schon den nächsten Unterpunkt tippt, verliert sonst dessen Anfang.
+    if (!title.trim()) return;
+    // Enter leert das Feld immer sofort: Wer schon den nächsten Unterpunkt tippt, hängt ihn sonst an den vorigen.
+    setWaiting((list) => [...list, title]);
     setTitle("");
-    run(() => addStepAction(goalId, title), { onSuccess: () => field.current?.focus(), rollback: () => setTitle((next) => [title, next].filter(Boolean).join(" ")) });
+    setHalted(false);
+    field.current?.focus();
   }
+  // Nacheinander speichern; nach einem Fehler bleiben die übrigen stehen, bis sie erneut gespeichert oder verworfen werden.
+  useEffect(() => { saveNext.current = () => run(() => addStepAction(goalId, waiting[0]), { onSuccess: () => setWaiting((list) => list.slice(1)), rollback: () => setHalted(true) }); });
+  useEffect(() => { if (waiting.length && !halted && !pending) saveNext.current(); }, [waiting, halted, pending]);
+  useUnsavedGuard(waiting.length > 0);
   return (
     <div className="space-y-2">
       {!steps.length && !canEdit && <p className="text-sm text-muted">Keine Unterpunkte.</p>}
       <DndContext id={`dnd-steps-${goalId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={{ screenReaderInstructions: { draggable: "Drücke die Leertaste zum Aufnehmen, die Pfeiltasten zum Verschieben und erneut die Leertaste zum Ablegen." } }}>
         <SortableContext items={steps.map((step) => step.id)} strategy={verticalListSortingStrategy}><ul>{steps.map((step) => <StepRow key={step.id} goalId={goalId} step={step} canEdit={canEdit} />)}</ul></SortableContext>
       </DndContext>
-      {canEdit && <form onSubmit={add} className="flex gap-2" data-live-refresh-managed data-live-refresh-dirty={title.trim() !== ""}><input ref={field} className="input min-w-0 flex-1" maxLength={300} aria-label="Neuer Unterpunkt" placeholder="Unterpunkt eingeben und Enter drücken" value={title} onChange={(event) => setTitle(event.target.value)} /><button type="submit" className="btn-secondary" disabled={pending || !title.trim()}>Hinzufügen</button></form>}
+      {!halted && waiting.length > 0 && <ul aria-label="Wird gespeichert" className="space-y-1 px-1 text-sm text-muted">{waiting.map((entry, index) => <li key={index} className="break-words">{entry} <span className="text-xs">· wird gespeichert …</span></li>)}</ul>}
+      {halted && waiting.length > 0 && <div role="alert" className="space-y-2 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800">
+        <p className="font-medium">Noch nicht gespeichert:</p>
+        <ul className="list-disc space-y-0.5 pl-5">{waiting.map((entry, index) => <li key={index} className="break-words">{entry}</li>)}</ul>
+        <div className="flex flex-wrap gap-2"><button type="button" className="btn-secondary btn-sm" onClick={() => setHalted(false)}>Erneut speichern</button><button type="button" className="btn-secondary btn-sm" onClick={() => { setWaiting([]); setHalted(false); }}>Verwerfen</button></div>
+      </div>}
+      {canEdit && <form onSubmit={add} className="flex gap-2" data-live-refresh-managed data-live-refresh-dirty={title.trim() !== "" || waiting.length > 0}><input ref={field} className="input min-w-0 flex-1" maxLength={300} aria-label="Neuer Unterpunkt" placeholder="Unterpunkt eingeben und Enter drücken" value={title} onChange={(event) => setTitle(event.target.value)} /><button type="submit" className="btn-secondary" disabled={!title.trim()}>Hinzufügen</button></form>}
     </div>
   );
 }
@@ -174,7 +187,7 @@ export function GoalComments({ goalId, comments, canEdit, canModerate }: { goalI
         <div key={comment.id} className="flex gap-3 border-t border-subtle pt-3">
           <Avatar username={comment.person} src={comment.avatarUrl} size={32} />
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 text-sm"><span className="font-semibold text-primary">{comment.person}</span><span className="text-xs text-muted">{comment.createdAt}</span>
+            <div className="flex flex-wrap items-center gap-x-2 text-sm"><span className="min-w-0 font-semibold text-primary [overflow-wrap:anywhere]">{comment.person}</span><span className="text-xs text-muted">{comment.createdAt}</span>
               {canEdit && (comment.mine || canModerate) && <div className="ml-auto"><DeleteConfirm action={() => deleteCommentAction(goalId, comment.id)} requireWord={false} compact buttonLabel="Löschen" buttonClassName="btn-secondary btn-sm" title="Kommentar löschen" message="Der Kommentar wird dauerhaft entfernt." /></div>}
             </div>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm text-secondary">{comment.body}</p>

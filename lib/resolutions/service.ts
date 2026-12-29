@@ -5,6 +5,7 @@
 // und ihre Rechte erneut (Server Actions rufen nur diese Funktionen auf).
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { groups, resolutionActivity, resolutionRegisterAccess, resolutionRegisters, resolutions, resolutionSettings, users, type Resolution, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
@@ -136,7 +137,7 @@ export async function updateRegisterNumbering(user: User, id: number, input: Par
 export async function moveRegister(user: User, id: number, direction: "up" | "down"): Promise<void> {
   await db.transaction(async (tx) => {
     await liveUser(tx, user, true);
-    const list = await tx.select({ id: resolutionRegisters.id }).from(resolutionRegisters).where(isNull(resolutionRegisters.deletedAt)).orderBy(resolutionRegisters.position, resolutionRegisters.name).for("update");
+    const list = await tx.select({ id: resolutionRegisters.id }).from(resolutionRegisters).where(isNull(resolutionRegisters.deletedAt)).orderBy(resolutionRegisters.position, byText(resolutionRegisters.name)).for("update");
     const index = list.findIndex((row) => row.id === id);
     const swap = direction === "up" ? index - 1 : index + 1;
     if (index < 0 || swap < 0 || swap >= list.length) return;

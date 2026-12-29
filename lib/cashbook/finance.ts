@@ -60,17 +60,16 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
         // raise each planned title to its plan when less has been paid so far; payments
         // above the plan stay visible. Completed, expired, rejected and withdrawn
         // applications count only their payments.
-        if(eligible&&card){
-            const expired=config!.source.expiredStatusId===card.statusId;
-            if(!expired&&!noForecastStatusIds(config!.board).includes(card.statusId)){
-                for(const [title,value] of forecast){const missing=value-(paid.get(title)??0);if(missing>0)live.set(title,(live.get(title)??0)+missing);}
-            }
+        const board=card&&sourceBoards.find(row=>row.id===card.boardId);
+        const finished=!!card&&!!board&&(config?.source.expiredStatusId===card.statusId||noForecastStatusIds(board).includes(card.statusId));
+        if(eligible&&card&&!finished){
+            for(const [title,value] of forecast){const missing=value-(paid.get(title)??0);if(missing>0)live.set(title,(live.get(title)??0)+missing);}
         }
         const titles=[...new Set([...approved.keys(),...paid.keys()])];
-        const breakdown=titles.map(title=>({title,approved:approved.get(title)??0,paid:paid.get(title)??0,outstanding:Math.max(0,(approved.get(title)??0)-(paid.get(title)??0))}));
+        const breakdown=titles.map(title=>({title,approved:approved.get(title)??0,paid:paid.get(title)??0,outstanding:finished?0:Math.max(0,(approved.get(title)??0)-(paid.get(title)??0))}));
         const sourceEntry=posted.find(entry=>entry.data.cardId===id);
         const number=readable?card!.number:sourceEntry?.data.number??String(id);
-        cardRows.push({id,number,title:readable?card!.title:`Antrag ${number}`,applicant:readable?card!.applicant:"",budgetTitle:titles.join(", "),decisionRef:readable?card!.decisionRef:null,instructionDate:readable?card!.instructionDate:null,transferDate:readable?card!.transferDate:null,accountId:readable?card!.accountId:null,approvedAmount:breakdown.reduce((sum,row)=>sum+row.outstanding,0),actualAmount:breakdown.reduce((sum,row)=>sum+row.paid,0),breakdown,...(!readable&&sourceEntry?{href:`/intern/kassenbuch/vorgang/${sourceEntry.id}`}:{})});
+        cardRows.push({id,number,title:readable?card!.title:`Antrag ${number}`,applicant:readable?card!.applicant:"",budgetTitle:titles.join(", "),instructionDate:readable?card!.instructionDate:null,transferDate:readable?card!.transferDate:null,accountId:readable?card!.accountId:null,approvedAmount:breakdown.reduce((sum,row)=>sum+row.outstanding,0),actualAmount:breakdown.reduce((sum,row)=>sum+row.paid,0),breakdown,...(!readable&&sourceEntry?{href:`/intern/kassenbuch/vorgang/${sourceEntry.id}`}:{})});
     }
     return {live,actual,cardRows,cashbookUnreadable:!cashbookReadable,income:cashbookReadable?{received,openingBalance:book.openingBalance,openingBalanceTitle:book.openingBalanceTitle}:null};
 }

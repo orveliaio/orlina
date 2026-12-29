@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { counted } from "@/lib/plural";
+import { ActionForm } from "@/components/ActionForm";
 import { LIST_ROW, LIST_ROW_ACTIONS } from "@/components/ui/action-row";
 import { and as trashAnd } from "drizzle-orm";
 import { activeRows } from "@/lib/trash-visibility";
 import Link from "next/link";
 import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { financeTemplates, financeTemplateItems } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
 import { CreateFinanceTemplateForm } from "@/components/admin/CreateFinanceTemplateForm";
@@ -34,7 +37,7 @@ export default async function FinanceTemplatesPage() {
       trashAnd(activeRows.financeTemplateItems, eq(financeTemplateItems.templateId, financeTemplates.id)),
     ).where(activeRows.financeTemplates)
     .groupBy(financeTemplates.id)
-    .orderBy(asc(financeTemplates.name));
+    .orderBy(asc(byText(financeTemplates.name)));
 
   return (
     <div className="space-y-6">
@@ -72,7 +75,7 @@ export default async function FinanceTemplatesPage() {
                 <div className="text-sm text-slate-500">{t.description}</div>
               )}
               <div className="text-xs text-muted">
-                {t.items} Position(en)
+                {counted(Number(t.items), "Position", "Positionen")}
               </div>
             </div>
             <div className={LIST_ROW_ACTIONS}>
@@ -82,11 +85,11 @@ export default async function FinanceTemplatesPage() {
               >
                 Bearbeiten
               </Link>
-              <form action={duplicateFinanceTemplateAction.bind(null, t.id)}>
+              <ActionForm action={duplicateFinanceTemplateAction.bind(null, t.id)}>
                 <SubmitButton className="btn-secondary">
                   Duplizieren
                 </SubmitButton>
-              </form>
+              </ActionForm>
               <DeleteConfirm
                 action={deleteFinanceTemplateAction.bind(null, t.id)} confirmName={t.name}
                 compact

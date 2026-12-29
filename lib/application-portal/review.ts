@@ -4,6 +4,7 @@
 // Interne Bearbeitung eingereichter Anträge (docs/ANTRAGSPORTAL_PLAN.md, Phasen 6–7):
 // genehmigte Beträge je Position, Antragsbescheid (Annahme/Ablehnung) und die
 // Voraussetzungen der Kartensperre.
+import { counted } from "@/lib/plural";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
@@ -136,7 +137,7 @@ export async function fillApprovedAmounts(user: User, cardId: number, overwrite:
     }
     if (changed) {
       await tx.update(cards).set({ updatedAt: new Date() }).where(eq(cards.id, card.id));
-      await tx.insert(cardActivity).values({ cardId, userId: user.id, type: "approved_amounts", detail: `Beantragte Beträge als genehmigt übernommen (${changed} Position(en))` });
+      await tx.insert(cardActivity).values({ cardId, userId: user.id, type: "approved_amounts", detail: `Beantragte Beträge als genehmigt übernommen (${counted(changed, "Position", "Positionen")})` });
     }
     return { changed };
   });

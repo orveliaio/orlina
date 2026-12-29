@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import { UsersRound } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { groups, resolutionRegisterAccess, users } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { ACCESS_LEVEL_OPTIONS } from "@/lib/access-level";
@@ -33,14 +35,14 @@ export default async function AdminRegisterPage({ params }: { params: Promise<{ 
       .leftJoin(groups, and(activeRows.groups, eq(groups.id, resolutionRegisterAccess.groupId)))
       .where(eq(resolutionRegisterAccess.registerId, register.id))
       .orderBy(asc(resolutionRegisterAccess.id)),
-    db.select({ id: users.id, username: users.username, name: users.name }).from(users).where(and(eq(users.isActive, true), eq(users.isSystem, false))).orderBy(asc(users.username)),
-    db.select({ id: groups.id, name: groups.name }).from(groups).where(activeRows.groups).orderBy(asc(groups.name)),
+    db.select({ id: users.id, username: users.username, name: users.name }).from(users).where(and(eq(users.isActive, true), eq(users.isSystem, false))).orderBy(asc(byText(users.username))),
+    db.select({ id: groups.id, name: groups.name }).from(groups).where(activeRows.groups).orderBy(asc(byText(groups.name))),
   ]);
   const visibleAccess = access.filter((row) => row.userId != null || row.groupName != null);
   const numbering = { prefix: register.numberPrefix, separator: register.numberSeparator, padding: register.numberPadding, code: register.numberCode, next: register.numberNext };
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-3xl">
       <PageHeader
         level="h2"
         title={register.name}
@@ -69,11 +71,11 @@ export default async function AdminRegisterPage({ params }: { params: Promise<{ 
                   {row.userId ? <><Avatar username={row.userName ?? "?"} src={row.avatarPath ? `/api/avatar/${row.userId}` : null} size={22} />{row.displayName || row.userName}</> : <><Icon icon={UsersRound} size={14} className="text-muted" />{row.groupName} (Gruppe)</>}
                 </span>
                 <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
-                  <form action={updateAccessAction.bind(null, register.id, row.id)} className="contents">
+                  <ActionForm action={updateAccessAction.bind(null, register.id, row.id)} className="contents">
                     <div className="col-span-2 min-w-0 sm:w-56"><Select name="accessLevel" key={`${row.id}-${row.accessLevel}`} ariaLabel={`Zugriff für ${row.userName ?? row.groupName ?? "Freigabe"}`} defaultValue={row.accessLevel} options={ACCESS_LEVEL_OPTIONS} /></div>
                     <SubmitButton className="btn-secondary w-full sm:w-auto">Speichern</SubmitButton>
-                  </form>
-                  <form action={removeAccessAction.bind(null, register.id, row.id)} className="contents"><SubmitButton className="btn-secondary w-full sm:w-auto">Entfernen</SubmitButton></form>
+                  </ActionForm>
+                  <ActionForm action={removeAccessAction.bind(null, register.id, row.id)} className="contents"><SubmitButton className="btn-secondary w-full sm:w-auto">Entfernen</SubmitButton></ActionForm>
                 </div>
               </div>
             ))}

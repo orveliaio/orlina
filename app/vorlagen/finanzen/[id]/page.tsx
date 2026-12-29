@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { parseDbId } from "@/lib/ids";
 import { BackLink } from "@/components/ui/BackLink";
 import { activeRows } from "@/lib/trash-visibility";
@@ -84,11 +85,11 @@ export default async function FinanceTemplateDetailPage({
                 addDavonAction={addFinanceTemplateItemAction.bind(null, tId, top.id, top.kind)}
               />
             ))}
-            <form action={addFinanceTemplateItemAction.bind(null, tId, null, kind)}>
+            <ActionForm action={addFinanceTemplateItemAction.bind(null, tId, null, kind)}>
               <SubmitButton className="btn-secondary">
                 + Haushaltstitel ({kind === "income" ? "Einnahme" : "Ausgabe"})
               </SubmitButton>
-            </form>
+            </ActionForm>
           </div>
         ))}
 

@@ -3,6 +3,7 @@
 
 "use client";
 
+import { actionErrorText } from "@/components/callAction";
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
@@ -102,11 +103,11 @@ function ReserveRow({
         setSaveStatus(dirty.current ? "pending" : "saved");
         router.refresh();
       }
-    } catch {
+    } catch (error) {
       failed = true;
       dirty.current = true;
       setSaveStatus("error");
-      setError("Speichern fehlgeschlagen. Deine Eingabe bleibt erhalten.");
+      setError(actionErrorText(error, "Speichern fehlgeschlagen. Deine Eingabe bleibt erhalten."));
     } finally {
       saving.current = false;
       if (dirty.current && !failed) void flush();
@@ -222,8 +223,8 @@ function AddReserveForm({ titles, saveAction }: { titles: ReserveTitle[]; saveAc
         setTitleId("");
         setAmount("");
         router.refresh();
-      } catch {
-        setError("Speichern fehlgeschlagen. Deine Eingabe bleibt erhalten.");
+      } catch (error) {
+        setError(actionErrorText(error, "Speichern fehlgeschlagen. Deine Eingabe bleibt erhalten."));
       }
     });
   };

@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { Client } from "pg";
 import { db, pool } from "../lib/db";
 import * as s from "../lib/db/schema";
@@ -21,6 +21,7 @@ import { amendmentGateTx, draftState, submitDraft } from "../lib/application-por
 import { currentVersion, draftFromVersion, versionItems } from "../lib/application-portal/versions";
 import { isDeadlock, withdrawalGate, withdrawApplication } from "../lib/application-portal/withdrawal";
 import { submitPublicWorkflow } from "../lib/public-workflow";
+import { restoreBoardCard } from "../lib/card-trash";
 import { moveToTrash } from "../lib/trash";
 import { withFormModule } from "./helpers/form-module";
 
@@ -132,6 +133,12 @@ test("portal submissions survive lost responses, parallel requests and closed fi
     // --- Dauerhaft scheiternde PDF-Aufträge halten neue nicht auf ----------------------
     const jobs = () => db.select().from(s.applicationPdfJobs).orderBy(asc(s.applicationPdfJobs.createdAt), asc(s.applicationPdfJobs.versionId));
     const [stuck, waiting] = await jobs();
+    // Der zweite Antrag liegt im Papierkorb: Sein Auftrag ruht bis zur Wiederherstellung.
+    await db.update(s.applicationPdfJobs).set({ lastAttemptAt: new Date() }).where(eq(s.applicationPdfJobs.versionId, stuck.versionId));
+    assert.equal(await retryApplicationPdfs(), 0);
+    assert.equal((await jobs())[1].attempts, 0, "a job of a trashed card rests");
+    const [trashed] = await db.select().from(s.trashEntries).where(and(eq(s.trashEntries.kind, "card"), eq(s.trashEntries.entityId, one.cardId), eq(s.trashEntries.state, "trashed")));
+    await restoreBoardCard(admin, boardId, trashed.id, "WIEDERHERSTELLEN");
     await db.update(s.applicationPdfJobs).set({ attempts: 9, lastAttemptAt: new Date(Date.now() - 3_600_000) }).where(eq(s.applicationPdfJobs.versionId, stuck.versionId));
     assert.equal(await retryApplicationPdfs(1), 0);
     const attempts = async () => (await jobs()).map((job) => [job.versionId, job.attempts]);

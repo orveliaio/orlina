@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { AutoSettingsLayout } from "@/components/ui/AutoSettingsLayout";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Icon } from "@/components/ui/Icon";
@@ -10,6 +11,7 @@ import { and as trashAnd } from "drizzle-orm";
 import { ACCESS_LEVEL_OPTIONS } from "@/lib/access-level";
 import { asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   accounts as accountsTable,
   boardStatuses,
@@ -64,7 +66,7 @@ export default async function FinanceSettingsPage({
     .from(financeBoardAccounts)
     .innerJoin(accountsTable, eq(accountsTable.id, financeBoardAccounts.accountId))
     .where(eq(financeBoardAccounts.financeBoardId, fbId))
-    .orderBy(accountsTable.name);
+    .orderBy(byText(accountsTable.name));
   const selectedAccountIds = new Set(selectedAccounts.map((a) => a.id));
   const availableAccounts = accounts.filter((a) => !selectedAccountIds.has(a.id));
 
@@ -77,19 +79,19 @@ export default async function FinanceSettingsPage({
       eq(accountsTable.id, financeBoardExpenseAccounts.accountId),
     )
     .where(eq(financeBoardExpenseAccounts.financeBoardId, fbId))
-    .orderBy(accountsTable.name);
+    .orderBy(byText(accountsTable.name));
   const expenseAccountIds = new Set(expenseAccounts.map((a) => a.id));
   // Auswählbar sind nur betroffene Konten, die noch nicht im Override stehen.
   const availableExpenseAccounts = selectedAccounts.filter(
     (a) => !expenseAccountIds.has(a.id),
   );
 
-  const allGroups = await db.select().from(groups).where(activeRows.groups).orderBy(groups.name);
+  const allGroups = await db.select().from(groups).where(activeRows.groups).orderBy(byText(groups.name));
   const activeUsers = await db
     .select({ id: users.id, username: users.username })
     .from(users)
     .where(eq(users.isActive, true))
-    .orderBy(users.username);
+    .orderBy(byText(users.username));
 
   // Quell-Boards: Owner-Live-Zugriff bestimmt, was rot markiert wird.
   const { accessible, inaccessible } = await resolveSourceBoards(fb);
@@ -172,17 +174,17 @@ export default async function FinanceSettingsPage({
               key={a.id}
               className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm"
             >
-              <span>{a.name}</span>
-              <form action={removeFinanceAccountAction.bind(null, fbId, a.id)}>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{a.name}</span>
+              <ActionForm action={removeFinanceAccountAction.bind(null, fbId, a.id)}>
                 <SubmitButton className="btn-secondary btn-sm">
                   Entfernen
                 </SubmitButton>
-              </form>
+              </ActionForm>
             </div>
           ))}
         </div>
         {availableAccounts.length > 0 && (
-          <form
+          <ActionForm
             action={addFinanceAccountAction.bind(null, fbId)}
             className="mt-3 flex flex-wrap items-end gap-2"
           >
@@ -201,12 +203,13 @@ export default async function FinanceSettingsPage({
               ]}
             />
             <SubmitButton className="btn-secondary">Hinzufügen</SubmitButton>
-          </form>
+          </ActionForm>
         )}
       </CollapsibleSection>
 
       {/* Konten für Ausgaben-Berechnung (Override) */}
-      {selectedAccounts.length > 0 && (
+      {/* Mit Kassenbuch zählen ausschließlich dessen Buchungen; die Auswahl hätte keine Wirkung. */}
+      {selectedAccounts.length > 0 && fb.cashbookId == null && (
         <CollapsibleSection group="Quellen" title="Konten für Ausgaben-Berechnung">
           <p className="mb-3 text-sm text-slate-500">
             Optional: schränkt die Berechnung von „Live-Ausgaben" und
@@ -225,19 +228,19 @@ export default async function FinanceSettingsPage({
                 key={a.id}
                 className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm"
               >
-                <span>{a.name}</span>
-                <form
+                <span className="min-w-0 [overflow-wrap:anywhere]">{a.name}</span>
+                <ActionForm
                   action={removeFinanceExpenseAccountAction.bind(null, fbId, a.id)}
                 >
                   <SubmitButton className="btn-secondary btn-sm">
                     Entfernen
                   </SubmitButton>
-                </form>
+                </ActionForm>
               </div>
             ))}
           </div>
           {availableExpenseAccounts.length > 0 && (
-            <form
+            <ActionForm
               action={addFinanceExpenseAccountAction.bind(null, fbId)}
               className="mt-3 flex flex-wrap items-end gap-2"
             >
@@ -256,7 +259,7 @@ export default async function FinanceSettingsPage({
                 ]}
               />
               <SubmitButton className="btn-secondary">Hinzufügen</SubmitButton>
-            </form>
+            </ActionForm>
           )}
         </CollapsibleSection>
       )}
@@ -286,11 +289,11 @@ export default async function FinanceSettingsPage({
                   {s.name}
                   {!s.ok && " — kein Zugriff des Eigentümers (Daten ausgeblendet)"}
                 </span>
-                <form action={removeFinanceSourceAction.bind(null, fbId, s.id)}>
+                <ActionForm action={removeFinanceSourceAction.bind(null, fbId, s.id)}>
                   <SubmitButton className="btn-secondary btn-sm">
                     Entfernen
                   </SubmitButton>
-                </form>
+                </ActionForm>
               </div>
               {s.ok && (<>
                 <SourceAccountForm id={fbId} boardId={s.id} accountId={sourceAccounts.find(row=>row.boardId===s.id)?.accountId??null} accounts={accounts}/>
@@ -333,7 +336,7 @@ export default async function FinanceSettingsPage({
         </div>
         <p className="mb-3 text-sm text-slate-500">Bei mehreren direkten oder Gruppenfreigaben gelten die höchsten Rechte. Eigentümer und Admins behalten volle Rechte.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <form
+          <ActionForm
             action={addFinanceAccessUserAction.bind(null, fbId)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
@@ -355,9 +358,9 @@ export default async function FinanceSettingsPage({
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
             <SubmitButton className="btn-primary">+</SubmitButton>
-          </form>
+          </ActionForm>
 
-          <form
+          <ActionForm
             action={addFinanceAccessGroupAction.bind(null, fbId)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
@@ -379,7 +382,7 @@ export default async function FinanceSettingsPage({
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
             <SubmitButton className="btn-primary">+</SubmitButton>
-          </form>
+          </ActionForm>
         </div>
 
         <div className="mt-4 space-y-2">
@@ -407,15 +410,15 @@ export default async function FinanceSettingsPage({
                   <><Icon icon={UsersRound} size={14} className="text-muted" /> {a.groupName} (Gruppe)</>
                 )}
               </span>
-              <form action={updateFinanceAccessLevelAction.bind(null, fbId, a.id)} className="flex flex-wrap items-center gap-2 max-sm:contents">
+              <ActionForm action={updateFinanceAccessLevelAction.bind(null, fbId, a.id)} className="flex flex-wrap items-center gap-2 max-sm:contents">
                 <div className="w-full sm:w-56"><Select name="accessLevel" key={`${a.id}-${a.accessLevel}`} ariaLabel={`Zugriff für ${a.username ?? a.groupName ?? "Freigabe"}`} defaultValue={a.accessLevel} options={ACCESS_LEVEL_OPTIONS} /></div>
                 <SubmitButton className="btn-secondary max-sm:flex-1">Speichern</SubmitButton>
-              </form>
-              <form action={removeFinanceAccessAction.bind(null, fbId, a.id)} className="max-sm:flex-1">
+              </ActionForm>
+              <ActionForm action={removeFinanceAccessAction.bind(null, fbId, a.id)} className="max-sm:flex-1">
                 <SubmitButton className="btn-secondary w-full">
                   Entfernen
                 </SubmitButton>
-              </form>
+              </ActionForm>
             </div>
           ))}
         </div>

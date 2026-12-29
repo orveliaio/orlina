@@ -11,6 +11,7 @@ import { AutoSettingsLayout } from "@/components/ui/AutoSettingsLayout";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { groups, roadmapAccess, users } from "@/lib/db/schema";
 import { requireRoadmap } from "@/lib/roadmaps/access";
 import { orNotFound } from "@/lib/roadmaps/page";
@@ -23,8 +24,8 @@ export default async function RoadmapSettingsPage({ params }: { params: Promise<
   const [grants, people, allGroups] = await Promise.all([
     db.select({ id: roadmapAccess.id, level: roadmapAccess.accessLevel, userId: roadmapAccess.userId, username: users.username, name: users.name, avatarPath: users.avatarPath, groupId: roadmapAccess.groupId, groupName: groups.name })
       .from(roadmapAccess).leftJoin(users, eq(users.id, roadmapAccess.userId)).leftJoin(groups, and(eq(groups.id, roadmapAccess.groupId), isNull(groups.deletedAt))).where(eq(roadmapAccess.roadmapId, roadmap.id)).orderBy(asc(roadmapAccess.id)),
-    db.select({ id: users.id, username: users.username, name: users.name }).from(users).where(and(eq(users.isActive, true), eq(users.isSystem, false))).orderBy(asc(users.username)),
-    db.select({ id: groups.id, name: groups.name }).from(groups).where(isNull(groups.deletedAt)).orderBy(asc(groups.name)),
+    db.select({ id: users.id, username: users.username, name: users.name }).from(users).where(and(eq(users.isActive, true), eq(users.isSystem, false))).orderBy(asc(byText(users.username))),
+    db.select({ id: groups.id, name: groups.name }).from(groups).where(isNull(groups.deletedAt)).orderBy(asc(byText(groups.name))),
   ]);
   const active = grants.filter((row) => row.userId != null || row.groupName != null);
   const rows = active.map((row) => ({ id: row.id, level: row.level, name: row.userId != null ? row.name || row.username || "?" : row.groupName!, avatarUrl: row.userId != null && row.avatarPath ? `/api/avatar/${row.userId}` : null, group: row.userId == null }));

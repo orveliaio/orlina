@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { clsx } from "clsx";
 
 /**
@@ -29,11 +29,25 @@ export function AutoTextarea({
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    // scrollHeight enthält den Rahmen nicht; ohne ihn fehlten unten zwei Pixel.
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
   }
 
-  // Beim ersten Render an den vorhandenen Inhalt anpassen.
-  useEffect(resize, []);
+  // Vor dem ersten Zeichnen anpassen, sonst springt die Seite beim Laden. Ändert sich die Breite
+  // (Gerät gedreht, Fenster verkleinert), bricht der Text anders um und braucht eine neue Höhe.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    resize();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      resize();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <textarea
@@ -42,7 +56,7 @@ export function AutoTextarea({
       defaultValue={defaultValue}
       placeholder={placeholder}
       className={clsx(
-        "input min-h-[2.5rem] resize-none overflow-hidden",
+        "input min-h-[2.5rem] resize-none overflow-hidden [field-sizing:content]",
         className,
       )}
       onInput={resize}

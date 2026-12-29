@@ -17,13 +17,19 @@ import { parseDbId } from "@/lib/ids";
 import { publicBaseUrl } from "@/lib/public-api";
 import { resolveApplicationCardId } from "@/lib/public-status";
 import { createDraft, createDraftFromCard, draftTokenFromInput, DraftError, loadDraft, replaceDraftStudentCard, saveDraft, submittedApplication } from "@/lib/application-portal/drafts";
-import { amendmentGateTx, draftState, submitDraft, SubmissionError, type SubmitInput } from "@/lib/application-portal/submission";
+import { amendmentGate, draftState, submitDraft, SubmissionError, type SubmitInput } from "@/lib/application-portal/submission";
 import { withdrawApplication, withdrawalGate, WithdrawalError } from "@/lib/application-portal/withdrawal";
 import { currentVersion, draftFromVersion, versionItems, versionPayload } from "@/lib/application-portal/versions";
+import { listPortalLocations } from "@/lib/application-portal/settings";
+import { logUnexpected } from "@/lib/reports/errors";
 import { stepIssues, type StepKey } from "@/lib/application-portal/model";
 
 type State = { error?: string; guard?: { ts: string; sig: string } };
-const message = (error: unknown, fallback: string) => error instanceof DraftError || error instanceof SubmissionError || error instanceof WithdrawalError ? error.message : fallback;
+const message = (error: unknown, fallback: string) => {
+  if (error instanceof DraftError || error instanceof SubmissionError || error instanceof WithdrawalError) return error.message;
+  logUnexpected("antragsportal", error);
+  return fallback;
+};
 
 /** Schritt 1: Studierendenausweis hochladen; erst danach entsteht der Entwurf. */
 export async function createDraftAction(_previous: State, form: FormData): Promise<State> {
@@ -94,7 +100,7 @@ export async function startAmendmentAction(statusToken: string): Promise<{ error
   const found = await portalCard(statusToken);
   if (!found) return { error: "Für diesen Antrag ist keine Änderung über das Antragsportal möglich." };
   const [board] = await db.select().from(boards).where(eq(boards.id, found.card.boardId));
-  const gate = await amendmentGateTx(db, found.card, board);
+  const gate = await amendmentGate(found.card, board);
   if (!gate.allowed) return { error: gate.reason };
   let token: string;
   try { token = await createDraftFromCard(found.card.id, "amendment", draftFromVersion(found.version, await versionItems(found.version.id)), versionPayload(found.version).locationId); }
@@ -109,6 +115,7 @@ export async function startReplacementAction(statusToken: string): Promise<{ err
   if (!found) return { error: "Für diesen Antrag ist das nicht möglich." };
   const gate = await withdrawalGate(found.card);
   if (!gate.allowed) return { error: gate.reason };
+  if (!(await listPortalLocations()).length) return { error: "Derzeit werden über das Antragsportal keine neuen Anträge angenommen." };
   let token: string;
   try { token = await createDraftFromCard(found.card.id, "replacement", draftFromVersion(found.version, await versionItems(found.version.id)), versionPayload(found.version).locationId); }
   catch (error) { return { error: message(error, "Der Entwurf konnte nicht angelegt werden.") }; }

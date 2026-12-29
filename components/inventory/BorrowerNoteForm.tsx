@@ -59,7 +59,7 @@ export function BorrowerNoteForm({
           </span>
         )}
         {state.error && (
-          <span className="text-sm text-red-600">{state.error}</span>
+          <span role="alert" className="text-sm text-red-600">{state.error}</span>
         )}
       </div>
     </form>

@@ -14,6 +14,8 @@ export function romanNumber(value: number): string {
   return result;
 }
 export type AgendaTopic = { id:number; parentId:number|null; position:number; state:string; section?:AgendaSection; isMiscellaneous?:boolean };
+/** Dauer für Uhrzeiten und Sitzungsende: Vertagte und zurückgezogene TOPs bleiben sichtbar, brauchen aber keine Zeit mehr. */
+export const agendaMinutes = (topic: { state: string; durationMinutes: number }) => ["deferred", "withdrawn"].includes(topic.state) ? 0 : topic.durationMinutes;
 /** Two-level order; opening and public share numbering, non-public restarts. Children inherit their parent's section. */
 export function agendaTopics<T extends AgendaTopic>(topics:T[], settings:AgendaSettings = {}): (T & {number:string; section:AgendaSection})[] {
   const active=(t:T)=>["scheduled","treated","deferred","withdrawn"].includes(t.state);

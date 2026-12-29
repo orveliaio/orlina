@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { CLOSED_BOARD_MESSAGE } from "@/lib/location-board-fields";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import {FEEDBACK_REQUIRED_CARD_FIELD_KEYS,CARD_FIELD_LABELS,type CardFieldKey} from "@/lib/constants";
@@ -8,6 +9,7 @@ import {ReceiptBrandingForm} from "@/components/admin/ReceiptBrandingForm";
 import {logoVersion} from "@/lib/receipt-branding";
 import { isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { requireAdmin } from "@/lib/auth";
 import { boardCardFields, boards, boardStatuses, feedbackAreas } from "@/lib/db/schema";
 import { FeedbackAreaEditor } from "@/components/admin/FeedbackAreaEditor";
@@ -31,16 +33,18 @@ export default async function UmfragenPage() {
     .select()
     .from(boards)
     .where(trashAnd(activeRows.boards, isNull(boards.inventoryBoardId)))
-    .orderBy(boards.name);
+    .orderBy(byText(boards.name));
   const allStatuses = await db
     .select()
     .from(boardStatuses).where(activeRows.boardStatuses)
     .orderBy(boardStatuses.position);
 
   const fieldRows=await db.select().from(boardCardFields);
-  const boardsWithStatuses = allBoards.map((b) => ({
+  // Boards gesperrter Haushaltsjahre nur noch zeigen, wenn ein Bereich bereits auf sie zeigt.
+  const boardsWithStatuses = allBoards.filter((b) => !b.closedAt || allAreas.some((area) => area.targetBoardId === b.id)).map((b) => ({
     id: b.id,
     name: b.name,
+    unsuitable: b.closedAt ? CLOSED_BOARD_MESSAGE : undefined,
     missingRequiredFields:FEEDBACK_REQUIRED_CARD_FIELD_KEYS.filter(key=>!fieldRows.some(field=>field.boardId===b.id&&field.fieldKey===key&&field.visible)).map(key=>CARD_FIELD_LABELS[key as CardFieldKey]),
     statuses: allStatuses
       .filter((s) => s.boardId === b.id)

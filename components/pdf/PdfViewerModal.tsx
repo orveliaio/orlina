@@ -91,7 +91,7 @@ export function PdfViewerModal({
 
   return (
     <div
-      className="fixed inset-0 z-modal flex animate-fade-in items-center justify-center bg-overlay p-0 sm:p-6"
+      className="fixed inset-0 z-modal !m-0 flex animate-fade-in items-center justify-center bg-overlay p-0 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) requestClose();
       }}

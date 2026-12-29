@@ -202,9 +202,8 @@ export default async function FinanceBoardPage({
       {inaccessible.length > 0 && (
         <p className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
           <Icon icon={TriangleAlert} size={14} className="mr-1 inline align-[-2px]" />Daten könnten fehlen: Der Eigentümer dieser Finanzübersicht hat
-          aktuell keinen Zugriff auf {inaccessible.length} verknüpfte(s)
-          Quell-Board(s) ({inaccessible.map((s) => s.name).join(", ")}). Diese
-          Karten werden nicht berücksichtigt.
+          aktuell keinen Zugriff auf {inaccessible.length === 1 ? "ein verknüpftes Quell-Board" : `${inaccessible.length} verknüpfte Quell-Boards`}. Deren Karten werden nicht berücksichtigt; die Namen
+          stehen in den Einstellungen.
         </p>
       )}
 

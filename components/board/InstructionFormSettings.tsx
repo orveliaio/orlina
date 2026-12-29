@@ -106,7 +106,7 @@ export function InstructionFormSettings({
         <SubmitButton className="btn-primary">
           Einstellungen speichern
         </SubmitButton>
-        {state.error && <p className="text-sm text-red-600">{state.error}</p>}
+        {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
         {state.success && (
           <p className="text-sm text-green-700">{state.success}</p>
         )}

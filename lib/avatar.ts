@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Orvelia
 
 import sharp from "sharp";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
+import { writeStoredFile } from "@/lib/attachments";
 
 export function avatarAbsPath(relPath: string): string {
   return join(env.UPLOAD_DIR, relPath);
@@ -30,9 +31,7 @@ export async function processAndSaveAvatar(
     .toBuffer();
 
   const rel = join("avatars", `${userId}-${randomUUID()}.webp`);
-  const abs = avatarAbsPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, out);
+  await writeStoredFile(rel, out);
   return rel;
 }
 

@@ -134,7 +134,7 @@ export async function resyncProfileAction(): Promise<{
       error: "SSO-Sitzung abgelaufen — bitte ab- und wieder anmelden.",
     };
   }
-  const res = await provisionUser(claims);
+  const res = await provisionUser(claims, { fullProfile: true });
   if (!res.ok) return { ok: false, error: "Aktualisierung fehlgeschlagen." };
   revalidatePath("/intern/konto");
   return { ok: true };

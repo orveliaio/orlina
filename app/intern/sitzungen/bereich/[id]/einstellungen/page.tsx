@@ -13,6 +13,7 @@ import { notFound } from "next/navigation";
 import { asc,eq,sql } from "drizzle-orm";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { meetingAreaAccess,users,groups,boardStatuses } from "@/lib/db/schema";
 import { getAccessibleBoards,canManageBoard } from "@/lib/authz";
 import { WordTemplateConfiguration } from "@/components/meetings/WordTemplateConfiguration";
@@ -37,8 +38,8 @@ export default async function AreaSettings({params}:{params:Promise<{id:string}>
   let wordInfo=null,wordError="";
   try{wordInfo=await wordTemplateSettings(user,id);}catch(error){wordError=error instanceof Error?error.message:"Die Wordvorlage ist nicht lesbar.";}
   const templates=await meetingTemplates(user);
-  const people=await db.select({id:users.id,name:users.username,avatarPath:users.avatarPath,selectable:sql<boolean>`${users.isActive} and not ${users.isSystem}`}).from(users).orderBy(asc(users.username));
-  const groupRows=await db.select().from(groups).where(activeRows.groups).orderBy(asc(groups.name));
+  const people=await db.select({id:users.id,name:users.username,avatarPath:users.avatarPath,selectable:sql<boolean>`${users.isActive} and not ${users.isSystem}`}).from(users).orderBy(asc(byText(users.username)));
+  const groupRows=await db.select().from(groups).where(activeRows.groups).orderBy(asc(byText(groups.name)));
   const grants=await db.select().from(meetingAreaAccess).where(eq(meetingAreaAccess.areaId,id));
   const financeBoards=[];
   for(const board of await getAccessibleBoards(user))if(board.inventoryBoardId==null&&await canManageBoard(user,board))financeBoards.push({fields:[...await getVisibleFieldKeys(board.id),...(board.isApplicationBoard?["planned_budget"]:[])],id:board.id,name:board.name,statuses:await db.select({id:boardStatuses.id,name:boardStatuses.name}).from(boardStatuses).where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId,board.id))).orderBy(asc(boardStatuses.position),asc(boardStatuses.id))});

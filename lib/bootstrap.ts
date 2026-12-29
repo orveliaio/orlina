@@ -4,6 +4,7 @@
 import { startTrashScheduler } from "@/lib/trash";
 import { startApplicationPortalScheduler } from "@/lib/application-portal/scheduler";
 import { startMcpCredentialSweeper } from "@/lib/mcp-oauth";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { sql } from "drizzle-orm";
@@ -72,6 +73,23 @@ function assertSecureSsoInProduction(): void {
   check("OIDC_INTERNAL_ISSUER", env.OIDC_INTERNAL_ISSUER);
 }
 
+/**
+ * Ohne Schreibrecht auf den Uploadordner scheitert jeder Upload, während sonst alles läuft. Das passiert
+ * leicht, wenn Docker den Ordner beim ersten Start selbst (als root) anlegt. Kein Abbruch: Lesen geht weiter.
+ */
+export async function checkUploadsWritable(folder = env.UPLOAD_DIR): Promise<boolean> {
+  const probe = join(folder, `.schreibtest-${process.pid}`);
+  try {
+    await mkdir(folder, { recursive: true });
+    await writeFile(probe, "");
+    await unlink(probe);
+    return true;
+  } catch (error) {
+    console.error(`[bootstrap] Der Uploadordner ist nicht beschreibbar (${(error as NodeJS.ErrnoException).code ?? "Fehler"}). Hochladen ist so nicht möglich. Bitte die Ordnerrechte prüfen (README, „Erststart“).`);
+    return false;
+  }
+}
+
 const DB_WAIT_MS = 120_000, DB_RETRY_MS = 2_000;
 const UNREACHABLE = new Set(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EPIPE",
   "57P03" /* cannot_connect_now: PostgreSQL startet noch */, "57P01", "08001", "08006"]);
@@ -130,6 +148,7 @@ export async function runStartupBootstrap(): Promise<void> {
 
   assertNoPlaceholderSecrets();
   assertSecureSsoInProduction();
+  await checkUploadsWritable();
   await waitForDatabase();
   await migrate(db, { migrationsFolder: join(process.cwd(), "drizzle") });
   // Realtime: NOTIFY-Trigger auf `cards` + Inventar sicherstellen (idempotent).

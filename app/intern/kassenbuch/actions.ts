@@ -45,12 +45,12 @@ export async function configCashbookAction(id: number, revision: number, config:
 export async function grantCashbookAction(id: number, kind: "user" | "group", subjectId: number, access: "read" | "write" | "remove") { const user = await requireUser(); if (!["user", "group"].includes(kind) || !["read", "write", "remove"].includes(access) || !Number.isSafeInteger(subjectId) || subjectId < 1)
     return { error: "Ungültige Freigabe." }; return run(() => saveCashbookGrant(user, id, kind, subjectId, access)); }
 export async function draftCashbookAction(bookId: number, id: number | null, revision: number, data: unknown, role: CashbookRole) { const user = await requireUser(); return run(() => saveCashbookDraft(user, bookId, id, revision, data, role)); }
-export async function transitionCashbookAction(id: number, revision: number, action: "submit" | "return" | "authorize" | "office" | "bookingDate" | "resolveFlag", options: {
+export async function transitionCashbookAction(id: number, revision: number, action: "submit" | "return" | "authorize" | "office" | "bookingDate" | "resolveFlag" | "takeOver", options: {
     secondSignerId?: number;
     comment?: string;
     date?: string;
     done?: boolean;
-}) { const user = await requireUser(); if (!["submit", "return", "authorize", "office", "bookingDate", "resolveFlag"].includes(action))
+}) { const user = await requireUser(); if (!["submit", "return", "authorize", "office", "bookingDate", "resolveFlag", "takeOver"].includes(action))
     return { error: "Ungültige Aktion." }; return run(() => transitionCashbook(user, id, revision, action, options)); }
 export async function correctCashbookAction(id: number, revision: number, data: unknown, reason: string, confirmation: string) { const user = await requireUser(); return run(() => correctCashbookEntry(user, id, revision, data, reason, confirmation)); }
 export async function generateCashbookAction(id: number, revision: number) { const user = await requireUser(); return run(async () => { await generateCashbookPdf(user, id, revision); }); }

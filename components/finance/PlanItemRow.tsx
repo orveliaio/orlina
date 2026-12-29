@@ -3,6 +3,7 @@
 
 "use client";
 
+import { actionErrorText } from "@/components/callAction";
 import { SaveState } from "@/components/ui/SaveState";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -97,11 +98,11 @@ export function PlanItemRow({
       }
       // Server berechnet den Ansatz des Titels (Summe der davon-Beträge) neu → Seite aktualisieren.
       if (!res?.error) router.refresh();
-    } catch {
+    } catch (error) {
       failed = true;
       dirty.current = true;
       setSaveStatus("error");
-      setError("Speichern fehlgeschlagen. Deine Eingabe bleibt erhalten.");
+      setError(actionErrorText(error, "Speichern fehlgeschlagen. Deine Eingabe bleibt erhalten."));
     } finally {
       saving.current = false;
       // Falls während des Speicherns weitere Änderungen kamen.

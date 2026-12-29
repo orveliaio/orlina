@@ -16,8 +16,10 @@ type Result =
  * Just-in-time-Provisioning: SSO-Identität auf lokales Konto abbilden.
  * Verknüpfung zuerst per stabiler `sub`, sonst per Benutzername (Bestandskonten),
  * sonst neu anlegen. Name & Profilbild werden aus den Claims synchronisiert.
+ * `fullProfile`: Die Claims stammen vom UserInfo-Endpoint. Nur dann bedeutet ein fehlendes Bild, dass
+ * es im SSO entfernt wurde; im ID-Token lassen es viele Provider einfach weg.
  */
-export async function provisionUser(claims: Claims): Promise<Result> {
+export async function provisionUser(claims: Claims, { fullProfile = false } = {}): Promise<Result> {
   const sub = claims.sub;
   const username = (claims.preferred_username || "").trim() || sub;
   const name = (claims.name || "").trim() || username;
@@ -114,6 +116,9 @@ export async function provisionUser(claims: Claims): Promise<Result> {
         /* Bildverarbeitung fehlgeschlagen — ignorieren */
       }
     }
+  } else if (fullProfile && user.avatarPath) {
+    await deleteAvatarFile(user.avatarPath);
+    patch.avatarPath = null;
   }
 
   if (Object.keys(patch).length) {

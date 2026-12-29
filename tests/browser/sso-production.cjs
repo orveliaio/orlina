@@ -22,7 +22,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   const [admin,target,revoked]=people;for(const u of [admin,target])identities.set('token:'+u.sub,u.sub);
   const seal=(u,extra={})=>sealData({userId:u.id,sessionVersion:0,refreshToken:'token:'+u.sub,...extra},{password:process.env.AUTH_SECRET});
   const targetCookie=await seal(target);const call=(cookie,path='/api/board/0/stream')=>fetch(base+path,{headers:{cookie:'orlina_session='+cookie},redirect:'manual'});
-  assert.equal((await call(targetCookie)).status,403);assert.equal((await call(targetCookie)).status,403);assert.equal(checks,1,'successful checks are cached across requests');
+  assert.equal((await call(targetCookie)).status,404);assert.equal((await call(targetCookie)).status,404);assert.equal(checks,1,'successful checks are cached across requests');
   assert.equal((await call(await seal(revoked))).status,401);
   offline=true;assert.equal((await call(await seal(target,{refreshToken:'uncached-outage-token'}))).status,401);offline=false;
   board=(await q("insert into boards(name,owner_id) values ('SSO stream fixture',$1) returning id",[target.id])).rows[0].id;
@@ -35,7 +35,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await q("select pg_notify('card_change',$1)",[JSON.stringify({boardId:board,token:'synthetic-card-token'})]);
   const closed=(async()=>{let content='';while(true){const value=await reader.read();if(value.done)return content;content+=new TextDecoder().decode(value.value);}})();let timeout;
   try{const content=await Promise.race([closed,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('protected SSE did not close after local deactivation')),5000);})]);assert.ok(!content.includes('data: change'));}finally{clearTimeout(timeout);abort.abort();}
-  await card.getByRole('button',{name:'Reaktivieren',exact:true}).click();await page.getByPlaceholder('REAKTIVIEREN eingeben').fill('REAKTIVIEREN');await page.getByRole('button',{name:'Nutzer reaktivieren',exact:true}).click();await card.getByRole('button',{name:'Deaktivieren',exact:true}).waitFor();assert.equal((await call(targetCookie)).status,401);assert.equal((await call(await seal(target,{sessionVersion:2}))).status,403);
+  await card.getByRole('button',{name:'Reaktivieren',exact:true}).click();await page.getByPlaceholder('REAKTIVIEREN eingeben').fill('REAKTIVIEREN');await page.getByRole('button',{name:'Nutzer reaktivieren',exact:true}).click();await card.getByRole('button',{name:'Deaktivieren',exact:true}).waitFor();assert.equal((await call(targetCookie)).status,401);assert.equal((await call(await seal(target,{sessionVersion:2}))).status,404);
   const own=page.locator('.card').filter({has:page.getByText(admin.username,{exact:true})});assert.equal(await own.getByRole('button',{name:'Deaktivieren',exact:true}).count(),0);
   console.log(JSON.stringify({passed:true,localDeactivation:true,reactivationRequiresNewLogin:true,ssoRejectsInactive:true,ssoOutageFailsClosed:true,protectedStreamClosed:true,introspectionChecks:checks}));
  }finally{

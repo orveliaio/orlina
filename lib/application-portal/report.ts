@@ -13,17 +13,24 @@ const day = (value: string) => value ? value.split("-").reverse().join(".") : "�
 export async function portalCoverRows(card: Pick<Card, "id" | "number" | "title" | "lockedAt" | "applicationDecision" | "decidedAt" | "withdrawnAt">): Promise<[string, string][] | null> {
   const version = await currentVersion(card.id);
   if (!version) return null;
-  const payload = versionPayload(version), totals = itemTotals(await versionItems(version.id));
+  const payload = versionPayload(version), items = await versionItems(version.id), totals = itemTotals(items);
   const decision = card.applicationDecision === "approved" ? "Angenommen" : card.applicationDecision === "rejected" ? "Abgelehnt" : "Noch nicht entschieden";
+  // Solange Positionen offen sind, wäre die Summe („genehmigt 0,00 €“) als Entscheidung zu lesen.
+  const amounts = (annex?: "A" | "B") => {
+    const group = items.filter((item) => !annex || item.annex === annex), open = group.filter((item) => item.approvedCents == null).length;
+    const { requested, approved } = annex ? totals[annex === "A" ? "a" : "b"] : totals.total;
+    const pending = open > 0 && card.applicationDecision !== "rejected";
+    return `beantragt ${formatCents(requested)}, ${!pending ? `genehmigt ${formatCents(approved)}` : open === group.length ? "Genehmigung noch offen" : `bisher genehmigt ${formatCents(approved)} (${open} von ${group.length} Positionen noch offen)`}`;
+  };
   return [
     ["Antragsnummer", card.number ?? "Ohne Antragsnummer"],
     ["Fassung", `${version.version} vom ${version.submittedAt.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}`],
     ["Titel", card.title],
     ["Antragsteller/in", payload.applicant.name],
     ["Antragsgegenstand", [payload.event.title, payload.event.date && day(payload.event.date), payload.event.place, payload.event.participants && `${payload.event.participants} Personen erwartet`].filter(Boolean).join(", ")],
-    ["Anlage A (Rechnung)", `beantragt ${formatCents(totals.a.requested)}, genehmigt ${formatCents(totals.a.approved)}`],
-    ["Anlage B (Quittung)", `beantragt ${formatCents(totals.b.requested)}, genehmigt ${formatCents(totals.b.approved)}`],
-    ["Gesamt", `beantragt ${formatCents(totals.total.requested)}, genehmigt ${formatCents(totals.total.approved)}`],
+    ["Anlage A (Rechnung)", amounts("A")],
+    ["Anlage B (Quittung)", amounts("B")],
+    ["Gesamt", amounts()],
     ["Entscheidung", card.withdrawnAt ? "Zurückgezogen" : `${decision}${card.decidedAt ? ` (${card.decidedAt.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })})` : ""}${card.applicationDecision && !card.lockedAt ? " – Bescheid: Entwurf, noch nicht freigegeben" : ""}`],
   ];
 }

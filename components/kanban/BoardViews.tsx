@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, horizontalListSortingStrategy, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { actionErrorText } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { CARD_FIELD_LABELS, type CardFieldKey } from "@/lib/constants";
 import { todayInBerlin } from "@/lib/dates";
@@ -18,14 +19,17 @@ import type { KanbanCard } from "./KanbanBoard";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, GripVertical } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { DensityToggle, useDensity } from "@/components/ui/Density";
+import { usePersonalViewGuard } from "@/components/ui/personal-view";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import type { BoardView } from "./board-view-cookie";
 
 type Status = { id: number; name: string };
 const tableFields = new Set(["number", "applicant", "submitter_email", "assignee", "priority", "deadline", "meeting", "event_date", "budget_title", "account", "requested_amount", "approved_amount", "actual_amount", "instruction_date", "transfer_date", "decision_ref"]);
+/** So speichert `saveLayout` eine Ansicht ohne persönliche Anpassungen. */
+const STANDARD_LAYOUT = JSON.stringify({ collapsed: [], hidden: [], columnOrder: [], hiddenGroups: [] });
 const dateLabel = (date: string) => date.split("-").reverse().join(".");
 
-export function BoardViews({ view, cards, statuses, visible, priorities, preferenceKey, onMove, resultFocusKey, canEdit = true, officeMoveRules }: {
+export function BoardViews({ view, cards, statuses, visible, priorities, preferenceKey, onMove, resultFocusKey, canEdit = true, officeMoveRules, closedStatusIds = [] }: {
   view: Exclude<BoardView, "kanban">;
   cards: KanbanCard[];
   statuses: Status[];
@@ -35,6 +39,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
   resultFocusKey: string;
   canEdit?: boolean;
   officeMoveRules?: OfficeMoveRules | null;
+  closedStatusIds?: number[];
   onMove: (cardId: number, statusId: number) => Promise<void>;
 }) {
   const [density, setDensity] = useDensity(`${preferenceKey ?? "orlina:board"}:density`);
@@ -55,11 +60,9 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
   const [dateField, setDateField] = useState("deadline");
   const [month, setMonth] = useState(() => todayInBerlin().slice(0, 7));
   const [agenda, setAgenda] = useState(false);
-  // Gruppen, Spalten und Zeilenhöhe liegen nur im Browser. Bis sie gelesen sind,
-  // bleibt der Bereich unsichtbar, statt nach dem Laden umzuspringen.
-  const [ready, setReady] = useState(false);
+  // Gruppen, Spalten und Zeilenhöhe liegen nur im Browser.
+  const viewGuard = usePersonalViewGuard(preferenceKey ? [[`${preferenceKey}:layout`, STANDARD_LAYOUT], [`${preferenceKey}:density`, "comfortable"]] : []);
   useLayoutEffect(() => {
-    setReady(true);
     setCollapsed([]); setHidden([]); setColumnOrder([]); setHiddenGroups([]);
     try {
       const saved = JSON.parse(preferenceKey ? localStorage.getItem(`${preferenceKey}:layout`) ?? "{}" : "{}");
@@ -119,6 +122,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
       default: return card.fields?.[key] ?? null;
     }
   }
+  const isOverdue = (card: KanbanCard) => !!card.deadline && card.deadline < todayInBerlin() && !closedStatusIds.includes(card.statusId);
   function display(card: KanbanCard, key: string) {
     const v = value(card, key);
     if (v == null || v === "") return "—";
@@ -140,7 +144,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
         if (Number(next) === card.statusId) return;
         setPending(true); setError("");
         try { await onMove(card.id, Number(next)); }
-        catch { setError("Der Status konnte nicht gespeichert werden. Bitte erneut versuchen."); }
+        catch (error) { setError(actionErrorText(error, "Der Status konnte nicht gespeichert werden. Bitte erneut versuchen.")); }
         finally { setPending(false); }
       }} />;
   }
@@ -174,7 +178,8 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
       {title(card)}<div className="mt-0.5 text-muted">{value(card, "status")}</div>
     </div>;
   }
-  return <div aria-busy={pending} className={ready ? undefined : "invisible"}>
+  return <div aria-busy={pending} data-personal-view>
+    {viewGuard}
     {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
     {view === "list" && <>
       <details className="mb-3 rounded-lg border border-subtle bg-surface px-3 py-2.5">
@@ -203,7 +208,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 {visible.includes("number") && card.number && <span className="mr-2 tabular-nums text-xs text-muted">{card.number}</span>}{title(card)}
                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">{["applicant", "submitter_email", "assignee", "priority", "deadline", "meeting"].filter(k => visible.includes(k) && value(card, k)).map(k =>
-                  <span key={k} className={k === "deadline" && card.deadline! < todayInBerlin() ? "font-medium text-danger-700" : ""}>{CARD_FIELD_LABELS[k as CardFieldKey]}: {display(card, k)}</span>)}</div>
+                  <span key={k} className={k === "deadline" && isOverdue(card) ? "font-medium text-danger-700" : ""}>{CARD_FIELD_LABELS[k as CardFieldKey]}: {display(card, k)}</span>)}</div>
               </div><div className="w-full sm:w-52">{statusSelect(card)}</div>
             </li>)}</ul>}
           </div>
@@ -244,7 +249,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
           if (bv == null || bv === "") return -1;
           return (typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv), "de", { numeric: true })) * (descending ? -1 : 1);
         }).map(card => <tr key={card.id} className={card.pendingLock?"bg-danger-50 outline outline-1 -outline-offset-1 outline-danger-200":"transition-colors duration-fast hover:bg-surface-hover"}>
-          {tableColumns.map(key => key === "title" ? <td key={key} className={`min-w-52 px-4 ${density === "compact" ? "py-1.5" : "py-3"}`}>{title(card)}</td> : key === "status" ? <td key={key} className={`min-w-56 px-4 ${density === "compact" ? "py-1" : "py-2"}`}>{statusSelect(card)}</td> : <td key={key} className={`whitespace-nowrap px-4 ${density === "compact" ? "py-1.5" : "py-3"} tabular-nums ${key === "deadline" && card.deadline && card.deadline < todayInBerlin() ? "font-medium text-danger-700" : "text-primary"}`}><div className="w-max max-w-xs whitespace-normal">{display(card, key)}</div></td>)}
+          {tableColumns.map(key => key === "title" ? <td key={key} className={`min-w-52 px-4 ${density === "compact" ? "py-1.5" : "py-3"}`}>{title(card)}</td> : key === "status" ? <td key={key} className={`min-w-56 px-4 ${density === "compact" ? "py-1" : "py-2"}`}>{statusSelect(card)}</td> : <td key={key} className={`whitespace-nowrap px-4 ${density === "compact" ? "py-1.5" : "py-3"} tabular-nums ${key === "deadline" && isOverdue(card) ? "font-medium text-danger-700" : "text-primary"}`}><div className="w-max max-w-xs whitespace-normal">{display(card, key)}</div></td>)}
         </tr>)}</tbody>
       </table>{cards.length === 0 && empty}</div>
       </DndContext>

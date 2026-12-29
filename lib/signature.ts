@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Orvelia
 
 import sharp from "sharp";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile, unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
+import { writeStoredFile } from "@/lib/attachments";
 
 export function signatureAbsPath(relPath: string): string {
   return join(env.UPLOAD_DIR, relPath);
@@ -34,9 +35,7 @@ export async function processAndSaveSignature(
     .toBuffer();
 
   const rel = join("signatures", `${userId}-${randomUUID()}.png`);
-  const abs = signatureAbsPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, out);
+  await writeStoredFile(rel, out);
   return rel;
 }
 

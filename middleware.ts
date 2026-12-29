@@ -4,6 +4,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { configuredCorsOrigins, planCors } from "@/lib/cors";
 import { planResolutionHostRedirect } from "@/lib/resolutions/hosts";
+import { PATH_HEADER } from "@/lib/auth/next-path";
+
+const INTERNAL_PAGES = /^\/(?:intern|finanzen|admin|vorlagen|archiv)(?:\/|$)/;
 
 /**
  * Optionale CORS-Header für `/api/public/v1` und `/api/v1` (siehe
@@ -13,12 +16,22 @@ import { planResolutionHostRedirect } from "@/lib/resolutions/hosts";
  * Für öffentliche Seiten: optionale Domain des Beschlussregisters
  * (`RESOLUTIONS_BASE_URL`, siehe `lib/resolutions/hosts.ts`). Ohne Wert keine
  * Umleitung.
+ *
+ * Für interne Seiten: gibt den aufgerufenen Pfad weiter, damit die Anmeldung
+ * dorthin zurückführt (`requireUser`). Vergibt keinerlei Rechte.
  */
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   if (!pathname.startsWith("/api/")) {
     // Nur Seitenaufrufe umleiten; Server Actions (POST) laufen unverändert.
     if (req.method !== "GET" && req.method !== "HEAD") return NextResponse.next();
+    if (INTERNAL_PAGES.test(pathname)) {
+      const query = new URLSearchParams(search);
+      query.delete("_rsc");
+      const headers = new Headers(req.headers);
+      headers.set(PATH_HEADER, `${pathname}${query.size ? `?${query}` : ""}`);
+      return NextResponse.next({ request: { headers } });
+    }
     const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
     const target = planResolutionHostRedirect(host, pathname, search);
     // Location direkt setzen: NextResponse.redirect normalisiert „localhost“-Ziele auf den
@@ -58,6 +71,11 @@ export const config = {
     { source: "/inventar/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
     { source: "/antragssiegel/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
     { source: "/beschlussregister/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/intern/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/finanzen/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/admin/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/vorlagen/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/archiv/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
   ],
   // Node statt Edge: CORS_ALLOWED_ORIGINS und RESOLUTIONS_BASE_URL werden zur
   // Laufzeit aus der Umgebung des Containers gelesen und nicht beim Build eingebacken.

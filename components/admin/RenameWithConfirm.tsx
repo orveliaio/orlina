@@ -7,6 +7,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { callAction } from "@/components/callAction";
 import { Modal } from "@/components/Modal";
+import { useServerValue } from "@/components/useServerValue";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 
 type State = { error?: string; success?: string };
@@ -28,7 +29,7 @@ export function RenameWithConfirm({
   inputClassName?: string;
 }) {
   const router = useRouter();
-  const [name, setName] = useState(currentName);
+  const [name, setName] = useServerValue(currentName);
   const [open, setOpen] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -86,7 +87,7 @@ export function RenameWithConfirm({
         <p className="text-sm text-slate-600">
           „{currentName}" in „{trimmed}" umbenennen?
         </p>
-        {modalError && <p className="mt-3 text-sm text-red-600">{modalError}</p>}
+        {modalError && <p role="alert" className="mt-3 text-sm text-red-600">{modalError}</p>}
         <ConfirmFooter>
           <button
             type="button"

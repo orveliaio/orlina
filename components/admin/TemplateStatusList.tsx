@@ -14,7 +14,7 @@ import {
   arrayMove,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { ACTION_FAILED } from "@/components/callAction";
+import { actionErrorText } from "@/components/callAction";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import { TemplateStatusRow } from "./TemplateStatusRow";
 import { reorderTemplateStatusesAction } from "@/app/vorlagen/boards/actions";
@@ -53,9 +53,9 @@ export function TemplateStatusList({
         templateId,
         next.map((s) => s.id),
       );
-    } catch {
+    } catch (error) {
       setItems(items);
-      setError(ACTION_FAILED);
+      setError(actionErrorText(error));
     }
   }
 

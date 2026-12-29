@@ -3,9 +3,9 @@
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
-import {and,eq,isNull,sql} from "drizzle-orm";
+import {and,eq,inArray,isNull,ne,sql} from "drizzle-orm";
 import {db} from "@/lib/db";
-import {boards,boardStatuses,boardCardFields,cards,cardActivity,meetingAreas,meetingTopics,cardMeetingLinks,type User} from "@/lib/db/schema";
+import {boards,boardStatuses,boardCardFields,cards,cardActivity,meetingAreas,meetings,meetingTopics,cardMeetingLinks,type User} from "@/lib/db/schema";
 import {canAccessBoard} from "@/lib/authz";
 import {MeetingError} from "./access";
 import {berlinInputDate} from "./validation";
@@ -15,24 +15,48 @@ import {archiveAfterCommit} from "@/lib/archive";
 type Tx=Parameters<Parameters<typeof db.transaction>[0]>[0];
 export const WITHDRAWN_PLAN_ERROR="Dieser Antrag wurde zurückgezogen und kann nicht mehr eingeplant werden.";
 export type FinancialMove={cardId:number;targetId:number;moved:boolean};
+/** Offene Sitzungen, in denen der Antrag außer in `meetingId` noch vorgeschlagen oder eingeplant ist. */
+const otherFinanceMeetings=(tx:Tx,cardId:number,meetingId:number)=>tx.selectDistinct({id:meetings.id,areaId:meetings.areaId}).from(meetingTopics).innerJoin(meetings,and(activeRows.meetings,eq(meetings.id,meetingTopics.meetingId)))
+ .where(and(activeRows.meetingTopics,eq(meetingTopics.financeCardId,cardId),eq(meetingTopics.transferred,false),inArray(meetingTopics.state,["proposed","scheduled"]),ne(meetings.id,meetingId),ne(meetings.state,"closed")));
+/**
+ * Vor `touchMeeting` aufrufen, wenn ein Finanzantrag eingeplant wird: sperrt neben der Zielsitzung auch die
+ * Sitzungen, aus denen er dabei herausfällt, erst alle Bereiche, dann alle Sitzungen aufsteigend. `further` sind
+ * weitere Sitzungen, die derselbe Vorgang ändert.
+ */
+export async function lockFinanceMeetings(tx:Tx,cardId:number,meeting:{id:number;areaId:number},further:{id:number;areaId:number}[]=[]){
+ const affected=[...new Map([...await otherFinanceMeetings(tx,cardId,meeting.id),...further,meeting].map(row=>[row.id,row])).values()];
+ for(const areaId of [...new Set(affected.map(row=>row.areaId))].sort((a,b)=>a-b))await tx.select({id:meetingAreas.id}).from(meetingAreas).where(eq(meetingAreas.id,areaId)).for("share");
+ for(const id of affected.map(row=>row.id).sort((a,b)=>a-b))await tx.select({id:meetings.id}).from(meetings).where(eq(meetings.id,id)).for("update");
+}
+/** Ein Antrag steht nur auf einer offenen Tagesordnung: Wer ihn neu einplant, zieht ihn aus den anderen zurück. */
+export async function withdrawOtherFinanceTopics(tx:Tx,cardId:number,meetingId:number){
+ const others=await otherFinanceMeetings(tx,cardId,meetingId);
+ if(!others.length)return;
+ const ids=others.map(row=>row.id);
+ await tx.update(meetingTopics).set({state:"withdrawn"}).where(and(activeRows.meetingTopics,eq(meetingTopics.financeCardId,cardId),eq(meetingTopics.transferred,false),inArray(meetingTopics.state,["proposed","scheduled"]),inArray(meetingTopics.meetingId,ids)));
+ await tx.update(meetings).set({revision:sql`${meetings.revision}+1`}).where(inArray(meetings.id,ids));
+}
 /** Existing financial occurrences use the same card side effects when planned again. */
 export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meeting:{id?:number;areaId:number;startsAt:Date|null},parentId?:number|null):Promise<FinancialMove>{
  if(parentId!=null){const [parent]=await tx.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.id,parentId)));if(!parent?.isFinanceTopic||parent.transferred||!["scheduled","treated"].includes(parent.state))throw new MeetingError("Bitte zuerst den Finanzanträge-Haupt-TOP einplanen.");}
  if(!meeting.startsAt)throw new MeetingError("Bitte zuerst das Sitzungsdatum festlegen.");
  const [area]=await tx.select().from(meetingAreas).where(eq(meetingAreas.id,meeting.areaId)).for("share");
- const [board]=area?.financeBoardId==null?[]:await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id,area.financeBoardId))).for("share");
- if(!board||board.inventoryBoardId!=null||!await canAccessBoard(user,board,"write"))throw new MeetingError("Zum Einplanen ist Schreibzugriff auf das verknüpfte Antragsboard erforderlich.");
- const [target]=area.financeTargetStatusId==null?[]:await tx.select().from(boardStatuses).where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,area.financeTargetStatusId),eq(boardStatuses.boardId,board.id)))).for("share");
- if(!target)throw new MeetingError("Bitte in den Bereichseinstellungen eine gültige Zielspalte hinterlegen.");
- const [card]=await tx.select().from(cards).where(trashAnd(activeRows.cards, and(eq(cards.id,cardId),eq(cards.boardId,board.id),isNull(cards.archivedAt)))).for("update");
- if(!card)throw new MeetingError("Die Finanzantragskarte ist nicht mehr im verknüpften Board verfügbar.");
+ // Über die Sitzungsauswahl der Karte entstehen Finanz-TOPs auch in Bereichen mit einem anderen oder ohne
+ // Antragsboard. Maßgeblich ist deshalb das Board der Karte; nur das Board des Bereichs hat eine Zielspalte.
+ const [source]=await tx.select({boardId:cards.boardId}).from(cards).where(and(activeRows.cards,eq(cards.id,cardId)));
+ const [board]=source==null?[]:await tx.select().from(boards).where(and(activeRows.boards,eq(boards.id,source.boardId))).for("share");
+ if(!board||board.inventoryBoardId!=null||!await canAccessBoard(user,board,"write"))throw new MeetingError("Zum Einplanen ist Schreibzugriff auf das Antragsboard der Karte erforderlich.");
+ const [target]=area?.financeBoardId!==board.id||area.financeTargetStatusId==null?[]:await tx.select().from(boardStatuses).where(and(activeRows.boardStatuses,eq(boardStatuses.id,area.financeTargetStatusId),eq(boardStatuses.boardId,board.id))).for("share");
+ const [card]=await tx.select().from(cards).where(and(activeRows.cards,eq(cards.id,cardId),eq(cards.boardId,board.id),isNull(cards.archivedAt))).for("update");
+ if(!card)throw new MeetingError("Die Finanzantragskarte ist nicht mehr auf ihrem Antragsboard verfügbar.");
  if(card.withdrawnAt)throw new MeetingError(WITHDRAWN_PLAN_ERROR);
- const moved=card.statusId!==target.id;
+ const moved=target!=null&&card.statusId!==target.id;
  const [last]=moved?await tx.select({position:sql<number>`coalesce(max(${cards.position}),-1)+1`}).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId,board.id),eq(cards.statusId,target.id),isNull(cards.archivedAt)))):[];
  const [field]=await tx.select({visible:boardCardFields.visible}).from(boardCardFields).where(and(eq(boardCardFields.boardId,board.id),eq(boardCardFields.fieldKey,"meeting")));
  await tx.update(cards).set({...(moved?{statusId:target.id,position:last.position,...(card.lockedAt?{}:{resubmittedAt:null}),doneSince:doneSinceForStatus(effectiveDoneStatusId(board),target.id,card.doneSince)}:{}),...(!card.lockedAt&&field?.visible?{meeting:berlinInputDate(meeting.startsAt).slice(0,10)}:{}),updatedAt:new Date()}).where(eq(cards.id,card.id));
  if(moved){const [source]=await tx.select({name:boardStatuses.name}).from(boardStatuses).where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.id,card.statusId)));await tx.insert(cardActivity).values({cardId:card.id,userId:user.id,type:"status",detail:`${source?.name??"?"} → ${target.name} (Sitzungsplanung)`});}
  if(meeting.id!=null)await tx.insert(cardMeetingLinks).values({cardId:card.id,meetingId:meeting.id,updatedBy:user.id}).onConflictDoUpdate({target:cardMeetingLinks.cardId,set:{meetingId:meeting.id,updatedBy:user.id,revision:sql`${cardMeetingLinks.revision}+1`}});
- return {cardId:card.id,targetId:target.id,moved};
+ if(meeting.id!=null)await withdrawOtherFinanceTopics(tx,card.id,meeting.id);
+ return {cardId:card.id,targetId:target?.id??card.statusId,moved};
 }
 export async function finishFinancialMove(move:FinancialMove|undefined){if(move?.moved){await applyStatusTriggerAssignments(move.cardId,move.targetId);await archiveAfterCommit(move.cardId);}if(move){const {syncCardCashbookDocuments}=await import("@/lib/cashbook/documents");await syncCardCashbookDocuments(move.cardId);}}

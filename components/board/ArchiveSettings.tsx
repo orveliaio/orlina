@@ -19,6 +19,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { callAction } from "@/components/callAction";
+import { unordered, useServerValue } from "@/components/useServerValue";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import {
   setArchiveConfigAction,
@@ -38,6 +39,7 @@ const ALL_KEYS = ARCHIVE_FOLDER_FIELDS.map((f) => f.key as string);
 export function ArchiveSettings({
   boardId,
   config,
+  revision,
 }: {
   boardId: number;
   config: {
@@ -49,15 +51,16 @@ export function ArchiveSettings({
     folderFields: string[];
     folderSeparator: string;
   };
+  revision: string;
 }) {
   // Imperativer Action-Aufruf (kein <form action>), damit React 19 das Formular
   // nach dem Speichern nicht zurücksetzt — sonst entkoppeln sich die
   // kontrollierten Ordnernamen-Haken kurz (Flackern). Muster wie BoardNumberingForm.
-  const [archiveEnabled, setArchiveEnabled] = useState(config.enabled);
-  const [ncUrl, setNcUrl] = useState(config.ncUrl ?? "");
-  const [ncUsername, setNcUsername] = useState(config.ncUsername ?? "");
+  const [archiveEnabled, setArchiveEnabled] = useServerValue(config.enabled);
+  const [ncUrl, setNcUrl] = useServerValue(config.ncUrl ?? "");
+  const [ncUsername, setNcUsername] = useServerValue(config.ncUsername ?? "");
   const [ncPassword, setNcPassword] = useState("");
-  const [targetFolder, setTargetFolder] = useState(config.targetFolder ?? "");
+  const [targetFolder, setTargetFolder] = useServerValue(config.targetFolder ?? "");
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<State>({});
 
@@ -70,13 +73,13 @@ export function ArchiveSettings({
   // Reihenfolge ALLER Felder: gewählte (in gespeicherter Reihenfolge) zuerst,
   // danach die übrigen. Auswahl separat als Set.
   const initialEnabled = config.folderFields.filter((k) => ALL_KEYS.includes(k));
-  const [order, setOrder] = useState<string[]>([
+  const [order, setOrder] = useServerValue<string[]>([
     ...initialEnabled,
     ...ALL_KEYS.filter((k) => !initialEnabled.includes(k)),
   ]);
-  const [enabled, setEnabled] = useState<Set<string>>(new Set(initialEnabled));
+  const [enabled, setEnabled] = useServerValue<Set<string>>(new Set(initialEnabled), unordered);
   // Leeres Feld = Leerzeichen → gespeichertes " " als leeres Feld anzeigen.
-  const [sep, setSep] = useState(
+  const [sep, setSep] = useServerValue(
     config.folderSeparator === " " ? "" : config.folderSeparator,
   );
 
@@ -94,7 +97,8 @@ export function ArchiveSettings({
   const enabledOrdered = order.filter((k) => enabled.has(k));
   const folderFieldsValue = enabledOrdered.join(",");
   const values = JSON.stringify([archiveEnabled, ncUrl, ncUsername, ncPassword, targetFolder, folderFieldsValue, sep]);
-  const [saved, setSaved] = useState(values);
+  const stored = JSON.stringify([config.enabled, config.ncUrl ?? "", config.ncUsername ?? "", "", config.targetFolder ?? "", initialEnabled.join(","), config.folderSeparator === " " ? "" : config.folderSeparator]);
+  const [saved, setSaved] = useState(stored);
   const effSep = sep === "" ? " " : sep;
   const preview =
     enabledOrdered.map((k) => FIELD_EXAMPLE.get(k)).join(effSep) ||
@@ -109,15 +113,19 @@ export function ArchiveSettings({
     fd.set("targetFolder", targetFolder);
     fd.set("folderFields", folderFieldsValue);
     fd.set("folderSeparator", sep);
+    fd.set("revision", revision);
     startTransition(async () => {
       const res = await callAction(() => setArchiveConfigAction(boardId, {} as State, fd));
       setMsg(res);
-      if (!res.error) setSaved(values);
+      if (res.error) return;
+      // Das Passwort ist jetzt hinterlegt. Bliebe es im Feld, überschriebe das nächste Speichern ein neueres.
+      setNcPassword("");
+      setSaved(JSON.stringify([archiveEnabled, ncUrl, ncUsername, "", targetFolder, folderFieldsValue, sep]));
     });
   }
 
   return (
-    <div className="space-y-4" data-live-refresh-managed data-live-refresh-dirty={values !== saved || pending}>
+    <div className="space-y-4" data-live-refresh-managed data-live-refresh-dirty={(values !== saved && values !== stored) || pending}>
       <p className="text-sm text-slate-500">
         Erreicht ein Antrag die oben gewählte Trigger-Spalte und ist die
         Archivierung aktiv, werden alle Anhänge automatisch in einen Unterordner
@@ -245,9 +253,9 @@ export function ArchiveSettings({
           >
             {"Speichern"}
           </button>
-          {msg.error && <span className="text-sm text-red-600">{msg.error}</span>}
+          {msg.error && <span role="alert" className="text-sm text-red-600">{msg.error}</span>}
           {msg.success && (
-            <span className="text-sm text-green-600">{msg.success}</span>
+            <span role="status" className="text-sm text-green-600">{msg.success}</span>
           )}
         </div>
       </div>
@@ -257,10 +265,10 @@ export function ArchiveSettings({
           {testing ? "Teste…" : "Verbindung testen"}
         </button>
         {testState.error && (
-          <span className="text-sm text-red-600">{testState.error}</span>
+          <span role="alert" className="text-sm text-red-600">{testState.error}</span>
         )}
         {testState.success && (
-          <span className="text-sm text-green-600">{testState.success}</span>
+          <span role="status" className="text-sm text-green-600">{testState.success}</span>
         )}
       </form>
     </div>

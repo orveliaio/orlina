@@ -23,7 +23,9 @@ function cn(
   attrs: forge.pki.CertificateField[] | undefined,
 ): string | null {
   const f = attrs?.find((a) => a.shortName === "CN" || a.name === "commonName");
-  return typeof f?.value === "string" ? f.value : null;
+  if (typeof f?.value !== "string") return null;
+  // BMPString (ältere Windows-Zertifikate): zwei Bytes je Zeichen, node-forge liefert sie unverändert.
+  return Number(f.valueTagClass) === Number(forge.asn1.Type.BMPSTRING) ? Buffer.from(f.value, "latin1").swap16().toString("utf16le") : f.value;
 }
 
 /** Leaf-/Unterzeichner-Zertifikat: bevorzugt Nicht-CA, sonst das erste. */
@@ -94,7 +96,21 @@ function pkcs12Key(password: string | null | undefined, salt: Buffer, id: number
   return Buffer.concat(parts).subarray(0, length);
 }
 
+type NamedCertificate = { subject: { attributes: forge.pki.CertificateField[] }; issuer: { attributes: forge.pki.CertificateField[] } };
+
+/**
+ * node-forge liest UTF-8-Namen als einzelne Bytes, kodiert sie beim Signieren aber erneut: Aus „Jörg“ würde
+ * „JÃ¶rg“, und der Aussteller in der Signatur passte nicht mehr zum Zertifikat, sie wäre nicht prüfbar.
+ */
+function decodeNames(cert: NamedCertificate) {
+  for (const { attributes } of [cert.subject, cert.issuer]) for (const attribute of attributes) {
+    if (Number(attribute.valueTagClass) !== Number(forge.asn1.Type.UTF8) || typeof attribute.value !== "string") continue;
+    try { attribute.value = forge.util.decodeUtf8(attribute.value); } catch { /* kein gültiges UTF-8: unverändert lassen */ }
+  }
+}
+
 type KdfHost = {
+  pki: { certificateFromAsn1: (...args: unknown[]) => unknown };
   pbe: { generatePkcs12Key: (...args: unknown[]) => unknown };
   pkcs12: { generateKey: (...args: unknown[]) => unknown };
   pkcs5: { pbkdf2: (...args: unknown[]) => unknown };
@@ -102,7 +118,12 @@ type KdfHost = {
 if (!kdf.installed) {
   kdf.installed = true;
   const host = forge as unknown as KdfHost;
-  const { generatePkcs12Key } = host.pbe, { pbkdf2 } = host.pkcs5;
+  const { generatePkcs12Key } = host.pbe, { pbkdf2 } = host.pkcs5, { certificateFromAsn1 } = host.pki;
+  host.pki.certificateFromAsn1 = (...args) => {
+    const cert = certificateFromAsn1(...args);
+    decodeNames(cert as NamedCertificate);
+    return cert;
+  };
   host.pbe.generatePkcs12Key = host.pkcs12.generateKey = (password, salt, id, iterations, length, md) => {
     const digest = (md ?? forge.md.sha1.create()) as Digest;
     spendIterations(iterations, length, digest.digestLength, PKCS12_ROUND_COST);

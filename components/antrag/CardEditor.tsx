@@ -9,6 +9,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PriorityOption } from "@/lib/priorities";
 import type { AccountOption } from "@/lib/accounts";
+import { actionErrorText } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { DatePicker } from "@/components/DatePicker";
 import { AutoTextarea } from "@/components/AutoTextarea";
@@ -205,9 +206,9 @@ export function CardEditor({
           return false;
         }
       })
-      .catch(() => {
+      .catch((error) => {
         setStatus("error");
-        setErrorMsg("Netzwerkfehler.");
+        setErrorMsg(actionErrorText(error, "Netzwerkfehler."));
         return false;
       }).finally(() => { inFlight.current = null; });
     inFlight.current = request;

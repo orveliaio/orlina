@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { boards, boardStatuses } from "@/lib/db/schema";
 import { requireBoardSettingsAccess } from "@/lib/authz";
+import { settingsConflict } from "@/lib/board-settings-revision";
 import { applicationRoleIssues, loadRoleStatuses, receiptsActive } from "@/lib/application-board-roles";
 
 /**
@@ -29,6 +30,8 @@ export async function saveLockColumnsAction(boardId: number, _previous: {
     const result = await db.transaction(async (tx): Promise<{ error?: string; success?: string }> => {
         const [fresh] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, boardId))).for("update");
         if (!fresh) return { error: "Board nicht gefunden." };
+        const conflict = await settingsConflict(boardId, "roles", data, tx);
+        if (conflict) return conflict;
         const statuses = await loadRoleStatuses(boardId, tx);
         // Ohne Quittungsbereich bleiben gespeicherte Quittungsrollen unverändert (das Formular zeigt sie dann nicht).
         const receipts = receiptsActive(fresh);
@@ -49,6 +52,8 @@ export async function saveLockColumnsAction(boardId: number, _previous: {
         await tx.update(boards).set({ completedStatusId: completed, expiredStatusId: expired, rejectedStatusId: rejected, withdrawnStatusId: withdrawn, resubmitStatusId: resubmit, receiptToStatusId: target, receiptFromStatusId: null }).where(eq(boards.id, boardId));
         return { success: "Gespeichert." };
     });
-    if (result.success) revalidatePath(`/intern/board/${boardId}`, "layout");
+    // Auch bei einem Fehler holt die Antwort den neuen Stand in das offene Formular: Nach einem Konflikt
+    // ist er versprochen, und eine inzwischen gelöschte Spalte ließe sich dort sonst nie wieder abwählen.
+    revalidatePath(`/intern/board/${boardId}`, "layout");
     return result;
 }

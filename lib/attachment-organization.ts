@@ -15,16 +15,30 @@ export function organizationName(raw: unknown): string | null {
   return name;
 }
 
-export function sanitizeSegment(s: string): string {
-  const cleaned = s.replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, "_")
-    .replace(/\.{2,}/g, "_").replace(/^\.+/, "")
-    .replace(/\s+/g, " ").trim();
+const portable = (s: string) => s.replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, "_")
+  .replace(/\.{2,}/g, "_").replace(/^\.+/, "")
+  .replace(/\s+/g, " ").trim();
+
+function limited(value: string, maxLength: number, maxBytes: number): string {
   let result = "";
-  for (const char of cleaned) {
-    if (result.length + char.length > 120 || Buffer.byteLength(result + char, "utf8") > 255) break;
+  for (const char of value) {
+    if (result.length + char.length > maxLength || Buffer.byteLength(result + char, "utf8") > maxBytes) break;
     result += char;
   }
-  return result || "ordner";
+  return result;
+}
+
+export function sanitizeSegment(s: string): string {
+  return limited(portable(s), 120, 255) || "ordner";
+}
+
+/** Wie `sanitizeSegment`, aber mit erhaltener Dateiendung: Ohne sie ließe sich die Datei nicht mehr öffnen. */
+function sanitizeFileSegment(s: string): string {
+  const cleaned = portable(s);
+  const extension = /\.[A-Za-z0-9]{1,10}$/.exec(cleaned)?.[0] ?? "";
+  const stem = extension && cleaned.slice(0, -extension.length);
+  if (!stem) return sanitizeSegment(s);
+  return `${limited(stem, 120 - extension.length, 255 - extension.length).trimEnd()}${extension}`;
 }
 
 function shortenUtf8(value: string, budget: number): string {
@@ -52,8 +66,7 @@ export function archiveConflictName(filename: string, sequence: number): string 
 export function attachmentArchiveLayout<T extends { id: number; filename: string; folderId: number | null }>(
   folders: AttachmentFolder[], files: T[],
 ): { directories: string[]; files: { attachment: T; name: string }[] } {
-  function reserve(raw: string, id: number, used: Set<string>): string {
-    const name = sanitizeSegment(raw);
+  function reserve(name: string, id: number, used: Set<string>): string {
     let candidate = shortenUtf8(name, 255);
     let count = 0;
     const dot = name.lastIndexOf(".");
@@ -72,14 +85,14 @@ export function attachmentArchiveLayout<T extends { id: number; filename: string
   const rootUsed = new Set<string>();
   const names = new Map<number, string>();
   for (const folder of [...folders].sort((a, b) => a.id - b.id)) {
-    names.set(folder.id, reserve(folder.name, folder.id, rootUsed));
+    names.set(folder.id, reserve(sanitizeSegment(folder.name), folder.id, rootUsed));
   }
   const folderUsed = new Map<number, Set<string>>();
   const entries = [...files].sort((a, b) => a.id - b.id).map((attachment) => {
     const folder = attachment.folderId == null ? null : names.get(attachment.folderId);
     if (attachment.folderId != null && !folder) throw new Error("Unknown attachment folder");
     const occupied = folder ? (folderUsed.get(attachment.folderId!) ?? new Set<string>()) : rootUsed;
-    const filename = reserve(attachment.filename, attachment.id, occupied);
+    const filename = reserve(sanitizeFileSegment(attachment.filename), attachment.id, occupied);
     if (folder) folderUsed.set(attachment.folderId!, occupied);
     return { attachment, name: folder ? `${folder}/${filename}` : filename };
   });

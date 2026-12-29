@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Orvelia
 
 // Hintergrundarbeit des Antragsportals: ausstehende Antrags-PDFs wiederholen und
-// abgelaufene Entwürfe täglich ab 03:00 Uhr (Europe/Berlin) endgültig löschen.
+// abgelaufene Entwürfe sowie Uploads ohne Datenbankeintrag täglich ab 03:00 Uhr
+// (Europe/Berlin) endgültig löschen.
 import { pool } from "@/lib/db";
 import { purgeExpiredDrafts } from "@/lib/application-portal/drafts";
 import { retryApplicationPdfs } from "@/lib/application-portal/jobs";
+import { removeOrphanedUploads } from "@/lib/orphan-uploads";
 
 export async function runDailyDraftCleanup(now = new Date()): Promise<boolean> {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(now).map((part) => [part.type, part.value]));
@@ -14,6 +16,7 @@ export async function runDailyDraftCleanup(now = new Date()): Promise<boolean> {
   const previous = (await pool.query("select last_date from maintenance_runs where name='application_drafts'")).rows[0];
   if (previous?.last_date === date) return false;
   await purgeExpiredDrafts(now);
+  await removeOrphanedUploads(now);
   await pool.query("insert into maintenance_runs(name,last_date) values ('application_drafts',$1) on conflict(name) do update set last_date=excluded.last_date", [date]);
   return true;
 }

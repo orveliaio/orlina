@@ -3,6 +3,7 @@
 
 "use server";
 
+import { reportErrorMessage } from "@/lib/reports/errors";
 import { applicationRoleIssues, loadRoleStatuses, receiptsActive } from "@/lib/application-board-roles";
 import { triggerViolationMessage } from "@/lib/db-errors";
 import { deleteConfirmationError } from "@/lib/confirmation";
@@ -14,6 +15,7 @@ import { getLocationRequiredFieldKeys, lockLocationBoard } from "@/lib/location-
 import { parseAccessLevel } from "@/lib/access-level";
 import { setBoardTriggerSources } from "@/lib/board-triggers";
 import { isBoardTriggerAvailable } from "@/lib/board-trigger-policy";
+import { SETTINGS_CONFLICT, settingsConflict, type BoardSettingsSection } from "@/lib/board-settings-revision";
 import { isTriggerKind, setTriggerAssignmentConfig } from "@/lib/trigger-assignments";
 
 import { redirect } from "next/navigation";
@@ -31,6 +33,7 @@ import { testConnection } from "@/lib/nextcloud";
 import { isSafeExternalUrl, sameOrigin } from "@/lib/url-guard";
 import { deleteStoredFile, displayFileName, saveNamedBuffer, validateUpload } from "@/lib/attachments";
 import { isUsableInstructionTemplatePdf } from "@/lib/instruction-form";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
 
@@ -39,10 +42,17 @@ function rev(boardId: number) {
   revalidatePath(`/intern/board/${boardId}`);
 }
 
+/** Weist einen veralteten Stand ab und schickt den neuen gleich mit, damit das offene Formular ihn übernimmt. */
+async function changedMeanwhile(boardId: number, section: BoardSettingsSection, data: FormData): Promise<State | null> {
+  const conflict = await settingsConflict(boardId, section, data);
+  if (conflict) rev(boardId);
+  return conflict;
+}
+
 // --- Board umbenennen ---------------------------------------------------
 const nameSchema = z.object({
-  name: z.string().min(1, "Name erforderlich.").max(120),
-  description: z.string().max(500).optional(),
+  name: z.preprocess(sanitizeSingleLine, z.string().min(1, "Name erforderlich.").max(120, "Der Name darf höchstens 120 Zeichen haben.")),
+  description: z.string().max(500, "Die Beschreibung darf höchstens 500 Zeichen haben.").optional().transform((value) => value && sanitizeMultiLine(value)),
 });
 
 export async function renameBoardAction(
@@ -75,7 +85,7 @@ export async function addStatusAction(
   await requireBoardSettingsAccess(boardId);
   // Länge kappen wie beim Board-Namen (nameSchema: 120) — sonst ließe sich ein
   // beliebig großer Spaltenname speichern, der überall mitgerendert wird.
-  const name = String(formData.get("name") ?? "").trim().slice(0, 120);
+  const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   if (!name) return;
   const [row] = await db
     .select({ m: max(boardStatuses.position) })
@@ -95,7 +105,7 @@ export async function renameStatusAction(
   await requireBoardSettingsAccess(boardId);
   // Manipulierte RPC-Argumente dürfen keinen pg-Fehler/500 auslösen.
   if (!Number.isInteger(statusId)) return { error: "Ungültige Spalte." };
-  const name = String(formData.get("name") ?? "").trim().slice(0, 120);
+  const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   if (!name) return { error: "Name erforderlich." };
   await db
     .update(boardStatuses)
@@ -220,9 +230,11 @@ export async function setArchiveTriggerAction(
   formData: FormData,
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
+  const conflict = await changedMeanwhile(boardId, "archiveTrigger", formData);
+  if (conflict) return conflict;
   const result = await setBoardTriggerSources(boardId, "archive", formData.getAll("statusIds"));
-  if (result.error) return result;
   rev(boardId);
+  if (result.error) return result;
   return { success: "Archiv-Trigger gespeichert." };
 }
 
@@ -255,13 +267,14 @@ export async function setTriggerAssignmentAction(
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
   if (!isTriggerKind(trigger)) return { error: "Unbekannter Trigger." };
+  const conflict = await changedMeanwhile(boardId, `trigger:${trigger}`, formData);
+  if (conflict) return conflict;
   const result = await setTriggerAssignmentConfig(
     boardId,
     trigger,
     formData.get("clearAssignees") === "on",
     formData.getAll("userIds"),
   );
-  if (result.error) return result;
   rev(boardId);
   return result;
 }
@@ -306,6 +319,8 @@ export async function setReceiptFromStatusAction(
   formData: FormData,
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
+  const conflict = await changedMeanwhile(boardId, "receiptTrigger", formData);
+  if (conflict) return conflict;
   const result = await setBoardTriggerSources(boardId, "receipt", formData.getAll("statusIds"));
   if (result.error) return result;
   rev(boardId);
@@ -340,6 +355,8 @@ export async function setDoneColumnAction(
 ): Promise<State> {
   const { board } = await requireBoardSettingsAccess(boardId);
   if (!isBoardTriggerAvailable(board, "done")) return { error: "Die Done-Spalte ist auf Antragsboards nicht verfügbar." };
+  const conflict = await changedMeanwhile(boardId, "done", formData);
+  if (conflict) return conflict;
   const enabled = formData.get("enabled") === "on";
 
   if (!enabled) {
@@ -494,6 +511,8 @@ export async function setCardFieldsAction(
   };
   const result = await db.transaction(async (tx) => {
     await lockLocationBoard(tx, boardId);
+    const conflict = await settingsConflict(boardId, "fields", formData, tx);
+    if (conflict) return conflict;
     const required = await getLocationRequiredFieldKeys(boardId, tx);
     if (required.some((key) => !(ATTACHMENT_FIELD_KEYS as readonly string[]).includes(key) && formData.get(`field_${key}`) !== "on")) {
       return { error: "Pflichtfelder können nicht deaktiviert werden: Auf Antragsboards füllt der eingereichte Antrag sie aus; sonst bleiben sie aktiv, solange das Board einem Standort, einer Umfrage oder einem Inventar zugeordnet ist." };
@@ -513,7 +532,10 @@ export async function setCardFieldsAction(
         });
     }
   });
-  if (result?.error) return result;
+  if (result?.error) {
+    if (result.error === SETTINGS_CONFLICT) rev(boardId);
+    return result;
+  }
   rev(boardId);
   return { success: "Kartenfelder gespeichert." };
 }
@@ -700,7 +722,7 @@ export async function deleteInstructionFormAction(
   await deleteStoredFile(oldPath);
   rev(boardId);
   return { success: "PDF-Vorlage entfernt; die Funktion ist deaktiviert." };
-  }catch(error){return {error:error instanceof Error?error.message:"Vorlage konnte nicht entfernt werden."};}
+  }catch(error){return {error:reportErrorMessage(error, "Vorlage konnte nicht entfernt werden.", "intern/board/einstellungen")};}
 }
 
 // --- Eigentum & Löschen -------------------------------------------------
@@ -711,6 +733,8 @@ export async function setArchiveConfigAction(
   formData: FormData,
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
+  const conflict = await changedMeanwhile(boardId, "archive", formData);
+  if (conflict) return conflict;
   const enabled = formData.get("enabled") === "on";
   const ncUrl = String(formData.get("ncUrl") ?? "").trim() || null;
   if (ncUrl && !isSafeExternalUrl(ncUrl)) {
@@ -837,7 +861,7 @@ export async function deleteBoardConfirmedAction(
   const {user,board} = await requireBoardManage(boardId);
   if(board.isApplicationBoard)return {error:"Antragsboards können ausschließlich im Admin-Panel gelöscht werden."};
   try { await moveToTrash(user, "board", boardId, confirmation, { boardName }); }
-  catch(error) { return {error:error instanceof Error ? error.message : "Verschieben in den Papierkorb fehlgeschlagen."}; }
+  catch(error) { return {error:reportErrorMessage(error, "Verschieben in den Papierkorb fehlgeschlagen.", "intern/board/einstellungen")}; }
   revalidatePath("/intern", "layout"); redirect("/intern");
 }
 
@@ -851,6 +875,8 @@ export async function updateAccessLevelAction(boardId: number, accessId: number,
 
 export async function saveOfficeRoleAction(boardId: number, _previous: { error?: string; success?: string }, formData: FormData): Promise<{ error?: string; success?: string }> {
   const { board } = await requireBoardManage(boardId);
+  const conflict = await changedMeanwhile(boardId, "office", formData);
+  if (conflict) return conflict;
   const enabled = formData.get("enabled") === "on";
   const userId = Number(formData.get("userId"));
   const sourceIds = [...new Set(formData.getAll("sourceStatusIds").map(Number))];
@@ -861,7 +887,7 @@ export async function saveOfficeRoleAction(boardId: number, _previous: { error?:
     if (!person || !(await canAccessBoard(person, board))) return { error: "Die Person benötigt bereits mindestens lesenden Zugriff auf dieses Board." };
     const statuses = await db.select({ id: boardStatuses.id }).from(boardStatuses).where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)));
     const valid = new Set(statuses.map(status => status.id));
-    if (!sourceIds.length || !targetIds.length || [...sourceIds, ...targetIds].some(id => !Number.isSafeInteger(id) || !valid.has(id))) return { error: "Bitte mindestens eine gültige Ausgangsspalte und Zielspalte dieses Boards auswählen." };
+    if (!sourceIds.length || !targetIds.length || [...sourceIds, ...targetIds].some(id => !Number.isSafeInteger(id) || !valid.has(id))) { rev(boardId); return { error: "Bitte mindestens eine gültige Ausgangsspalte und Zielspalte dieses Boards auswählen." }; }
   }
   await db.transaction(async tx => {
     await tx.insert(boardOfficeRoles).values({ boardId, enabled, userId: enabled ? userId : null }).onConflictDoUpdate({ target: boardOfficeRoles.boardId, set: { enabled, userId: enabled ? userId : null } });

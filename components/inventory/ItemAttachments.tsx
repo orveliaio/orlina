@@ -9,7 +9,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { FileInput } from "@/components/FileInput";
 import { UPLOAD_ROW } from "@/components/ui/action-row";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
-import type { InventoryAttachment } from "@/lib/db/schema";
+import type { ListedAttachment } from "@/lib/inventory-attachment-kinds";
 import {
   INVENTORY_ATTACHMENT_LABELS,
   type InventoryAttachmentKind,
@@ -40,7 +40,7 @@ export function ItemAttachments({
   canEdit = true,
 }: {
   itemId: number;
-  attachments: Record<InventoryAttachmentKind, InventoryAttachment[]>;
+  attachments: Record<InventoryAttachmentKind, ListedAttachment[]>;
   hasCert?: boolean;
   canEdit?: boolean;
 }) {
@@ -73,7 +73,7 @@ function AttachmentKindSection({
   itemId: number;
   kind: InventoryAttachmentKind;
   label: string;
-  files: InventoryAttachment[];
+  files: ListedAttachment[];
   hasCert: boolean;
   canEdit: boolean;
 }) {
@@ -129,7 +129,7 @@ function AttachmentKindSection({
         </SubmitButton>
       </form>}
       {state.error && (
-        <p className="mt-1 text-xs text-danger-700">{state.error}</p>
+        <p role="alert" className="mt-1 text-xs text-danger-700">{state.error}</p>
       )}
     </div>
   );

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
+import { actionErrorText } from "@/components/callAction";
 import { useTransition } from "react";
 import { toast } from "@/components/ui/Toaster";
 import type { RoadmapState } from "@/app/intern/vorhaben/actions";
@@ -17,7 +18,7 @@ export function useRoadmapAction() {
     } catch (error) {
       // Weiterleitungen von Next.js laufen als Ausnahme durch und dürfen nicht abgefangen werden.
       if (typeof (error as { digest?: unknown })?.digest === "string" && (error as { digest: string }).digest.startsWith("NEXT_")) throw error;
-      fail("Das hat nicht geklappt. Bitte Verbindung prüfen und erneut versuchen.");
+      fail(actionErrorText(error, "Das hat nicht geklappt. Bitte Verbindung prüfen und erneut versuchen."));
     }
   });
   return { pending, run };

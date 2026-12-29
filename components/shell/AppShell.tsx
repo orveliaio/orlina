@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 
 import Link from "next/link";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { ReactNode } from "react";
 import type { User } from "@/lib/db/schema";
 import { accessibleCashbooks } from "@/lib/cashbook/access";
@@ -50,6 +50,8 @@ export async function AppShell({ user, children }: { user: User; children: React
   const displayName = user.name?.trim() || user.username;
   const cookieStore = await cookies();
   const sidebarMode = parseSidebarMode(cookieStore.get(SIDEBAR_COOKIE)?.value);
+  // Schon beim ersten Bild richtig: Erst im Browser ermittelt, spränge der Hinweis nach jedem Laden um.
+  const mac = /Mac|iPhone|iPad/.test((await headers()).get("user-agent") ?? "");
 
   const palette: PaletteEntry[] = [
     ...navGroups(context).flatMap((group) =>
@@ -81,7 +83,7 @@ export async function AppShell({ user, children }: { user: User; children: React
         displayName={displayName}
         avatarSrc={avatarUrl(user)}
         initialMode={sidebarMode}
-        search={<CommandPalette entries={palette} />}
+        search={<CommandPalette entries={palette} mac={mac} />}
       />
       <div className="min-w-0 flex-1">
         <header className="bg-executive-navy sticky top-0 z-topbar flex h-14 items-center justify-between gap-2 border-b border-white/10 px-4 text-white shadow-sm md:hidden">

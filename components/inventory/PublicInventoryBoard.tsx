@@ -212,10 +212,10 @@ export function PublicInventoryBoard({
                 <tr>
                   <th scope="col" className={T.th}>Bezeichnung</th>
                   {showCategory && (
-                    <th scope="col" className={T.th}>Kategorie</th>
+                    <th scope="col" className={`${T.th} max-lg:hidden`}>Kategorie</th>
                   )}
-                  <th scope="col" className={T.th}>Verfügbarkeit</th>
-                  <th scope="col" className={`${T.th} max-sm:hidden`}><span className="sr-only">Aktion</span></th>
+                  <th scope="col" className={`${T.th} max-sm:pl-1`}>Verfügbarkeit</th>
+                  <th scope="col" className={`${T.th} max-lg:hidden`}><span className="sr-only">Aktion</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -224,20 +224,22 @@ export function PublicInventoryBoard({
                     key={r.key}
                     className="transition-colors duration-fast hover:bg-surface-hover"
                   >
-                    <td className={`${T.td} sm:min-w-[13rem]`}>
+                    <td className={`${T.td} sm:min-w-[13rem] [overflow-wrap:anywhere]`}>
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-primary">
                         {r.name || "—"}
                         {r.kind !== "single" && (
                           <Badge tone="neutral" className="tabular-nums">{r.total} Stück</Badge>
                         )}
                       </span>
+                      {/* Schmale Fenster: Kategorie und Aktion stehen in den verbleibenden Spalten statt außerhalb des Bildschirms. */}
+                      {showCategory && r.categoryNames.length > 0 && <div className="mt-1 lg:hidden">{renderCategories(r.categoryNames)}</div>}
                     </td>
                     {showCategory && (
-                      <td className={`${T.td} min-w-[9rem]`}>
+                      <td className={`${T.td} min-w-[9rem] max-lg:hidden`}>
                         {renderCategories(r.categoryNames)}
                       </td>
                     )}
-                    <td className={`${T.td} whitespace-nowrap`}>
+                    <td className={`${T.td} max-sm:pl-1 sm:whitespace-nowrap`}>
                       {r.kind !== "single" ? (
                         <QuantityAvailabilityBadge available={r.available} total={r.total} />
                       ) : (
@@ -246,10 +248,9 @@ export function PublicInventoryBoard({
                           until={r.item.lentUntil}
                         />
                       )}
-                      {/* Auf dem Handy steht die Aktion unter der Verfügbarkeit statt außerhalb des Bildschirms. */}
-                      <div className="mt-2 sm:hidden"><RequestLink boardId={boardId} row={r} /></div>
+                      <div className="mt-2 lg:hidden"><RequestLink boardId={boardId} row={r} /></div>
                     </td>
-                    <td className={`${T.td} whitespace-nowrap text-right max-sm:hidden`}><RequestLink boardId={boardId} row={r} /></td>
+                    <td className={`${T.td} whitespace-nowrap text-right max-lg:hidden`}><RequestLink boardId={boardId} row={r} /></td>
                   </tr>
                 ))}
                 {rows.length === 0 && (

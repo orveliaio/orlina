@@ -7,6 +7,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boardStatuses, cardAssignees, cards, type User } from "@/lib/db/schema";
 import { getAccessibleBoards } from "@/lib/authz";
+import { closedStatusIds } from "@/lib/application-board-roles";
 import { getAccounts } from "@/lib/accounts";
 import { getPriorities } from "@/lib/priorities";
 import { budgetDisplayForCards } from "@/lib/card-budget-db";
@@ -31,6 +32,8 @@ export type TaskCardRow = {
   actualAmount: number | null;
   notes: string | null;
   statusPosition: number;
+  /** In einer Done- oder Abschlussspalte: die Deadline ist nicht mehr überfällig. */
+  closed: boolean;
 };
 
 export type TaskOverviewData = {
@@ -107,6 +110,7 @@ export async function loadTaskOverviewData(
         )
     : [];
 
+  const closed = new Set(boards.flatMap(closedStatusIds));
   const boardName = new Map(boards.map((b) => [b.id, b.name]));
   const budgetDisplay = await budgetDisplayForCards(raw.map((c) => c.id));
   const visible = new Map(await Promise.all(boardIds.map(async id => [id, await getVisibleFieldKeys(id)] as const)));
@@ -128,6 +132,7 @@ export async function loadTaskOverviewData(
     actualAmount: c.actualAmount,
     notes: c.notes,
     statusPosition: statusPos.get(c.statusId) ?? 0,
+    closed: closed.has(c.statusId),
   }, visible.get(c.boardId) ?? new Set()));
 
   return {

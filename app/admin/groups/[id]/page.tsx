@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { BackLink } from "@/components/ui/BackLink";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import { parseDbId } from "@/lib/ids";
 import { groups, userGroups, users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
@@ -42,14 +44,14 @@ export default async function GroupDetailPage({
     .from(userGroups)
     .innerJoin(users, eq(users.id, userGroups.userId))
     .where(trashAnd(activeRows.userGroups, eq(userGroups.groupId, groupId)))
-    .orderBy(users.username);
+    .orderBy(byText(users.username));
 
   const memberIds = new Set(members.map((m) => m.id));
   const allUsers = await db
     .select({ id: users.id, username: users.username })
     .from(users)
     .where(and(eq(users.isActive, true), eq(users.isSystem, false)))
-    .orderBy(users.username);
+    .orderBy(byText(users.username));
   const candidates = allUsers.filter((u) => !memberIds.has(u.id));
 
   return (
@@ -70,7 +72,7 @@ export default async function GroupDetailPage({
           Mitglieder ({members.length})
         </h2>
 
-        <form
+        <ActionForm
           action={addMemberAction.bind(null, groupId)}
           className="flex flex-wrap items-center gap-2"
         >
@@ -94,7 +96,7 @@ export default async function GroupDetailPage({
               Alle Nutzer sind bereits Mitglied.
             </span>
           )}
-        </form>
+        </ActionForm>
 
         <div className="space-y-2">
           {members.map((m) => (

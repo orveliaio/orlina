@@ -44,7 +44,7 @@ export async function GET(
 
   const board = await getBoardById(card.boardId);
   if (!board || !(await canAccessBoard(user, board))) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Not found", { status: 404 });
   }
   const visible = await getVisibleFieldKeys(board.id);
   if (!isCardAttachmentVisible(att, visible)) {

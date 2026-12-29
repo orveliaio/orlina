@@ -46,8 +46,15 @@ function excelDate(value:Cell,dateType:"date"|"datetime"):Cell{
   return Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second))/86400000+25569;
 }
 export async function tablesToXlsx(tables: Table[], options:{protect?:boolean}={}): Promise<Uint8Array> {
-  return buildXlsx(
-    tables.map((t) => ({
+  // Hinweise und Einschränkungen stehen wie im PDF bei der Tabelle, in Excel auf einem eigenen Blatt.
+  const remarks = tables.flatMap((t) => [t.subtitle, ...(t.notes ?? [])].filter((text): text is string => !!text?.trim()).map((text) => tables.length > 1 ? [t.title, text] : [text]));
+  const remarkSheet = remarks.length ? [{
+    name: "Hinweise", protected: options.protect,
+    columns: [...(tables.length > 1 ? [{ header: "Tabelle", width: 30 }] : []), { header: "Hinweis", width: 110 }],
+    rows: remarks.map((cells) => ({ cells })),
+  }] : [];
+  return buildXlsx([
+    ...tables.map((t) => ({
       name: t.title,
       protected:options.protect,
       columns: t.columns.map((c) => ({
@@ -59,7 +66,8 @@ export async function tablesToXlsx(tables: Table[], options:{protect?:boolean}={
       })),
       rows: t.rows.map((r) => {const row=normRow(r);return {...row,cells:row.cells.map((value,index)=>t.columns[index]?.date?excelDate(value,t.columns[index].date!):value)};}),
     })),
-  );
+    ...remarkSheet,
+  ]);
 }
 
 // --- PDF --------------------------------------------------------------------
@@ -112,7 +120,7 @@ function cellLabel(value: Cell | undefined, column: Column): string {
     const date = new Date(String(value));
     if (!Number.isNaN(date.getTime())) return column.date === "datetime"
       ? date.toLocaleString("de-DE",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Berlin"})
-      : date.toLocaleDateString("de-DE",{timeZone:"Europe/Berlin"});
+      : date.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"Europe/Berlin"});
   }
   const text = String(value);
   if ((column.key === "iban" || column.header === "IBAN") && /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(text.replace(/\s/g,""))) return text.replace(/\s/g,"").match(/.{1,4}/g)!.join(" ");
@@ -277,7 +285,7 @@ async function legacyTablesToPdf(docTitle: string, tables: Table[]): Promise<Uin
         const date = new Date(String(value));
         if (!Number.isNaN(date.getTime())) return column.date === "datetime"
           ? date.toLocaleString("de-DE",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Berlin"})
-          : date.toLocaleDateString("de-DE",{timeZone:"Europe/Berlin"});
+          : date.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"Europe/Berlin"});
       }
       const text = String(value);
       if ((column.key === "iban" || column.header === "IBAN") && /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(text.replace(/\s/g,""))) return text.replace(/\s/g,"").match(/.{1,4}/g)!.join(" ");

@@ -5,13 +5,13 @@
 // ist nur über seinen Entwurfslink erreichbar; gespeichert wird ausschließlich der
 // Hash des Tokens. Jede Änderung verlängert die Aufbewahrung auf 30 Tage.
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { and, eq, gt, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gt, gte, isNotNull, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applicationDrafts, attachments, cards, type ApplicationDraft, type ApplicationDraftMode } from "@/lib/db/schema";
 import { AUSWEIS_MIME, MAX_UPLOAD_BYTES } from "@/lib/constants";
-import { absPath, displayFileName, resolveMime, validateUpload } from "@/lib/attachments";
+import { absPath, diskFileName, displayFileName, resolveMime, validateUpload, writeStoredFile } from "@/lib/attachments";
 import { clientIpHmac } from "@/lib/client-ip";
 import { deriveKey } from "@/lib/crypto";
 import { generateToken } from "@/lib/token";
@@ -38,10 +38,8 @@ export function draftTokenFromInput(input: string): string | null {
 }
 
 async function saveDraftFile(bytes: Buffer, name: string): Promise<string> {
-  const rel = join("drafts", randomUUID(), `${randomUUID()}-${displayFileName(name).replace(/[\\/]/g, "_")}`);
-  const abs = absPath(rel);
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, bytes, { flag: "wx" });
+  const rel = join("drafts", randomUUID(), `${randomUUID()}-${diskFileName(name)}`);
+  await writeStoredFile(rel, bytes);
   return rel;
 }
 
@@ -182,7 +180,24 @@ export const removeDraftStudentCard = (draft: Pick<ApplicationDraft, "studentCar
 export async function purgeExpiredDrafts(now = new Date()): Promise<number> {
   const rows = await db.delete(applicationDrafts).where(lte(applicationDrafts.expiresAt, now)).returning({ path: applicationDrafts.studentCardPath });
   for (const row of rows) await removeDraftFile(row.path);
+  await removeOrphanedDraftFiles(now);
   return rows.length;
+}
+
+/**
+ * Ausweiskopien ohne Entwurf: Endet der Server zwischen Datenbank und Dateisystem (z. B. direkt nach
+ * dem Einreichen), bliebe die Kopie sonst dauerhaft liegen. Der Tag Abstand schont laufende Uploads.
+ */
+async function removeOrphanedDraftFiles(now: Date): Promise<void> {
+  const root = absPath("drafts");
+  const folders = await readdir(root).catch(() => [] as string[]);
+  if (!folders.length) return;
+  const used = new Set((await db.select({ path: applicationDrafts.studentCardPath }).from(applicationDrafts).where(isNotNull(applicationDrafts.studentCardPath))).map((row) => row.path!.split("/")[1]));
+  for (const folder of folders) {
+    if (used.has(folder)) continue;
+    const info = await stat(join(root, folder)).catch(() => null);
+    if (info && now.getTime() - info.mtimeMs > 24 * 60 * 60 * 1000) await rm(join(root, folder), { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 /**
@@ -196,10 +211,8 @@ export async function createDraftFromCard(cardId: number, mode: "amendment" | "r
   const [studentCard] = await db.select().from(attachments).where(and(eq(attachments.cardId, cardId), eq(attachments.kind, "student_card")));
   let prepared: PreparedCard | null = null;
   if (studentCard) {
-    const rel = join("drafts", randomUUID(), `${randomUUID()}-${studentCard.filename.replace(/[\\/]/g, "_")}`);
-    await mkdir(dirname(absPath(rel)), { recursive: true });
-    await copyFile(absPath(studentCard.path), absPath(rel));
-    const bytes = await readFile(absPath(rel));
+    const bytes = await readFile(absPath(studentCard.path));
+    const rel = await saveDraftFile(bytes, studentCard.filename);
     prepared = { path: rel, name: studentCard.filename, mime: studentCard.mime, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
   return insertDraft({ mode, sourceCardId: cardId, locationId, data: { ...data, invoiceChosen: true, receiptConfirmed: true }, card: prepared });

@@ -10,6 +10,8 @@ const titles: Record<string, string> = {
   attachment_purged: "Datei endgültig aus dem Papierkorb gelöscht",
   attachment_folder_created: "Ordner erstellt", attachment_organized: "Datei organisiert", receipt_items: "Quittung zugeordnet",
   archive: "Archivierung abgeschlossen", archive_failed: "Archivierung fehlgeschlagen",
+  meeting: "Sitzung geändert", amendment: "Neue Antragsfassung eingereicht", withdrawn: "Antrag zurückgezogen",
+  decision: "Antragsbescheid geändert", approved_amounts: "Genehmigte Beträge geändert",
   budget_plan: "Haushaltstitel eingeplant", budget_plan_correction: "Einplanung korrigiert",
 };
 

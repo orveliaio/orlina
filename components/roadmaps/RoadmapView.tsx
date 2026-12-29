@@ -13,20 +13,35 @@ import { ActivityList } from "./ActivityList";
 import { GoalDialog, SectionDialog } from "./dialogs";
 import { GoalList } from "./GoalList";
 import { Timeline } from "./Timeline";
+import { ROADMAP_VIEW_COOKIE, withTimeline } from "./view-cookie";
 
 const VIEWS = [{ key: "list", label: "Liste" }, { key: "timeline", label: "Zeitstrahl" }, { key: "history", label: "Verlauf" }] as const;
 type View = (typeof VIEWS)[number]["key"];
 const FILTERS = [{ value: "all", label: "Alle Ziele" }, { value: "open", label: "Offene Ziele" }, { value: "mine", label: "Meine Ziele" }, { value: "overdue", label: "Überfällige Ziele" }];
 
-export function RoadmapView({ roadmap, userId, sections, goals, members, activity, canEdit, today }: { roadmap: { id: number; startsOn: string | null; endsOn: string | null }; userId: number; sections: SectionView[]; goals: GoalView[]; members: RoadmapPerson[]; activity: ActivityView[]; canEdit: boolean; today: string }) {
+export function RoadmapView({ roadmap, userId, sections, goals, members, activity, canEdit, today, initialTimeline }: { roadmap: { id: number; startsOn: string | null; endsOn: string | null }; userId: number; sections: SectionView[]; goals: GoalView[]; members: RoadmapPerson[]; activity: ActivityView[]; canEdit: boolean; today: string; /** Zuletzt gewählte Ansicht laut Cookie, damit der Server gleich die richtige rendert. */ initialTimeline: boolean }) {
   const storageKey = `orlina:roadmap-view:${userId}:${roadmap.id}`;
-  const [view, setView] = useState<View>("list"), [filter, setFilter] = useState("all"), [dialog, setDialog] = useState<"goal" | "section" | null>(null);
+  const [view, setView] = useState<View>(initialTimeline ? "timeline" : "list"), [filter, setFilter] = useState("all"), [dialog, setDialog] = useState<"goal" | "section" | null>(null);
   // Gespeichert werden nur Liste und Zeitstrahl; der Verlauf ist ein kurzer Blick.
   // Vor dem ersten Zeichnen, damit beim Wechsel zum Vorhaben nichts umspringt.
-  useLayoutEffect(() => { try { if (localStorage.getItem(storageKey) === "timeline") setView("timeline"); } catch { /* Speicher gesperrt */ } }, [storageKey]);
+  useLayoutEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved !== "timeline" && saved !== "list") return;
+      setView(saved);
+      rememberView(saved === "timeline");
+    } catch { /* Speicher gesperrt */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nur beim Öffnen eines Vorhabens
+  }, [storageKey]);
+  function rememberView(timeline: boolean) {
+    const current = document.cookie.split("; ").find((entry) => entry.startsWith(`${ROADMAP_VIEW_COOKIE}=`))?.slice(ROADMAP_VIEW_COOKIE.length + 1);
+    document.cookie = `${ROADMAP_VIEW_COOKIE}=${withTimeline(current, roadmap.id, userId, timeline)}; path=/intern/vorhaben; max-age=31536000; samesite=lax`;
+  }
   function choose(next: View) {
     setView(next);
-    if (next !== "history") try { localStorage.setItem(storageKey, next); } catch { /* Speicher gesperrt */ }
+    if (next === "history") return;
+    rememberView(next === "timeline");
+    try { localStorage.setItem(storageKey, next); } catch { /* Speicher gesperrt */ }
   }
   const matches = (goal: GoalView) => filter === "open" ? goal.status === "planned" || goal.status === "active"
     : filter === "mine" ? goal.assignees.some((person) => person.id === userId)

@@ -104,3 +104,9 @@ test("the PDF renders sections, special characters and long lists in both render
     if (before === undefined) delete process.env.PDF_RENDERER; else process.env.PDF_RENDERER = before;
   }
 });
+
+test("a copied period always begins on the chosen day, also at month ends", () => {
+  for (const [from, to] of [["2027-02-28", "2028-02-28"], ["2026-06-30", "2026-07-30"], ["2026-09-30", "2026-10-30"], ["2026-03-31", "2027-03-31"], ["2024-02-29", "2025-02-28"], ["2026-10-01", "2027-04-01"]])
+    assert.equal(dateShifter(from, to)(from), to, `${from} → ${to}`);
+  assert.equal(dateShifter("2026-10-01", "2027-10-01")("2027-03-31"), "2028-03-31");
+});

@@ -172,7 +172,7 @@ export function InventoryNumberingForm({
         >
           Nummerierung speichern
         </button>
-        {msg.error && <span className="text-sm text-red-600">{msg.error}</span>}
+        {msg.error && <span role="alert" className="text-sm text-red-600">{msg.error}</span>}
         {msg.success && (
           <span className="text-sm text-green-600">{msg.success}</span>
         )}

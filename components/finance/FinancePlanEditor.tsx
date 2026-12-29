@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { PlanTitleCard } from "@/components/finance/PlanTitleCard";
 import { SubmitButton } from "@/components/SubmitButton";
 import type { financePlanItems } from "@/lib/db/schema";
@@ -30,9 +31,9 @@ export function FinancePlanEditor({ fbId, items }: { fbId: number; items: (typeo
           addDavonAction={addPlanItemAction.bind(null, fbId, top.id, top.kind)}
         />
       ))}
-      <form action={addPlanItemAction.bind(null, fbId, null, kind)}>
+      <ActionForm action={addPlanItemAction.bind(null, fbId, null, kind)}>
         <SubmitButton className="btn-secondary">+ Haushaltstitel ({kind === "income" ? "Einnahme" : "Ausgabe"})</SubmitButton>
-      </form>
+      </ActionForm>
     </section>)}
     <YearEndReserveEditor
       titles={reserveTitles(tops, childrenOf)}

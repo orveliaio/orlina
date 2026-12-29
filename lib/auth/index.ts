@@ -2,12 +2,15 @@
 // Copyright (C) 2026 Orvelia
 
 import { cache } from "react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users, type User } from "@/lib/db/schema";
 import { getSession, type SessionData } from "./session";
 import { checkSsoSession } from "./sso";
+import { loginPath, PATH_HEADER } from "./next-path";
+import { SessionExpiredError } from "./session-expired";
 
 /**
  * Aktuellen Nutzer aus der Session laden (oder null). Pro Request gecacht.
@@ -30,11 +33,16 @@ export async function resolveSessionUser(session: SessionData): Promise<User | n
 }
 export const getCurrentUser = cache(async (): Promise<User | null> => resolveSessionUser(await getSession()));
 
-/** Erzwingt eine Anmeldung; leitet sonst auf /login. */
+/**
+ * Erzwingt eine Anmeldung; leitet sonst auf /login und danach zurück zur aufgerufenen Seite.
+ * Server Actions leiten nicht weiter, sondern melden den Ablauf, damit Eingaben stehen bleiben.
+ */
 export async function requireUser(): Promise<User> {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  return user;
+  if (user) return user;
+  const requested = await headers();
+  if (requested.has("next-action")) throw new SessionExpiredError();
+  redirect(loginPath(requested.get(PATH_HEADER)));
 }
 
 /** Erzwingt Admin-Rolle; leitet sonst auf /intern (bzw. /login). */

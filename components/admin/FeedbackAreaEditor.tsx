@@ -19,6 +19,8 @@ import {
 
 type BoardWithStatuses = {
   missingRequiredFields?:string[];
+  /** Grund, warum dieses Board kein Ziel sein kann. */
+  unsuitable?: string;
   id: number;
   name: string;
   statuses: { id: number; name: string }[];
@@ -120,8 +122,8 @@ export function FeedbackAreaEditor({
               ]}
             />
           </div>
-          {!!selectedBoard?.missingRequiredFields?.length&&<p role="alert" className="max-w-lg rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Bitte zuerst folgende Pflichtfelder in den <a className="underline" href={`/intern/board/${selectedBoard.id}/einstellungen`}>Boardeinstellungen</a> aktivieren: {selectedBoard.missingRequiredFields.join(", ")}.</p>}
-          <button type="submit" disabled={targetPending||!!selectedBoard?.missingRequiredFields?.length} className="btn-primary max-sm:w-full">
+          {selectedBoard?.unsuitable?<p role="alert" className="max-w-lg rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">{selectedBoard.unsuitable}</p>:!!selectedBoard?.missingRequiredFields?.length&&<p role="alert" className="max-w-lg rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Bitte zuerst folgende Pflichtfelder in den <a className="underline" href={`/intern/board/${selectedBoard.id}/einstellungen`}>Boardeinstellungen</a> aktivieren: {selectedBoard.missingRequiredFields.join(", ")}.</p>}
+          <button type="submit" disabled={targetPending||!!selectedBoard?.unsuitable||!!selectedBoard?.missingRequiredFields?.length} className="btn-primary max-sm:w-full">
             {"Ziel speichern"}
           </button>
         </form>

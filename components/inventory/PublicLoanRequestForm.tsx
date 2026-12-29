@@ -42,8 +42,9 @@ export function PublicLoanRequestForm({
   guard: { ts: string; sig: string };
 }) {
   const [state, action, pending] = useActionState(
+    // Ein Verbindungsabbruch liefert nur die Meldung: Angaben und Zeitstempel der letzten Antwort gelten weiter.
     async (previous: RequestState, form: FormData): Promise<RequestState> =>
-      callAction(() => createInventoryLoanRequestAction(previous, form)),
+      ({ values: previous.values, guard: previous.guard, ...(await callAction(() => createInventoryLoanRequestAction(previous, form))) }),
     {} as RequestState,
   );
   const [missing, setMissing] = useState<string[]>([]);
@@ -174,13 +175,11 @@ export function PublicLoanRequestForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <DateTimeField
-          key={`start-${state.values?.startDate ?? ""}`}
           name="startDate"
           label="Von (Datum + Uhrzeit) *"
           defaultValue={state.values?.startDate ?? ""}
         />
         <DateTimeField
-          key={`end-${state.values?.endDate ?? ""}`}
           name="endDate"
           label="Bis (Datum + Uhrzeit) *"
           defaultValue={state.values?.endDate ?? ""}

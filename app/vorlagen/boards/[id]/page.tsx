@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { BackLink } from "@/components/ui/BackLink";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -68,7 +69,7 @@ export default async function TemplateDetailPage({
           />
         )}
 
-        <form
+        <ActionForm
           action={addTemplateStatusAction.bind(null, templateId)}
           className="mt-3 flex items-end gap-2"
         >
@@ -77,7 +78,7 @@ export default async function TemplateDetailPage({
             <input name="name" className="input" placeholder="Spaltenname" /></label>
           </div>
           <SubmitButton className="btn-primary">Hinzufügen</SubmitButton>
-        </form>
+        </ActionForm>
       </section>
 
       {statuses.length > 0 && (

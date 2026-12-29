@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { AutoSettingsLayout } from "@/components/ui/AutoSettingsLayout";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Icon } from "@/components/ui/Icon";
@@ -11,6 +12,7 @@ import { BoardEmailSettings } from "@/components/board/BoardEmailSettings";
 import { ACCESS_LEVEL_OPTIONS } from "@/lib/access-level";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   boards,
   groups,
@@ -78,11 +80,11 @@ export default async function InventoryBoardSettingsPage({
         .select({ id: users.id, username: users.username })
         .from(users)
         .where(eq(users.isActive, true))
-        .orderBy(users.username),
+        .orderBy(byText(users.username)),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups).where(activeRows.groups)
-        .orderBy(groups.name),
+        .orderBy(byText(groups.name)),
       board.loanBoardId
         ? db
             .select({ id: boards.id, name: boards.name })
@@ -108,7 +110,7 @@ export default async function InventoryBoardSettingsPage({
 
       {/* Allgemein */}
       {fullManagement && <CollapsibleSection group="Allgemein" title="Allgemein" defaultOpen>
-        <form action={renameInventoryBoardAction} className="space-y-4">
+        <ActionForm action={renameInventoryBoardAction} className="space-y-4">
           <input type="hidden" name="boardId" value={board.id} />
           <div>
             <label htmlFor="b-name" className="label">
@@ -137,7 +139,7 @@ export default async function InventoryBoardSettingsPage({
           <button type="submit" className="btn-primary">
             Speichern
           </button>
-        </form>
+        </ActionForm>
       </CollapsibleSection>}
 
       {board.loanBoardId != null && <CollapsibleSection group="Integrationen" title="Email-Settings"><BoardEmailSettings boardId={board.loanBoardId} /></CollapsibleSection>}
@@ -150,7 +152,7 @@ export default async function InventoryBoardSettingsPage({
         </p>
         <p className="mb-3 text-sm text-muted">Bei mehreren direkten oder Gruppenfreigaben gelten die höchsten Rechte. Eigentümer und Admins behalten volle Rechte.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <form
+          <ActionForm
             action={addInventoryAccessUserAction.bind(null, board.id)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
@@ -172,9 +174,9 @@ export default async function InventoryBoardSettingsPage({
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
             <SubmitButton className="btn-primary">+</SubmitButton>
-          </form>
+          </ActionForm>
 
-          <form
+          <ActionForm
             action={addInventoryAccessGroupAction.bind(null, board.id)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
@@ -196,7 +198,7 @@ export default async function InventoryBoardSettingsPage({
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
             <SubmitButton className="btn-primary">+</SubmitButton>
-          </form>
+          </ActionForm>
         </div>
 
         <div className="mt-4 space-y-2">
@@ -224,17 +226,17 @@ export default async function InventoryBoardSettingsPage({
                   <><Icon icon={UsersRound} size={14} className="text-muted" /> {a.groupName} (Gruppe)</>
                 )}
               </span>
-              <form action={updateInventoryAccessLevelAction.bind(null, board.id, a.id)} className="flex flex-wrap items-center gap-2 max-sm:contents">
+              <ActionForm action={updateInventoryAccessLevelAction.bind(null, board.id, a.id)} className="flex flex-wrap items-center gap-2 max-sm:contents">
                 <div className="w-full sm:w-56"><Select name="accessLevel" key={`${a.id}-${a.accessLevel}`} ariaLabel={`Zugriff für ${a.userName ?? a.groupName ?? "Freigabe"}`} defaultValue={a.accessLevel} options={ACCESS_LEVEL_OPTIONS} /></div>
                 <SubmitButton className="btn-secondary max-sm:flex-1">Speichern</SubmitButton>
-              </form>
-              <form
+              </ActionForm>
+              <ActionForm
                 action={removeInventoryAccessAction.bind(null, board.id, a.id)}
                className="max-sm:flex-1">
                 <SubmitButton className="btn-secondary w-full">
                   Entfernen
                 </SubmitButton>
-              </form>
+              </ActionForm>
             </div>
           ))}
         </div>
@@ -242,7 +244,7 @@ export default async function InventoryBoardSettingsPage({
 
       {/* Felder */}
       <CollapsibleSection group="Struktur" title="Felder">
-        <form action={updateInventoryFieldsAction} className="space-y-4">
+        <ActionForm action={updateInventoryFieldsAction} className="space-y-4">
           <p className="text-sm text-muted">
             Welche Felder bei den Gegenständen erscheinen. Die Bezeichnung ist
             immer sichtbar.
@@ -270,7 +272,7 @@ export default async function InventoryBoardSettingsPage({
           <button type="submit" className="btn-primary">
             Felder speichern
           </button>
-        </form>
+        </ActionForm>
       </CollapsibleSection>
 
       {/* Aufgabentracking: Leihvorgänge als Karten auf einem Kanban-Board */}

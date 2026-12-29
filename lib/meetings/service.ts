@@ -4,22 +4,22 @@ import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { attachments, boards, cards, groups, meetingAreas, meetingAreaAccess, meetingBoards, meetingDocuments, meetings, meetingTopicCards, meetingTopicActivity, meetingTopics, users, type User } from "@/lib/db/schema";
+import { attachments, boards, cardMeetingLinks, cards, groups, meetingAreas, meetingAreaAccess, meetingBoards, meetingDocuments, meetings, meetingTopicCards, meetingTopicActivity, meetingTopics, users, type User } from "@/lib/db/schema";
 import { canAccessBoard, canManageBoard, getBoardById } from "@/lib/authz";
 import { getInventoryBoardById, canManageInventoryBoard } from "@/lib/inventory";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
 import { absPath, deleteStoredFile, saveNamedBuffer, saveNamedFile, validateUpload } from "@/lib/attachments";
 import { canConfigureAreaSettings, lockAreaSettings, canManageMeeting, meetingAccessLevel, MeetingError, requireArea, requireMeeting, requireTopic, visibleTopics } from "./access";
-import {scheduleFinancialCard,finishFinancialMove,type FinancialMove} from "./finance-status";
+import {lockFinanceMeetings,scheduleFinancialCard,finishFinancialMove,type FinancialMove} from "./finance-status";
 import { parseExternalLink } from "@/lib/external-link";
 import { sanitizeSingleLine } from "@/lib/text";
 import { activeDocuments, copyDocuments, discardDocumentCopies, type DocumentCopy } from "./documents";
 import { defaultTopicsInput, type DefaultTopic } from "./presets";
 import { agendaTopics } from "./agenda";
-import { agendaSettingsInput, meetingInput, parseBerlinDate, topicInput, topicStates } from "./validation";
+import { agendaSettingsInput, berlinInputDate, meetingInput, parseBerlinDate, topicInput, topicStates } from "./validation";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export async function touchMeeting(tx: Tx, id: number, revision?: number, openOnly = true) {
@@ -100,8 +100,20 @@ export async function saveMeeting(user: User, id: number | null, raw: unknown, r
     }
     await touchMeeting(tx, id, revision, false);
     await tx.update(meetings).set(values).where(eq(meetings.id, id));
+    await moveCardMeetingDates(tx, id, current?.startsAt ?? null, startsAt);
   });
   return id;
+}
+/**
+ * Der Termin der verknüpften Sitzung steht als Kopie an der Karte (Board, Kalender, {{meeting}}) und zieht mit um.
+ * Von Hand abweichend eingetragene Daten sowie gesperrte Karten und Boards bleiben unverändert.
+ */
+async function moveCardMeetingDates(tx: Tx, meetingId: number, before: Date | null, after: Date | null) {
+  const [from, to] = [before, after].map(date => date && berlinInputDate(date).slice(0, 10));
+  if (from === to) return;
+  const linked = await tx.select({ id: cards.id }).from(cards).innerJoin(cardMeetingLinks, eq(cardMeetingLinks.cardId, cards.id)).innerJoin(boards, and(activeRows.boards, eq(boards.id, cards.boardId), isNull(boards.closedAt)))
+    .where(and(activeRows.cards, eq(cardMeetingLinks.meetingId, meetingId), isNull(cards.lockedAt), from == null ? isNull(cards.meeting) : eq(cards.meeting, from))).orderBy(asc(cards.id)).for("update", { of: cards });
+  if (linked.length) await tx.update(cards).set({ meeting: to, updatedAt: new Date() }).where(inArray(cards.id, linked.map(card => card.id)));
 }
 export async function saveAreaGrant(user: User, areaId: number, subject: "user" | "group", subjectId: number, level: "read" | "write" | "remove") {
   await requireArea(user, areaId, "settings");
@@ -191,7 +203,7 @@ export async function saveTopic(user: User, id: number, raw: unknown, revision: 
   if((topic.confidential||oldParent?.confidential)&&!parsed.data.confidential&&!parent?.confidential&&!disclose)throw new MeetingError("Bitte die Freigabe der Inhalte und Unterlagen bestätigen.");
   if(parsed.data.parentId!=null&&parsed.data.state==="proposed")parsed.data.state="scheduled";
   let move:FinancialMove|undefined;
-  await db.transaction(async tx => { if (meeting) await touchMeeting(tx, meeting.id, revision); if(meeting&&topic.isFinanceItem&&parsed.data.state==="scheduled"&&topic.state!=="scheduled"){if(topic.financeCardId==null)throw new MeetingError("Die Finanzantragskarte wurde gelöscht.");move=await scheduleFinancialCard(tx,user,topic.financeCardId,meeting,topic.parentId);} await tx.update(meetingTopics).set(parsed.data).where(eq(meetingTopics.id, id)); await syncPersonalCompletion(tx,topic.originTopicId); });
+  await db.transaction(async tx => { if(meeting&&topic.financeCardId!=null&&parsed.data.state==="scheduled"&&topic.state!=="scheduled")await lockFinanceMeetings(tx,topic.financeCardId,meeting); if (meeting) await touchMeeting(tx, meeting.id, revision); if(meeting&&topic.isFinanceItem&&parsed.data.state==="scheduled"&&topic.state!=="scheduled"){if(topic.financeCardId==null)throw new MeetingError("Die Finanzantragskarte wurde gelöscht.");move=await scheduleFinancialCard(tx,user,topic.financeCardId,meeting,topic.parentId);} await tx.update(meetingTopics).set(parsed.data).where(eq(meetingTopics.id, id)); await syncPersonalCompletion(tx,topic.originTopicId); });
   await finishFinancialMove(move);
 }
 /** Preserve content, parent, confidentiality and documents when accepting a proposal. */
@@ -278,6 +290,7 @@ export async function setTopicStatus(user:User,id:number,state:string,revision:n
   if(section!==undefined&&!["opening","public","non_public"].includes(section))throw new MeetingError("Ungültiger Tagesordnungsbereich.");
   let move:FinancialMove|undefined;
   await db.transaction(async tx=>{
+    if(topic.financeCardId!=null&&state==="scheduled"&&topic.state!=="scheduled")await lockFinanceMeetings(tx,topic.financeCardId,meeting);
     await touchMeeting(tx,meeting.id,revision);
     if(topic.isFinanceItem&&state==="scheduled"&&topic.state!=="scheduled"){if(topic.financeCardId==null)throw new MeetingError("Die Finanzantragskarte wurde gelöscht.");move=await scheduleFinancialCard(tx,user,topic.financeCardId,meeting,topic.parentId);}
     await tx.update(meetingTopics).set({state:state as typeof topic.state,...(section!==undefined?{section}:{})}).where(eq(meetingTopics.id,id));

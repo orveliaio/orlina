@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { ActionForm } from "@/components/ActionForm";
 import { Icon } from "@/components/ui/Icon";
 import { Undo2 } from "lucide-react";
 import { BackLink } from "@/components/ui/BackLink";
@@ -87,11 +88,11 @@ export default async function BoardArchivePage({
                     : ""}
                 </p>
               </div>
-              {canEdit && <form action={restoreCardAction.bind(null, boardId, c.id)}>
+              {canEdit && <ActionForm action={restoreCardAction.bind(null, boardId, c.id)}>
                 <SubmitButton className="btn-secondary btn-sm shrink-0">
                   <Icon icon={Undo2} /> Zurückholen
                 </SubmitButton>
-              </form>}
+              </ActionForm>}
             </div>
           ))}
         </div>

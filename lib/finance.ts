@@ -8,6 +8,7 @@ import { isResourceOwner, additionalOwnedIds } from "@/lib/board-ownership";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   boards,
   financeBoardAccess,
@@ -40,7 +41,7 @@ export async function resolveSourceBoards(fb: FinanceBoard): Promise<{
     .from(financeBoardSources)
     .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, financeBoardSources.boardId)))
     .where(eq(financeBoardSources.financeBoardId, fb.id))
-    .orderBy(boards.name);
+    .orderBy(byText(boards.name));
 
   const [ownerUser] = await db
     .select()
@@ -127,7 +128,7 @@ async function accessibleFinanceBoardsIncludingArchived(
 ): Promise<FinanceBoard[]> {
   if (!user.isActive) return [];
   if (user.role === "admin") {
-    return db.select().from(financeBoards).where(activeRows.financeBoards).orderBy(financeBoards.name);
+    return db.select().from(financeBoards).where(activeRows.financeBoards).orderBy(byText(financeBoards.name));
   }
   const groupIds = await getUserGroupIds(user.id);
   const ownerRows = await db
@@ -152,7 +153,7 @@ async function accessibleFinanceBoardsIncludingArchived(
     .select()
     .from(financeBoards)
     .where(trashAnd(activeRows.financeBoards, inArray(financeBoards.id, ids)))
-    .orderBy(financeBoards.name);
+    .orderBy(byText(financeBoards.name));
 }
 
 export async function requireFinanceAccess(

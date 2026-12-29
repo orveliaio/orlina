@@ -10,7 +10,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { FileInput } from "@/components/FileInput";
 import { UPLOAD_ROW } from "@/components/ui/action-row";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
-import type { InventoryAttachment } from "@/lib/db/schema";
+import type { ListedAttachment } from "@/lib/inventory-attachment-kinds";
 import {
   deleteInventoryAttachmentConfirmedAction,
   uploadLoanContractAction,
@@ -31,7 +31,7 @@ export function LoanContractUpload({
 }: {
   canEdit?: boolean;
   loanId: number;
-  docs: InventoryAttachment[];
+  docs: ListedAttachment[];
   hasCert?: boolean;
 }) {
   const [state, action, , formRef] = useFormAction(
@@ -65,7 +65,7 @@ export function LoanContractUpload({
                 className="truncate text-brand-600 hover:underline"
               />
               <span className="flex shrink-0 items-center gap-2 text-xs text-muted">
-                {d.uploadedBy == null ? "vom Entleiher" : "bereitgestellt"}
+                {d.fromBorrower ? "vom Entleiher" : "bereitgestellt"}
                 {canEdit && <DeleteConfirm action={deleteInventoryAttachmentConfirmedAction.bind(null,d.id)} wordInModal recycleBin={false} compact buttonLabel="löschen" buttonClassName="text-slate-400 hover:text-red-600" title="Inventardatei endgültig löschen" message="Diese Datei wird endgültig entfernt. Diese Aktion kann nicht rückgängig gemacht werden."/>}
               </span>
             </li>
@@ -93,7 +93,7 @@ export function LoanContractUpload({
           Hochladen
         </SubmitButton>
       </form>}
-      {state.error && <p className="mt-1 text-xs text-danger-700">{state.error}</p>}
+      {state.error && <p role="alert" className="mt-1 text-xs text-danger-700">{state.error}</p>}
     </div>
   );
 }
