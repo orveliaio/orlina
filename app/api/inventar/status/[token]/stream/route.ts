@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { clientIp } from "@/lib/client-ip";
 import { getLoanByToken } from "@/lib/inventory-loans";
 import { inventoryChangeSSE } from "@/lib/sse";
 
+export { HEAD } from "@/lib/sse";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -18,5 +20,5 @@ export async function GET(
 
   // Token einmalig beim Abonnieren auflösen; die Änderungsereignisse tragen nur IDs.
   const loanId = loan.id;
-  return inventoryChangeSSE(request.signal, (c) => c.loanId === loanId);
+  return inventoryChangeSSE(request.signal, (c) => c.loanId === loanId, undefined, await clientIp());
 }

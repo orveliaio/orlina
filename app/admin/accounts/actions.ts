@@ -12,14 +12,15 @@ import { eq, max } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { accounts, financeBoards } from "@/lib/db/schema";
-import { isForeignKeyViolation } from "@/lib/db-errors";
+import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-errors";
+import { sanitizeSingleLine } from "@/lib/text";
 import { requireAdmin } from "@/lib/auth";
 import { validIban } from "@/lib/cashbook/validation";
 
 export type State = { error?: string; success?: string };
 
 const nameSchema = z.object({
-  name: z.string().trim().min(1, "Bezeichnung erforderlich.").max(120),
+  name: z.preprocess(sanitizeSingleLine, z.string().min(1, "Bezeichnung erforderlich.").max(120, "Die Bezeichnung darf höchstens 120 Zeichen haben.")),
 });
 
 function parseIban(raw: FormDataEntryValue | null): { iban: string } | { error: string } {
@@ -52,9 +53,14 @@ export async function createAccountAction(
   const source = await parseFinanceBoard(formData.get("financeBoardId"));
   if ("error" in source) return source;
   const [row] = await db.select({ m: max(accounts.position) }).from(accounts).where(activeRows.accounts);
-  await db
-    .insert(accounts)
-    .values({ name: parsed.data.name, iban: iban.iban, financeBoardId: source.id, position: (row?.m ?? -1) + 1 });
+  try {
+    await db
+      .insert(accounts)
+      .values({ name: parsed.data.name, iban: iban.iban, financeBoardId: source.id, position: (row?.m ?? -1) + 1 });
+  } catch (error) {
+    if (isUniqueViolation(error)) return { error: "Dieses Konto gibt es bereits." };
+    throw error;
+  }
   revalidatePath("/admin/accounts");
   revalidatePath("/intern/kassenbuch", "layout");
   return { success: `Konto „${parsed.data.name}" angelegt.` };
@@ -97,10 +103,15 @@ export async function renameAccountAction(
   if (clash[0] && clash[0].id !== accountId) {
     return { error: "Diese Bezeichnung ist bereits vergeben." };
   }
-  await db
-    .update(accounts)
-    .set({ name: parsed.data.name })
-    .where(eq(accounts.id, accountId));
+  try {
+    await db
+      .update(accounts)
+      .set({ name: parsed.data.name })
+      .where(eq(accounts.id, accountId));
+  } catch (error) {
+    if (isUniqueViolation(error)) return { error: "Diese Bezeichnung ist bereits vergeben." };
+    throw error;
+  }
   revalidatePath("/admin/accounts");
   return { success: "Umbenannt." };
 }

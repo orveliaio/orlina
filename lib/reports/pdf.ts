@@ -17,11 +17,11 @@
  * übernommen.
  */
 import { PDFDocument, PDFHexString, PDFName, type PDFRef } from "pdf-lib";
-import { PdfRendererUnavailable } from "@/lib/pdf-render/chromium";
+import { isRendererUnavailable } from "@/lib/pdf-render/chromium";
 import { chunkPdf, stampRunningElements, uniquifyFontSubsets, type RunningElements } from "@/lib/pdf-render/compose";
 import { esc, escLines, formatDateTimeDe, htmlDocument, PDF_COLORS } from "@/lib/pdf-render/document";
 import { tableHtml, tablePageFormat, type Table } from "@/lib/export";
-import { LegacyReportPdf } from "./pdf-legacy";
+import { LegacyReportPdf, openForeignPdf, unreadableFacts } from "./pdf-legacy";
 
 export { safeText, wrapText, pdfResponse } from "./pdf-legacy";
 
@@ -31,7 +31,7 @@ type Op =
   | { type: "cover"; title: string; subtitle: string; lines: string[]; level: number }
   | { type: "facts"; title: string; subtitle: string; facts: [string, string][]; level: number }
   | { type: "table"; table: Table }
-  | { type: "append"; bytes: Uint8Array; title: string | null; level: number }
+  | { type: "append"; bytes: Uint8Array; title: string; level: number }
   | { type: "image"; bytes: Uint8Array; mime: string; title: string }
   | { type: "chart"; title: string; subtitle: string; rows: ChartRow[]; marker?: number };
 
@@ -39,6 +39,7 @@ type Bookmark = { title: string; page: number; level: number };
 
 const MAX_IMPORT_BYTES = 300 * 1024 * 1024;
 const MAX_PAGES = 2500;
+const TOO_MANY_PAGES = "Der Report überschreitet 2.500 Seiten. Bitte einen kleineren Zeitraum auswählen.";
 
 const REPORT_CSS = `
   /* Deckblatt */
@@ -178,7 +179,7 @@ function sectionContents(ops: Op[], coverIndex: number): string[] {
     if (op.type === "bookmark" || op.type === "facts") titled.push({ title: op.title, level: op.level });
     else if (op.type === "chart") titled.push({ title: op.title, level: 1 });
     else if (op.type === "table") titled.push({ title: op.table.title, level: 1 });
-    else if (op.type === "append" && op.title) titled.push({ title: op.title, level: op.level });
+    else if (op.type === "append") titled.push({ title: op.title, level: op.level });
   }
   const top = Math.min(...titled.map((entry) => entry.level));
   return [...new Set(titled.filter((entry) => entry.level === top).map((entry) => entry.title))];
@@ -325,41 +326,53 @@ function chartHtml(op: Extract<Op, { type: "chart" }>): string {
 export class ReportPdf {
   private ops: Op[] = [];
   private importedBytes = 0;
+  private sheets = 0;
   private constructor(readonly title: string) {}
 
   static async create(title: string) {
     return new ReportPdf(title);
   }
 
+  /** Jeder Eintrag belegt mindestens eine Seite: Zu große Reports enden so vor dem Einlesen aller Unterlagen. */
+  private add(op: Op) {
+    if (op.type !== "bookmark" && ++this.sheets > MAX_PAGES) throw new Error(TOO_MANY_PAGES);
+    this.ops.push(op);
+  }
+
   bookmark(title: string, level = 0) {
-    this.ops.push({ type: "bookmark", title, level });
+    this.add({ type: "bookmark", title, level });
   }
 
   cover(title: string, subtitle: string, lines: string[] = [], level = 0) {
-    this.ops.push({ type: "cover", title, subtitle, lines, level });
+    this.add({ type: "cover", title, subtitle, lines, level });
   }
 
   async facts(title: string, subtitle: string, facts: [string, string][], level = 1) {
-    this.ops.push({ type: "facts", title, subtitle, facts, level });
+    this.add({ type: "facts", title, subtitle, facts, level });
   }
 
   async table(table: Table) {
-    this.ops.push({ type: "table", table });
+    this.add({ type: "table", table });
   }
 
-  async append(bytes: Uint8Array, title: string | null, level = 2) {
+  async append(bytes: Uint8Array, title: string, level = 2) {
     this.importedBytes += bytes.length;
     if (this.importedBytes > MAX_IMPORT_BYTES) throw new Error("Die Unterlagen überschreiten 300 MB. Bitte einen kleineren Zeitraum auswählen.");
-    this.ops.push({ type: "append", bytes, title, level });
+    this.add({ type: "append", bytes, title, level });
+  }
+
+  /** Hinweisseite statt einer Datei, die sich nicht einfügen lässt. */
+  async unreadable(title: string, level = 2) {
+    this.add({ type: "facts", ...unreadableFacts(title), level });
   }
 
   async image(bytes: Uint8Array, mime: string, title: string) {
-    this.ops.push({ type: "image", bytes, mime, title });
+    this.add({ type: "image", bytes, mime, title });
   }
 
   chart(title: string, subtitle: string, rows: ChartRow[], marker?: number) {
     if (!rows.length) return;
-    this.ops.push({ type: "chart", title, subtitle, rows, marker });
+    this.add({ type: "chart", title, subtitle, rows, marker });
   }
 
   async finish(): Promise<Buffer> {
@@ -368,7 +381,7 @@ export class ReportPdf {
     try {
       return await this.render();
     } catch (error) {
-      if (!(error instanceof PdfRendererUnavailable)) throw error;
+      if (!isRendererUnavailable(error)) throw error;
       console.warn(`[pdf] Report: ${error.message} — verwende pdf-lib-Fallback.`);
       return this.legacy();
     }
@@ -397,7 +410,7 @@ export class ReportPdf {
     const page = (html: string) => htmlDocument({ title: this.title, css: REPORT_CSS, body: html });
     const addPages = async (bytes: Uint8Array, stamp: boolean) => {
       const source = await PDFDocument.load(bytes);
-      if (out.getPageCount() + source.getPageCount() > MAX_PAGES) throw new Error("Der Report überschreitet 2.500 Seiten. Bitte einen kleineren Zeitraum auswählen.");
+      if (out.getPageCount() + source.getPageCount() > MAX_PAGES) throw new Error(TOO_MANY_PAGES);
       const start = out.getPageCount();
       for (const copied of await out.copyPages(source, source.getPageIndices())) out.addPage(copied);
       if (stamp) for (let i = start; i < out.getPageCount(); i++) generated.add(i);
@@ -427,23 +440,15 @@ export class ReportPdf {
         const src = `data:${op.mime === "image/png" ? "image/png" : "image/jpeg"};base64,${Buffer.from(op.bytes).toString("base64")}`;
         await addPages(await chunkPdf(page(`<figure class="image-page"><img src="${src}" alt=""><p>${esc(op.title)}</p></figure>`)), true);
       } else {
-        let source: PDFDocument;
-        try {
-          source = await PDFDocument.load(op.bytes);
-        } catch {
-          throw new Error(`Die PDF-Datei „${op.title ?? "Tabelle"}“ konnte nicht gelesen werden. Bitte die Quelldatei prüfen.`);
+        const source = await openForeignPdf(op.bytes);
+        if (!source) {
+          const notice = unreadableFacts(op.title);
+          marks.push({ title: notice.title, level: op.level, page: at });
+          await addPages(await chunkPdf(page(factsHtml({ type: "facts", ...notice, level: op.level }))), true);
+          continue;
         }
-        if (out.getPageCount() + source.getPageCount() > MAX_PAGES) throw new Error("Der Report überschreitet 2.500 Seiten. Bitte einen kleineren Zeitraum auswählen.");
-        if (op.title) marks.push({ title: op.title, level: op.level, page: at });
-        // Flatten interactive fields on the in-memory export copy, preserving their appearance.
-        const form = source.getForm();
-        if (form.getFields().length) {
-          try {
-            form.flatten({ updateFieldAppearances: false });
-          } catch {
-            throw new Error(`Das PDF „${op.title ?? "Unterlage"}“ enthält nicht exportierbare Formularfelder.`);
-          }
-        }
+        if (out.getPageCount() + source.getPageCount() > MAX_PAGES) throw new Error(TOO_MANY_PAGES);
+        marks.push({ title: op.title, level: op.level, page: at });
         for (const copied of await out.copyPages(source, source.getPageIndices())) out.addPage(copied);
       }
     }

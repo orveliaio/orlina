@@ -4,10 +4,10 @@
 "use client";
 
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { useActionState } from "react";
 import { FileInput } from "@/components/FileInput";
 import { UPLOAD_ROW } from "@/components/ui/action-row";
 import { SubmitButton } from "@/components/SubmitButton";
+import { useFormAction } from "@/components/useFormAction";
 import {
   removeSignatureAction,
   uploadSignatureAction,
@@ -21,7 +21,7 @@ export function SignatureSettings({
   hasSignature: boolean;
   version: string;
 }) {
-  const [state, action] = useActionState<SignatureState, FormData>(
+  const [state, action, , formRef] = useFormAction<SignatureState>(
     uploadSignatureAction,
     {},
   );
@@ -48,7 +48,7 @@ export function SignatureSettings({
         </div>
       )}
 
-      <form action={action} className="space-y-3">
+      <form ref={formRef} action={action} className="space-y-3">
         <div className={UPLOAD_ROW}>
           <FileInput
             name="file"

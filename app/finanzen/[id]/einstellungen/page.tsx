@@ -30,7 +30,7 @@ import { Avatar } from "@/components/Avatar";
 import { OwnerSettings } from "@/components/ownership/OwnerSettings";
 import { RenameFinanceForm } from "@/components/finance/RenameFinanceForm";
 import { accessibleCashbooks } from "@/lib/cashbook/access";
-import { CashbookLinkForm, SourceAccountForm } from "@/components/finance/CashbookLinkForm";
+import { AddSourceForm, CashbookLinkForm, SourceAccountForm } from "@/components/finance/CashbookLinkForm";
 import { SourceExpiredStatusForm } from "@/components/finance/SourceExpiredStatusForm";
 import { CollapsibleSection } from "@/components/board/CollapsibleSection";
 import { FinanceAccountYearForm } from "@/components/finance/FinanceAccountYearForm";
@@ -40,7 +40,6 @@ import {
   addFinanceAccessUserAction,
   addFinanceAccountAction,
   addFinanceExpenseAccountAction,
-  addFinanceSourceAction,
   removeFinanceAccessAction,
   updateFinanceAccessLevelAction,
   removeFinanceAccountAction,
@@ -189,6 +188,7 @@ export default async function FinanceSettingsPage({
           >
             <Select
               name="accountId"
+              ariaLabel="Betroffenes Konto"
               className="w-64"
               searchable
               searchPlaceholder="Konto suchen…"
@@ -243,6 +243,7 @@ export default async function FinanceSettingsPage({
             >
               <Select
                 name="accountId"
+                ariaLabel="Ausgaben-Konto"
                 className="w-64"
                 searchable
                 searchPlaceholder="Konto suchen…"
@@ -304,24 +305,7 @@ export default async function FinanceSettingsPage({
           ))}
         </div>
         {accessibleBoards.length > 0 && (
-          <form
-            action={addFinanceSourceAction.bind(null, fbId)}
-            className="mt-3 flex flex-wrap items-end gap-2"
-          >
-            <Select
-              name="boardId"
-              className="w-64"
-              options={[
-                { value: "", label: "— Board wählen —" },
-                ...accessibleBoards.map((b) => ({
-                  value: String(b.id),
-                  label: b.name,
-                })),
-              ]}
-            />
-            {fb.cashbookId && <Select portal searchable name="accountId" ariaLabel="Konto des Antragsboards" options={[{value:"",label:"Konto auswählen"},...accounts.map(a=>({value:String(a.id),label:a.name}))]}/>}
-            <SubmitButton className="btn-secondary">Hinzufügen</SubmitButton>
-          </form>
+          <AddSourceForm id={fbId} boards={accessibleBoards.map((b) => ({ id: b.id, name: b.name }))} accounts={fb.cashbookId ? accounts.map((a) => ({ id: a.id, name: a.name })) : null} />
         )}
       </CollapsibleSection>
       </>}
@@ -355,7 +339,7 @@ export default async function FinanceSettingsPage({
           >
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <label className="label">Nutzer freigeben</label>
-              <Select
+              <Select ariaLabel="Nutzer freigeben"
                 name="userId"
                 placeholder="Nutzer…"
                 searchable
@@ -379,7 +363,7 @@ export default async function FinanceSettingsPage({
           >
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <label className="label">Gruppe freigeben</label>
-              <Select
+              <Select ariaLabel="Gruppe freigeben"
                 name="groupId"
                 placeholder="Gruppe…"
                 searchable

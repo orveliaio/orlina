@@ -22,7 +22,7 @@ export { EInvoiceError };
 export type PreparedReceipt = { filename: string; pdf: Buffer; invoice: InvoiceSummary | null; original: Buffer | null };
 export type StoredReceipt = StoredFile & { invoice: InvoiceSummary | null; original: StoredFile | null };
 
-const isXml = (file: File) => isInvoiceXmlName(file.name) || ["text/xml", "application/xml"].includes(resolveMime(file));
+export const isXml = (file: File) => isInvoiceXmlName(file.name) || ["text/xml", "application/xml"].includes(resolveMime(file));
 
 /** Fehlermeldung oder null; erlaubt PDF und E-Rechnungen als XML. */
 export function validateReceiptUpload(file: File): string | null {

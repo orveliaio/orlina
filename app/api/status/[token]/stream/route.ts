@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { clientIp } from "@/lib/client-ip";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { cards } from "@/lib/db/schema";
 import { dbErrorWithoutParams } from "@/lib/db-errors";
+import { isTokenShape } from "@/lib/ids";
 import { isPublicCardStreamToken } from "@/lib/public-status";
 import { cardChangeSSE } from "@/lib/sse";
 
+export { HEAD } from "@/lib/sse";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -19,6 +22,7 @@ export async function GET(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
+  if (!isTokenShape(token)) return new Response("Not found", { status: 404 });
   let card: { id: number } | undefined;
   try {
     [card] = await db
@@ -43,5 +47,5 @@ export async function GET(
 
   // Token einmalig beim Abonnieren auflösen; die Änderungsereignisse tragen nur IDs.
   const cardId = card.id;
-  return cardChangeSSE(request.signal, (c) => c.cardId === cardId);
+  return cardChangeSSE(request.signal, (c) => c.cardId === cardId, undefined, await clientIp());
 }

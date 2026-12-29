@@ -8,6 +8,7 @@ import {join} from "node:path";
 import {Pool} from "pg";
 import {drizzle} from "drizzle-orm/node-postgres";
 import {migrate} from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 
 test("new-board finance-field cleanup preserves legacy fields, card values and frozen plans",{skip:!process.env.TEST_BOARD_FIELDS_UPGRADE_URL},async()=>{
  const url=process.env.TEST_BOARD_FIELDS_UPGRADE_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_test_/);
@@ -31,7 +32,7 @@ test("new-board finance-field cleanup preserves legacy fields, card values and f
   }
   const beforeCards=(await pool.query('select * from cards order by id')).rows,beforePlans=(await pool.query('select * from card_budget_plans order by card_id')).rows;
   const oldFields=(await pool.query('select * from board_card_fields where board_id=$1 order by field_key',[oldBoard])).rows;
-  await migrate(drizzle(pool),{migrationsFolder:'drizzle'});
+  await migrateThrough(pool, 100);
   assert.deepEqual((await pool.query('select * from cards order by id')).rows,beforeCards);
   assert.deepEqual((await pool.query('select * from card_budget_plans order by card_id')).rows,beforePlans);
   assert.deepEqual((await pool.query('select * from board_card_fields where board_id=$1 order by field_key',[oldBoard])).rows,oldFields);
@@ -39,5 +40,6 @@ test("new-board finance-field cleanup preserves legacy fields, card values and f
   for(const key of ['account','budget_title','approved_amount'])await assert.rejects(pool.query('insert into board_card_fields(board_id,field_key,visible) values ($1,$2,true)',[newBoard,key]));
   await assert.rejects(pool.query("update board_card_fields set field_key='budget_title' where board_id=$1",[newBoard]));
   await pool.query("update board_card_fields set visible=true where board_id=$1 and field_key='approved_amount'",[oldBoard]);
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(folder,{recursive:true,force:true});}
 });

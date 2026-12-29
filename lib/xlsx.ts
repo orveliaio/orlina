@@ -43,6 +43,8 @@ function esc(s: string): string {
       // In XML 1.0 illegale C0-Steuerzeichen (außer Tab 0x09, LF 0x0A, CR 0x0D)
       // entfernen, sonst lehnt Excel die erzeugte XLSX als beschädigt ab.
       .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+      // Ebenso unzulässig: U+FFFE/U+FFFF und einzelne Surrogate.
+      .replace(/[\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")

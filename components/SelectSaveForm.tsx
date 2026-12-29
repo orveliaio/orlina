@@ -3,8 +3,9 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { Select } from "@/components/Select";
+import { useFormAction } from "@/components/useFormAction";
 
 type State = { error?: string; success?: string };
 
@@ -31,14 +32,14 @@ export function SelectSaveForm({
   submitLabel?: string;
   submitClassName?: string;
 }) {
-  const [state, formAction, pending] = useActionState(action, {} as State);
+  const [state, formAction, pending, formRef] = useFormAction(action, {} as State);
   const [value, setValue] = useState(initial);
   return (
     <div>
-      <form action={formAction} className="flex flex-wrap items-end gap-2">
+      <form ref={formRef} action={formAction} className="flex flex-wrap items-end gap-2">
         <div>
           <label className="label">{label}</label>
-          <Select
+          <Select ariaLabel={label}
             name={name}
             className="w-64"
             value={value}

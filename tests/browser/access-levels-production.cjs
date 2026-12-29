@@ -304,16 +304,10 @@ const assert = require('node:assert/strict');
       await adminContext.addCookies([{name:'orlina_session',value:await sealData(sso.session(adminId),{password:process.env.AUTH_SECRET}),url:base,httpOnly:true,sameSite:'Lax'}]);
       const adminPage=await adminContext.newPage();
       await adminPage.goto(`${base}/finanzen/neu`);await adminPage.waitForURL(url=>url.pathname==='/admin/finanzboards');
-      await adminPage.getByRole('heading',{name:'Finanzübersicht anlegen',exact:true}).waitFor();
-      const creation=adminPage.locator('form').filter({has:adminPage.getByRole('button',{name:'Finanzübersicht erstellen',exact:true})});
-      await creation.screenshot({path:join(output,`finance-admin-creation-${width}.png`)});
-      if(width===1400){
-        await creation.getByLabel('Name',{exact:true}).fill('Admin financial overview '+suffix);
-        await creation.getByRole('button',{name:'Finanzübersicht erstellen',exact:true}).click();
-        await adminPage.waitForURL(/\/finanzen\/\d+\/einstellungen$/);
-        createdFinanceId=Number(new URL(adminPage.url()).pathname.split('/')[2]);
-        assert.equal((await query('select owner_id from finance_boards where id=$1',[createdFinanceId])).rows[0].owner_id,adminId);
-      }
+      await adminPage.getByRole('heading',{name:'Neue Finanzübersichten',exact:true}).waitFor();
+      assert.equal(await adminPage.getByRole('button',{name:'Finanzübersicht erstellen',exact:true}).count(),0);
+      assert.equal(await adminPage.getByRole('main').getByRole('link',{name:'Jahre-Übersicht',exact:true}).last().getAttribute('href'),'/admin/jahre');
+      await adminPage.screenshot({path:join(output,`finance-admin-creation-${width}.png`)});
       // Typed confirmations must reach real Server Actions, including lowercase
       // deletion words accepted by the shared DeleteConfirm component.
       await adminPage.goto(`${base}/admin/users`);

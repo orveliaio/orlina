@@ -8,6 +8,7 @@ import {join} from "node:path";
 import {Pool} from "pg";
 import {drizzle} from "drizzle-orm/node-postgres";
 import {migrate} from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 test("module upgrade keeps the old public form active and preserves legacy fields, files and stored finance values",{skip:!process.env.TEST_APPLICATION_MODULES_UPGRADE_URL},async()=>{
  const url=process.env.TEST_APPLICATION_MODULES_UPGRADE_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_test_/);
  const pool=new Pool({connectionString:url}),folder=await mkdtemp(join(tmpdir(),"orlina-modules-upgrade-"));
@@ -29,7 +30,7 @@ test("module upgrade keeps the old public form active and preserves legacy field
   const snapshot=async(table:string,order:string)=>(await pool.query(`select * from ${table} order by ${order}`)).rows;
   const cards=await snapshot('cards','id'),files=await snapshot('attachments','id'),locations=await snapshot('locations','id');
   const oldFields=(await pool.query('select * from board_card_fields where board_id=$1 order by field_key',[old])).rows;
-  await migrate(drizzle(pool),{migrationsFolder:'drizzle'});
+  await migrateThrough(pool, 101);
   assert.deepEqual(await snapshot('cards','id'),cards);assert.deepEqual(await snapshot('attachments','id'),files);
   assert.deepEqual((await snapshot('locations','id')).map(({module,...row})=>{assert.equal(module,'locations');return row;}),locations);
   assert.deepEqual((await pool.query('select * from board_card_fields where board_id=$1 order by field_key',[old])).rows,oldFields);
@@ -37,5 +38,6 @@ test("module upgrade keeps the old public form active and preserves legacy field
   assert.deepEqual((await pool.query('select active_module,revision from application_form_modules')).rows,[{active_module:'locations',revision:0}]);
   assert.ok((await pool.query('select attachment_fields from boards')).rows.every(row=>row.attachment_fields===null));
   for(const key of ['actual_amount','instruction_date','transfer_date'])await assert.rejects(pool.query('insert into board_card_fields(board_id,field_key,visible) values ($1,$2,true)',[recent,key]));
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(folder,{recursive:true,force:true});}
 });

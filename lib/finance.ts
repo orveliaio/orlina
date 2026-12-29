@@ -20,6 +20,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { isAccountYearArchived, isArchiveReader } from "@/lib/archive-access";
 import { canAccessBoard, getUserGroupIds } from "@/lib/authz";
+import { parseDbId } from "@/lib/ids";
 
 /**
  * Quell-Boards eines Finanzboards, aufgeteilt danach, ob der **Eigentümer**
@@ -27,7 +28,8 @@ import { canAccessBoard, getUserGroupIds } from "@/lib/authz";
  * Daten zugänglicher Quell-Boards; auf nicht-zugängliche wird hingewiesen.
  */
 export async function resolveSourceBoards(fb: FinanceBoard): Promise<{
-  accessible: { id: number; name: string; expiredStatusId: number | null }[];
+  /** excludedStatusIds: Spalten, deren Karten nicht zu den Live-Ausgaben zählen (Verfallen, Abgelehnt, Zurückgezogen). */
+  accessible: { id: number; name: string; expiredStatusId: number | null; excludedStatusIds: number[] }[];
   inaccessible: { id: number; name: string }[];
 }> {
   const rows = await db
@@ -46,11 +48,14 @@ export async function resolveSourceBoards(fb: FinanceBoard): Promise<{
     .where(eq(users.id, fb.ownerId))
     .limit(1);
 
-  const accessible: { id: number; name: string; expiredStatusId: number | null }[] = [];
+  const accessible: { id: number; name: string; expiredStatusId: number | null; excludedStatusIds: number[] }[] = [];
   const inaccessible: { id: number; name: string }[] = [];
   for (const r of rows) {
     if (ownerUser && (await canAccessBoard(asResourceViewer(ownerUser), r.board))) {
-      accessible.push({ id: r.board.id, name: r.board.name, expiredStatusId: r.expiredStatusId });
+      accessible.push({
+        id: r.board.id, name: r.board.name, expiredStatusId: r.expiredStatusId,
+        excludedStatusIds: [r.expiredStatusId, r.board.expiredStatusId, r.board.rejectedStatusId, r.board.withdrawnStatusId].filter((statusId) => statusId != null),
+      });
     } else {
       inaccessible.push({ id: r.board.id, name: r.board.name });
     }
@@ -61,7 +66,7 @@ export async function resolveSourceBoards(fb: FinanceBoard): Promise<{
 export async function getFinanceBoardById(
   id: number,
 ): Promise<FinanceBoard | undefined> {
-  if (!Number.isInteger(id)) return undefined; // NaN/ungültige ID → 404
+  if (parseDbId(id) == null) return undefined; // NaN/ungültige ID → 404
   const [row] = await db
     .select()
     .from(financeBoards)

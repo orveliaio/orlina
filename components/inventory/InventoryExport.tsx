@@ -6,12 +6,13 @@
 import { useState } from "react";
 import { Select } from "@/components/Select";
 
-/** Export der Inventarliste als CSV, mit wählbarer Sortierung. */
-export function InventoryExport({ boardId }: { boardId: number }) {
+/** Export der Inventarliste als CSV, mit wählbarer Sortierung nach sichtbaren Feldern. */
+export function InventoryExport({ boardId, visibleFields }: { boardId: number; visibleFields: string[] }) {
   const [sort, setSort] = useState("name");
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select
+        ariaLabel="Sortierung des Exports"
         className="w-full sm:w-64"
         value={sort}
         onChange={setSort}
@@ -23,7 +24,7 @@ export function InventoryExport({ boardId }: { boardId: number }) {
           { value: "price", label: "Sortierung: Einzelpreis (absteigend)" },
           { value: "purchase_date", label: "Sortierung: Kaufdatum" },
           { value: "condition", label: "Sortierung: Zustand" },
-        ]}
+        ].filter((option) => option.value === "name" || visibleFields.includes(option.value))}
       />
       <a
         href={`/api/inventory/board/${boardId}/export?sort=${sort}`}

@@ -22,8 +22,8 @@ import {
 import { SignPdf } from "@signpdf/signpdf";
 import { P12Signer } from "@signpdf/signer-p12";
 import { pdflibAddPlaceholder } from "@signpdf/placeholder-pdf-lib";
-import { appendPdfRevision, documentHasSignatures } from "@/lib/pdf-incremental";
-import { placeVisibleBox, sanitizeWinAnsi } from "@/lib/pdf-edit";
+import { appendPdfRevision, documentHasSignatures, EncryptedPdfError } from "@/lib/pdf-incremental";
+import { placeVisibleBox, refreshFieldAppearances, sanitizeWinAnsi } from "@/lib/pdf-edit";
 
 const SIGNATURE_LENGTH = 30000;
 // Gleiche Werte wie die Voreinstellungen von @signpdf (Platzhalter, PKCS#7 detached).
@@ -96,6 +96,7 @@ function prepareAcroFormForSigning(doc: PDFDocument): void {
  */
 export async function signPdf(pdf: Buffer, opts: SignOptions): Promise<Buffer> {
   const doc = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+  if (doc.isEncrypted) throw new EncryptedPdfError();
   if (documentHasSignatures(doc)) {
     if (opts.certify) throw new Error("Eine Zertifizierungssignatur muss die erste Signatur eines Dokuments sein.");
     return signPdfIncremental(pdf, opts);
@@ -116,14 +117,26 @@ export async function signPdf(pdf: Buffer, opts: SignOptions): Promise<Buffer> {
   }
 
   await addSignaturePlaceholder(doc, targetPage, opts, widgetRect);
-
-
+  refreshFieldAppearances(doc.getForm());
 
   // @signpdf braucht die ByteRange/Contents im Klartext → keine Object Streams.
-  const withPlaceholder = await doc.save({ useObjectStreams: false });
+  const withPlaceholder = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   const signer = new P12Signer(opts.p12, { passphrase: opts.passphrase });
   const signed = await new SignPdf().sign(Buffer.from(withPlaceholder), signer);
   return signed;
+}
+
+/**
+ * Inhalt eines PDF-Strings. pdf-lib und der Platzhalter von @signpdf schreiben den
+ * Wert unverändert zwischen zwei Klammern: Eine offene Klammer oder ein Backslash im
+ * Grund oder Namen zerstörte sonst das Signaturwörterbuch. Zeichen außerhalb von
+ * Latin-1 werden als UTF-16BE mit Oktalsequenzen geschrieben.
+ */
+function pdfStringContent(value: string): string {
+  const octal = (byte: number) => `\\${byte.toString(8).padStart(3, "0")}`;
+  if (/^[\x20-\x7e\xa1-\xff]*$/.test(value)) return value.replace(/[\\()]/g, "\\$&");
+  const units = [0xfeff, ...Array.from({ length: value.length }, (_, index) => value.charCodeAt(index))];
+  return units.map((unit) => octal(unit >> 8) + octal(unit & 0xff)).join("");
 }
 
 /**
@@ -142,8 +155,8 @@ function certifySignature(doc: PDFDocument, widget: PDFDict, permission: 1 | 2 |
   const signature = doc.context.obj({
     Type: "Sig", Filter: "Adobe.PPKLite", SubFilter: SUBFILTER_ADOBE_PKCS7_DETACHED, ByteRange: byteRange,
     Contents: PDFHexString.of(String.fromCharCode(0).repeat(SIGNATURE_LENGTH)),
-    Reason: PDFString.of(opts.reason ?? "Digitale Signatur"), M: PDFString.fromDate(signingTime), ContactInfo: PDFString.of(""),
-    Name: PDFString.of(opts.signerName), Location: PDFString.of(opts.location ?? ""),
+    Reason: PDFString.of(pdfStringContent(opts.reason ?? "Digitale Signatur")), M: PDFString.fromDate(signingTime), ContactInfo: PDFString.of(""),
+    Name: PDFString.of(pdfStringContent(opts.signerName)), Location: PDFString.of(pdfStringContent(opts.location ?? "")),
     Prop_Build: { Filter: { Name: "Adobe.PPKLite" }, App: { Name: "Orlina" } },
     Reference: [{ Type: "SigRef", TransformMethod: "DocMDP", TransformParams: { Type: "TransformParams", P: permission, V: PDFName.of("1.2") } }],
   });
@@ -159,8 +172,8 @@ async function addSignaturePlaceholder(doc: PDFDocument, page: PDFPage, opts: Si
   let counter = 1;
   while (usedNames.has(`Signature${counter}`)) counter++;
   const signingTime = new Date();
-  pdflibAddPlaceholder({pdfPage:page, reason:opts.reason ?? "Digitale Signatur", contactInfo:"", name:opts.signerName,
-    location:opts.location ?? "", signingTime, widgetRect, appName:"Orlina", signatureLength:SIGNATURE_LENGTH});
+  pdflibAddPlaceholder({pdfPage:page, reason:pdfStringContent(opts.reason ?? "Digitale Signatur"), contactInfo:"", name:pdfStringContent(opts.signerName),
+    location:pdfStringContent(opts.location ?? ""), signingTime, widgetRect, appName:"Orlina", signatureLength:SIGNATURE_LENGTH});
   const fields = doc.catalog.lookup(PDFName.of("AcroForm"), PDFDict).lookup(PDFName.of("Fields"), PDFArray);
   const widget = fields.lookup(fields.size()-1, PDFDict);
   widget.set(PDFName.of("T"), PDFString.of(`Signature${counter}`));
@@ -340,7 +353,6 @@ async function drawAdditionalText(doc: PDFDocument, annotations: NonNullable<Sig
 export function appendPdfSignatureDetails(pdf: Buffer, fieldNames: string | readonly string[], value: string): Promise<Buffer> {
   const names = typeof fieldNames === "string" ? [fieldNames] : fieldNames;
   return appendPdfRevision(pdf, async doc => {
-    let field;
     const fieldName = names.find(name => {
       try { doc.getForm().getTextField(name); return true; } catch { return false; }
     });
@@ -348,8 +360,14 @@ export function appendPdfSignatureDetails(pdf: Buffer, fieldNames: string | read
     const fields = doc.getForm().getFields().filter(candidate => candidate.getName() === fieldName || candidate.getName().startsWith(`${fieldName}_`));
     const font = await doc.embedFont(StandardFonts.Helvetica);
     for (const candidate of fields) {
-      field = doc.getForm().getTextField(candidate.getName());
-      field.setText(sanitizeWinAnsi(value));
+      const field = doc.getForm().getTextField(candidate.getName());
+      const text = sanitizeWinAnsi(value);
+      field.setText(text);
+      // Einzeiliges Feld: Ohne Verkleinern schnitte ein langer Ort das Datum dahinter ab.
+      const width = field.acroField.getWidgets()[0]?.getRectangle().width ?? 0;
+      let size = 9.5;
+      while (size > 4 && font.widthOfTextAtSize(text, size) > width - 4) size -= 0.25;
+      if (width > 4 && size < 9.5) field.setFontSize(size);
       field.updateAppearances(font);
     }
   });

@@ -2,89 +2,42 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ---------------------------------------------------------------------------
-   Selbst gehostete Hausschrift: IBM Plex Sans (SIL OFL 1.1, app/fonts/).
-   Verleiht der Oberfläche eine präzise, redaktionelle Architektur-Typografie.
-   --------------------------------------------------------------------------- */
+/* Ersatzschrift, bis IBM Plex Sans geladen ist: Arial je Schnitt auf Breite und Höhe von Plex gebracht, damit der Wechsel nichts umbricht. */
 @font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
+  font-family: "Plex Fallback";
   font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-ext-400-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 100.7%;
+  ascent-override: 101.79%;
+  descent-override: 27.31%;
+  line-gap-override: 0%;
 }
 @font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-ext-400-italic.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-400-italic.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
+  font-family: "Plex Fallback";
   font-weight: 500;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-ext-500-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 102.8%;
+  ascent-override: 99.71%;
+  descent-override: 26.75%;
+  line-gap-override: 0%;
 }
 @font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
+  font-family: "Plex Fallback";
   font-weight: 600;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-ext-600-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 97.0%;
+  ascent-override: 105.67%;
+  descent-override: 28.35%;
+  line-gap-override: 0%;
 }
 @font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
+  font-family: "Plex Fallback";
   font-weight: 700;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-ext-700-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("./fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 98.3%;
+  ascent-override: 104.27%;
+  descent-override: 27.98%;
+  line-gap-override: 0%;
 }
 
 /* ---------------------------------------------------------------------------
@@ -93,7 +46,7 @@
 :root {
   color-scheme: light;
 
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-sans: var(--font-plex-ext), var(--font-plex), "Plex Fallback", ui-sans-serif, system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --font-mono: var(--font-sans);
 
   /* Flächen (zurückhaltend warmes Papier, kaum Beige) */
@@ -140,6 +93,8 @@
 
   /* Fokus */
   --focus-ring: 0 0 0 3px rgba(51, 106, 230, 0.24);
+  /* Für Elemente am Rand scrollender oder abschneidender Behälter: der äußere Ring wäre dort unsichtbar. */
+  --focus-ring-inset: inset 0 0 0 2px rgba(51, 106, 230, 0.55);
   --focus-ring-danger: 0 0 0 3px rgba(200, 50, 43, 0.22);
 
   /* Taktile Papier-Schatten mit warmem Tinten-Schatten */
@@ -158,8 +113,17 @@
 }
 
 @layer base {
+  /* Unsichtbare Texte (sr-only) sind absolut positioniert: Ohne Bezugsrahmen entkommen sie
+     seitlich scrollbaren Tabellen und machen auf dem Handy die ganze Seite breiter. */
+  :where(.overflow-x-auto) { position: relative; }
+  /* Raster ohne ausdrückliche Grundspalte: Lange Namen dürfen die Spalte nicht über die Seite hinaus aufdrücken.
+     Jede `grid-cols-*`-Klasse hat Vorrang. */
+  :where(.grid) { grid-template-columns: minmax(0, 1fr); }
   body {
     @apply bg-app font-sans text-sm text-primary antialiased;
+    /* Lange Dateinamen und Links brechen um, statt die Seite auf dem Handy zu verbreitern. */
+    overflow-wrap: break-word;
+    min-height: 100dvh;
     text-rendering: optimizeLegibility;
     font-feature-settings: "cv01" 1, "ss01" 1;
   }
@@ -457,8 +421,64 @@ html:has(.app-shell) body {
   }
 }
 
+/* Meldungen, zu denen ein Formular scrollt (components/reveal-alert.ts), nicht an den Rand oder hinter feste Leisten legen. */
+[role="alert"] {
+  scroll-margin-block: 1rem;
+}
+main [role="alert"] {
+  scroll-margin-top: calc(var(--page-header-h, 0px) + 1rem);
+}
+@media (max-width: 767px) {
+  main [role="alert"] {
+    scroll-margin-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+}
+
 /* Platz der Bildlaufleiste immer reservieren: Seiten mit und ohne Bildlauf, offene Dialoge (body overflow hidden) und
    Seitenwechsel verschieben den Inhalt nicht seitlich (DESIGN.md §4.1). */
 html {
   scrollbar-gutter: stable;
+  background-color: var(--bg-app);
+}
+/* Bei sichtbaren Bildlaufleisten reicht kein Element in den reservierten Streifen:
+   Er bliebe neben einem offenen Dialog hell. Farbe = Overlay über der Papierfläche. */
+html:has([aria-modal="true"]) {
+  background-color: color-mix(in srgb, rgb(11 21 40) 52%, var(--bg-app));
+  /* Nur beim Öffnen: Der Dialog verschwindet beim Schließen sofort, der Streifen soll nicht nachlaufen. */
+  transition: background-color var(--duration-base) var(--ease-out);
+}
+
+/* Windows-Kontrastmodus: Der Browser entfernt dort Flächen und Schatten. Schalter,
+   Auswahl und Balken brauchen deshalb eigene Kennzeichen in Systemfarben. */
+@media (forced-colors: active) {
+  .switch {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  .switch::before {
+    background-color: CanvasText;
+  }
+  .switch:checked {
+    background-color: Highlight;
+    box-shadow: inset 0 0 0 1px Highlight;
+  }
+  .switch:checked::before {
+    background-color: Canvas;
+  }
+  .switch:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  :is([aria-current="page"]:not(ol *), [aria-pressed="true"], [aria-selected="true"], label:has(> input[type="radio"].sr-only:checked)):not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .meter-track {
+    border: 1px solid CanvasText;
+  }
+  .meter-fill {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
 }

@@ -21,6 +21,8 @@ export function parseEuroToCents(input: string): number | null {
   const hasDot = s.includes(".");
   if (hasComma) {
     // Komma = Dezimaltrenner, etwaige Punkte = Tausender ("1.234,56", "1234,56").
+    // Falsch gruppierte Punkte ("1.5,00", "12.34,5") sind ein Tippfehler, kein Betrag.
+    if (!/^(\d+|\d{1,3}(\.\d{3})+),/.test(s)) return null;
     s = s.replace(/\./g, "").replace(",", ".");
   } else if (hasDot) {
     // Nur Punkt: als Dezimaltrenner werten, wenn genau EIN Punkt mit 1–2

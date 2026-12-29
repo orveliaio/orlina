@@ -6,15 +6,17 @@
 // sind öffentlich; Zugriff auf einen Entwurf gibt ausschließlich sein Entwurfslink,
 // Zugriff auf einen Antrag ausschließlich sein Status-Link.
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boards, cards } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { checkFormTiming, FORM_GUARD_EXPIRED_MESSAGE, isHoneypotFilled, makeFormGuard } from "@/lib/antispam";
 import { allowFormRequest } from "@/lib/rate-limit";
+import { parseDbId } from "@/lib/ids";
 import { publicBaseUrl } from "@/lib/public-api";
 import { resolveApplicationCardId } from "@/lib/public-status";
-import { createDraft, createDraftFromCard, draftTokenFromInput, DraftError, loadDraft, replaceDraftStudentCard, saveDraft } from "@/lib/application-portal/drafts";
+import { createDraft, createDraftFromCard, draftTokenFromInput, DraftError, loadDraft, replaceDraftStudentCard, saveDraft, submittedApplication } from "@/lib/application-portal/drafts";
 import { amendmentGateTx, draftState, submitDraft, SubmissionError, type SubmitInput } from "@/lib/application-portal/submission";
 import { withdrawApplication, withdrawalGate, WithdrawalError } from "@/lib/application-portal/withdrawal";
 import { currentVersion, draftFromVersion, versionItems, versionPayload } from "@/lib/application-portal/versions";
@@ -41,7 +43,7 @@ export async function createDraftAction(_previous: State, form: FormData): Promi
 export async function continueDraftAction(_previous: State, form: FormData): Promise<State> {
   if (!(await allowFormRequest("application-draft-continue"))) return { error: "Zu viele Anfragen. Bitte versuche es in einer Minute erneut." };
   const token = draftTokenFromInput(String(form.get("link") ?? ""));
-  if (!token || !(await loadDraft(token))) return { error: "Zu diesem Link gibt es keinen Entwurf. Entwürfe werden 30 Tage nach der letzten Änderung gelöscht." };
+  if (!token || !((await loadDraft(token)) || (await submittedApplication(token)))) return { error: "Zu diesem Link gibt es keinen Entwurf. Entwürfe werden 30 Tage nach der letzten Änderung gelöscht." };
   redirect(`/antrag/entwurf/${token}`);
 }
 
@@ -51,17 +53,20 @@ export type SaveResult = { revision?: number; error?: string; issues?: Record<St
 export async function saveDraftAction(token: string, revision: number, data: unknown, locationId: number | null): Promise<SaveResult> {
   if (!(await allowFormRequest("application-draft-save", { limit: 240, windowMs: 60_000 }))) return { error: "Zu viele Speichervorgänge. Bitte kurz warten." };
   try {
-    const saved = await saveDraft(token, revision, data, Number.isSafeInteger(locationId) ? locationId : null);
+    const saved = await saveDraft(token, revision, data, parseDbId(locationId));
     const state = await draftState(token);
     return { revision: saved.revision, hash: state.hash, issues: stepIssues(state.data, { hasStudentCard: !!state.draft.studentCardPath, locationValid: !!state.location, thresholdCents: state.location?.thresholdCents ?? 3000 }) };
   } catch (error) { return { error: message(error, "Der Entwurf konnte nicht gespeichert werden.") }; }
 }
 
-export async function replaceStudentCardAction(token: string, _previous: State, form: FormData): Promise<State & { success?: string }> {
+export async function replaceStudentCardAction(token: string, expectedRevision: number, shown: { data: unknown; locationId: number | null }, _previous: State, form: FormData): Promise<State & { success?: string; revision?: number; hash?: string }> {
   if (!(await allowFormRequest("application-draft-upload"))) return { error: "Zu viele Anfragen. Bitte versuche es in einer Minute erneut." };
   const file = form.get("student_card");
   if (!(file instanceof File) || !file.size) return { error: "Bitte wähle eine Datei aus." };
-  try { await replaceDraftStudentCard(token, file); return { success: "Studierendenausweis ersetzt." }; }
+  try {
+    const revision = await replaceDraftStudentCard(token, expectedRevision, file, { data: shown?.data, locationId: parseDbId(shown?.locationId) });
+    return { success: "Studierendenausweis ersetzt.", revision, hash: (await draftState(token)).hash };
+  }
   catch (error) { return { error: message(error, "Die Datei konnte nicht gespeichert werden.") }; }
 }
 
@@ -69,7 +74,7 @@ export async function replaceStudentCardAction(token: string, _previous: State, 
 export async function submitDraftAction(token: string, input: SubmitInput): Promise<{ error?: string }> {
   if (!(await allowFormRequest("application-submit"))) return { error: "Zu viele Anfragen. Bitte versuche es in einer Minute erneut." };
   let statusToken: string;
-  try { ({ statusToken } = await submitDraft(token, input)); }
+  try { ({ statusToken } = await submitDraft(token, input, (work) => after(work))); }
   catch (error) { return { error: message(error, "Der Antrag konnte nicht eingereicht werden. Bitte versuche es erneut.") }; }
   redirect(`${publicBaseUrl()}/status/${statusToken}?eingereicht=1`);
 }

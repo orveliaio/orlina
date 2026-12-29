@@ -5,6 +5,7 @@
 
 import { useActionState, useState } from "react";
 import { UserMultiTypeahead } from "@/components/antrag/UserMultiTypeahead";
+import { callAction } from "@/components/callAction";
 import { useRetainedForm } from "@/components/useRetainedForm";
 
 type State = { error?: string; success?: string };
@@ -30,7 +31,7 @@ export function TriggerAssignmentForm({
   initialUsers: U[];
   assigneeVisible: boolean;
 }) {
-  const [state, formAction, pending] = useActionState(action, {} as State);
+  const [state, formAction, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => action(previous, form)), {});
   const [clear, setClear] = useState(initialClear);
   const [selected, setSelected] = useState<U[]>(initialUsers);
   const formRef = useRetainedForm();
@@ -62,6 +63,7 @@ export function TriggerAssignmentForm({
           <div>
             <label className="label">Zusätzlich zuweisen zu</label>
             <UserMultiTypeahead
+              ariaLabel="Zusätzlich zuweisen zu"
               boardId={boardId}
               initial={initialUsers}
               onChange={setSelected}

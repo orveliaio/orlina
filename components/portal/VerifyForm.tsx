@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState } from "react";
+
 import { CheckCircle2, CircleAlert, CircleHelp } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { FileInput } from "@/components/FileInput";
+import { useFormAction } from "@/components/useFormAction";
 
 type State = { error?: string; guard?: { ts: string; sig: string }; result?: { status: string; text: string; detail?: string; warning?: string; link?: string } };
 
 /** Formular „Antrag prüfen“ (öffentlich mit Zeitfalle, intern ohne). */
 export function VerifyForm({ action, guard }: { action: (previous: State, form: FormData) => Promise<State>; guard?: { ts: string; sig: string } }) {
-  const [state, formAction, pending] = useActionState(action, {} as State);
+  const [state, formAction, pending, formRef] = useFormAction(action, {} as State);
   const current = state.guard ?? guard;
   const tone = state.result?.status === "valid" ? "border-green-200 bg-green-50 text-green-900" : state.result?.status === "modified" ? "border-red-200 bg-red-50 text-red-900" : "border-slate-200 bg-slate-50 text-slate-800";
-  return <form action={formAction} noValidate className="space-y-4">
+  return <form ref={formRef} action={formAction} noValidate className="space-y-4">
     {current && <><input type="hidden" name="ts" value={current.ts} /><input type="hidden" name="sig" value={current.sig} /><div className="absolute left-[-9999px] top-[-9999px]" aria-hidden="true"><label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" /></label></div></>}
     <FileInput name="file" accept="application/pdf,.pdf" required />
     <p className="text-xs text-muted">Die Datei wird nur für die Prüfung verarbeitet und nicht gespeichert (höchstens 25 MB).</p>

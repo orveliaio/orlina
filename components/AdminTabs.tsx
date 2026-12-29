@@ -3,6 +3,7 @@
 
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
@@ -67,10 +68,22 @@ const groups: { label: string; items: { href: string; label: string; exact?: boo
  */
 export function AdminTabs() {
   const pathname = usePathname() ?? "";
+  const chips = useRef<HTMLDivElement>(null);
+  const shown = useRef(false);
+  // Auf dem Handy läge der offene Bereich sonst außerhalb des Bildschirms.
+  useLayoutEffect(() => {
+    const row = chips.current;
+    const active = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    // Beim Laden zeigt der Browser ihn über `scroll-initial-target` schon selbst.
+    if (!row || !active || row.scrollLeft > 0 && !shown.current) { shown.current = true; return; }
+    shown.current = true;
+    const offset = active.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
+    row.scrollLeft = offset - (row.clientWidth - active.offsetWidth) / 2;
+  }, [pathname]);
   const isActive = (item: { href: string; exact?: boolean }) => (item.exact ? pathname === item.href : pathname.startsWith(item.href));
   return (
     <nav aria-label="Admin-Bereiche" className="settings-nav">
-      <div className="scrollbar-none -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:hidden">
+      <div ref={chips} className="scrollbar-none -mx-4 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 lg:hidden">
         {groups.flatMap((group) => group.items).map((item) => {
           const active = isActive(item);
           return (
@@ -81,7 +94,7 @@ export function AdminTabs() {
               className={clsx(
                 "inline-flex h-8 shrink-0 items-center rounded-lg border px-3 text-small font-medium transition-colors duration-fast",
                 active
-                  ? "border-chrome-bg bg-chrome-bg text-white shadow-xs"
+                  ? "border-chrome-bg bg-chrome-bg text-white shadow-xs [scroll-initial-target:nearest]"
                   : "border-subtle bg-surface text-neutral-700 hover:border-strong",
               )}
             >

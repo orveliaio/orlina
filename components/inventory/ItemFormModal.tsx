@@ -5,7 +5,9 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { Plus, Trash2 } from "lucide-react";
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { callAction } from "@/components/callAction";
+import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
 import { Modal } from "@/components/Modal";
 import { MultiSelect } from "@/components/MultiSelect";
@@ -42,6 +44,7 @@ export function ItemFormModal({
   onClose,
   onSaved,
   onOptionAdded,
+  leaveAfterDelete = false,
 }: {
   boardId: number;
   item: InventoryItemView | null;
@@ -52,16 +55,23 @@ export function ItemFormModal({
   onClose: () => void;
   onSaved: () => void;
   onOptionAdded: (kind: OptionKind, opt: Opt) => void;
+  /** Auf der Seite des Gegenstands: Nach dem Löschen zurück zur Inventarliste. */
+  leaveAfterDelete?: boolean;
 }) {
   const isEdit = !!item;
-  const [state, formAction, pending] = useActionState(
+  const [state, formAction, pending, saveRef] = useFormAction(
     isEdit ? updateInventoryItemAction : createInventoryItemAction,
     {} as ItemActionState,
   );
-  const [delState, delAction, delPending] = useActionState(
+  const [delState, delAction, delPending, deleteRef] = useFormAction(
     deleteInventoryItemAction,
     {} as ItemActionState,
   );
+  // Speichern und Löschen teilen sich das Formular (`formAction` am Button).
+  const formRef = useCallback((form: HTMLFormElement | null) => {
+    const cleanups = [saveRef(form), deleteRef(form)];
+    return () => cleanups.forEach((cleanup) => cleanup?.());
+  }, [saveRef, deleteRef]);
 
   const [locationId, setLocationId] = useState<number | null>(
     item?.locationId ?? null,
@@ -82,14 +92,15 @@ export function ItemFormModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteWord,setDeleteWord]=useState("");
 
+  const done = (state.ok && !state.skipped) || delState.ok;
   useEffect(() => {
-    if (state.ok || delState.ok) onSaved();
-  }, [state.ok, delState.ok, onSaved]);
+    if (done) onSaved();
+  }, [done, onSaved]);
 
   const show = (k: string) => visibleFields.includes(k);
 
   async function addOption(kind: OptionKind, name: string) {
-    const res = await addInventoryOptionAction({ boardId, kind, name });
+    const res = await callAction(() => addInventoryOptionAction({ boardId, kind, name }));
     if ("error" in res) return res.error;
     onOptionAdded(kind, { id: res.id, name: res.name });
     if (kind === "category") setCategoryIds((ids) => [...ids, res.id]);
@@ -102,17 +113,40 @@ export function ItemFormModal({
   const hasKauf = show("price") || show("purchase_date") || show("vendor");
   const hasNotes = show("notes") || !isEdit;
 
+  // Angelegt, aber nicht jeder Beleg gespeichert: Das Formular verschwindet, ein
+  // zweites „Anlegen" ergäbe sonst einen doppelten Gegenstand.
+  if (state.skipped) {
+    return (
+      <Modal open portal onClose={onSaved} title="Gegenstand angelegt" maxWidth="max-w-2xl">
+        <div role="alert" className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
+          <p className="font-medium">Diese Kaufbelege wurden nicht gespeichert:</p>
+          <ul className="mt-1 list-disc space-y-0.5 break-words pl-5">
+            {state.skipped.map((entry, index) => <li key={index}>{entry}</li>)}
+          </ul>
+        </div>
+        <p className="mt-3 text-sm text-secondary">Du kannst sie am Gegenstand unter „Kaufbelege“ nachträglich hochladen.</p>
+        <div className="mt-5 flex justify-end">
+          <button type="button" onClick={onSaved} className="btn-primary">Schließen</button>
+        </div>
+      </Modal>
+    );
+  }
+
   return (
     <Modal
       open
       portal
+      busy={pending || delPending}
       onClose={onClose}
       title={isEdit ? "Gegenstand bearbeiten" : "Neuer Gegenstand"}
       maxWidth="max-w-4xl"
     >
-      <form action={formAction} noValidate>
+      <form ref={formRef} action={formAction} noValidate>
         {isEdit ? (
-          <input type="hidden" name="itemId" value={item.id} />
+          <>
+            <input type="hidden" name="itemId" value={item.id} />
+            {leaveAfterDelete && <input type="hidden" name="leaveAfterDelete" value="1" />}
+          </>
         ) : (
           <input type="hidden" name="boardId" value={boardId} />
         )}
@@ -365,6 +399,10 @@ export function ItemFormModal({
           )}
           {isEdit && confirmDelete && (
             <div className="flex flex-wrap items-end gap-2 rounded-lg bg-danger-50 p-3">
+              <p className="w-full text-small text-danger-800">
+                {item.lentQuantity > 0 && <strong className="font-semibold">Der Gegenstand ist aktuell verliehen{item.activeBorrower ? ` (${item.activeBorrower})` : ""}. </strong>}
+                Leihvorgänge, die nur diesen Gegenstand betreffen, werden mit Karte und Unterlagen gelöscht. Vorgänge mit weiteren Gegenständen bleiben bestehen.
+              </p>
               <label className="flex min-w-0 flex-col text-small text-danger-800">
                 Zum endgültigen Löschen LÖSCHEN eingeben
                 <input
@@ -417,7 +455,7 @@ export function ItemFormModal({
               <span aria-hidden />
             )}
             <div className="ml-auto flex gap-2">
-              <button type="button" onClick={onClose} className="btn-secondary">
+              <button type="button" onClick={onClose} disabled={pending || delPending} className="btn-secondary">
                 Abbrechen
               </button>
               <button type="submit" disabled={pending} className="btn-primary">

@@ -167,10 +167,13 @@ export default async function StatusPage({
           Entfällt, sobald der Antrag archiviert ist. */}
       <div className="card mt-6 space-y-3 p-6">
         <h2 className="text-lg font-semibold">Dateien einreichen</h2>
-        {isArchived && (
+        {!antrag.canUploadDocuments && (
           <p className="text-sm text-slate-500">
-            Dieser Antrag ist abgeschlossen. Es können keine
-            weiteren Dateien mehr hinzugefügt werden.
+            {canReceipt
+              ? "Allgemeine Dateien können zu diesem Antrag nicht mehr hinzugefügt werden. Quittungen reichst du unten im Bereich ‚Quittung einreichen‘ ein."
+              : isArchived
+                ? "Dieser Antrag ist abgeschlossen. Es können keine weiteren Dateien mehr hinzugefügt werden."
+                : "Zu diesem Antrag können keine weiteren Dateien mehr hinzugefügt werden."}
           </p>
         )}
           <PublicGate allowed={antrag.canUploadDocuments} className="space-y-4">

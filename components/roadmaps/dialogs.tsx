@@ -25,7 +25,7 @@ export function GoalDialog({ roadmapId, sections, members, onClose }: { roadmapI
     run(() => createGoalAction(roadmapId, { title, description, sectionId: section ? Number(section) : null, targetDate: date, assigneeIds: people.map(Number) }), { onError: setError, onSuccess: () => { toast("Ziel angelegt."); onClose(); } });
   }
   return (
-    <Modal portal manageFocus open onClose={onClose} title="Neues Ziel">
+    <Modal portal manageFocus open busy={pending} onClose={onClose} title="Neues Ziel">
       <form onSubmit={submit} noValidate>
         <div className="space-y-4">
           <div><label htmlFor="goal-title" className="label">Was soll erreicht werden?</label><input id="goal-title" className="input" autoFocus maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="z. B. Neue Website veröffentlichen" /></div>
@@ -37,7 +37,7 @@ export function GoalDialog({ roadmapId, sections, members, onClose }: { roadmapI
           <div><span className="label">Verantwortlich (optional)</span><MultiSelect ariaLabel="Verantwortlich" placeholder="Niemand" searchable options={personOptions(members)} values={people} onToggle={(value) => setPeople((current) => current.includes(value) ? current.filter((entry) => entry !== value) : [...current, value])} /></div>
           {error && <ConfirmError>{error}</ConfirmError>}
         </div>
-        <ConfirmFooter><button type="button" className="btn-secondary" onClick={onClose}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">Ziel anlegen</button></ConfirmFooter>
+        <ConfirmFooter><button type="button" className="btn-secondary" disabled={pending} onClick={onClose}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">Ziel anlegen</button></ConfirmFooter>
       </form>
     </Modal>
   );
@@ -53,14 +53,14 @@ export function SectionDialog({ roadmapId, section, goalCount = 0, onClose }: { 
     run(() => section ? updateSectionAction(roadmapId, section.id, input) : createSectionAction(roadmapId, input), { onError: setError, onSuccess: onClose });
   }
   if (section && removing) return (
-    <Modal portal manageFocus open onClose={onClose} title="Abschnitt löschen">
+    <Modal portal manageFocus open busy={pending} onClose={onClose} title="Abschnitt löschen">
       <p className="text-sm text-secondary">Der Abschnitt „{section.name}“ wird entfernt. {goalCount ? `${goalCount === 1 ? "Sein Ziel bleibt" : `Seine ${goalCount} Ziele bleiben`} erhalten und ${goalCount === 1 ? "steht" : "stehen"} danach unter „Ohne Abschnitt“.` : "Er enthält keine Ziele."}</p>
       {error && <ConfirmError>{error}</ConfirmError>}
       <ConfirmFooter><button type="button" className="btn-secondary" onClick={() => setRemoving(false)}>Zurück</button><button type="button" className="btn-danger" disabled={pending} onClick={() => run(() => deleteSectionAction(roadmapId, section.id), { onError: setError, onSuccess: onClose })}>Abschnitt löschen</button></ConfirmFooter>
     </Modal>
   );
   return (
-    <Modal portal manageFocus open onClose={onClose} title={section ? "Abschnitt bearbeiten" : "Neuer Abschnitt"}>
+    <Modal portal manageFocus open busy={pending} onClose={onClose} title={section ? "Abschnitt bearbeiten" : "Neuer Abschnitt"}>
       <form onSubmit={submit} noValidate>
         <div className="space-y-4">
           <div><label htmlFor="section-name" className="label">Name</label><input id="section-name" className="input" autoFocus maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="z. B. Wintersemester 2026/27 oder Vorbereitung" /></div>
@@ -73,7 +73,7 @@ export function SectionDialog({ roadmapId, section, goalCount = 0, onClose }: { 
         </div>
         <ConfirmFooter>
           {section && <button type="button" className="btn-ghost text-danger-700 sm:mr-auto" onClick={() => { setError(""); setRemoving(true); }}>Abschnitt löschen</button>}
-          <button type="button" className="btn-secondary" onClick={onClose}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">{section ? "Speichern" : "Abschnitt anlegen"}</button>
+          <button type="button" className="btn-secondary" disabled={pending} onClick={onClose}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">{section ? "Speichern" : "Abschnitt anlegen"}</button>
         </ConfirmFooter>
       </form>
     </Modal>

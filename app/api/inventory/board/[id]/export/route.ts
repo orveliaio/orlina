@@ -11,6 +11,7 @@ import {
   type InventoryItemView,
 } from "@/lib/inventory-items";
 import { conditionLabel } from "@/lib/inventory-condition";
+import { getVisibleInventoryFieldKeys, type InventoryFieldKey } from "@/lib/inventory-fields";
 import { contentDisposition } from "@/lib/attachments";
 import { buildCsv } from "@/lib/csv";
 
@@ -24,7 +25,7 @@ function euro(cents: number | null): string {
 function availabilityText(it: InventoryItemView): string {
   if (it.condition !== "active") return conditionLabel(it.condition);
   if (!it.lendable) return "nicht entleihbar";
-  return it.activeBorrower != null ? "entliehen" : "verfügbar";
+  return it.availability === "available" ? "verfügbar" : "entliehen";
 }
 
 const COMPARATORS: Record<
@@ -43,7 +44,27 @@ const COMPARATORS: Record<
   condition: (a, b) => a.condition.localeCompare(b.condition),
 };
 
-/** CSV-Export der gesamten Inventarliste eines Boards (nach Sortierung). */
+// Spalten mit ihrem Inventarfeld; ohne Feld immer enthalten.
+const COLUMNS: { field?: InventoryFieldKey; label: string; value: (it: InventoryItemView) => string | number | null }[] = [
+  { field: "number", label: "Inventarnummer", value: (it) => it.number },
+  { field: "serial_number", label: "Seriennummer", value: (it) => it.serialNumber },
+  { label: "Bezeichnung", value: (it) => it.name },
+  { field: "category", label: "Kategorien", value: (it) => it.categoryNames.join(", ") },
+  { field: "location", label: "Standort", value: (it) => it.locationName },
+  { field: "condition", label: "Zustand", value: (it) => conditionLabel(it.condition) },
+  { field: "lendable", label: "Entleihbar", value: (it) => (it.lendable ? "ja" : "nein") },
+  { field: "availability", label: "Verfügbarkeit", value: availabilityText },
+  { field: "current_holder", label: "Aktuell bei", value: (it) => it.activeBorrower },
+  { field: "price", label: "Einzelpreis (EUR)", value: (it) => euro(it.price) },
+  { field: "purchase_date", label: "Kaufdatum", value: (it) => it.purchaseDate },
+  { field: "vendor", label: "Händler", value: (it) => it.vendor },
+  { field: "notes", label: "Notizen", value: (it) => it.notes },
+];
+
+/**
+ * CSV-Export der gesamten Inventarliste eines Boards (nach Sortierung). Wie die
+ * Ansicht enthält er nur die am Inventar eingeschalteten Felder.
+ */
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -52,46 +73,19 @@ export async function GET(
   if (!user) return new Response("Unauthorized", { status: 401 });
 
   const { id } = await params;
-  const boardId = Number(id);
-  const board = await getInventoryBoardById(boardId);
+  const board = await getInventoryBoardById(Number(id));
   if (!board || !(await canAccessInventoryBoard(user, board))) {
     return new Response("Forbidden", { status: 403 });
   }
 
-  const sort = new URL(request.url).searchParams.get("sort") ?? "name";
-  const cmp = COMPARATORS[sort] ?? COMPARATORS.name;
-  const items = (await listInventoryItems(boardId)).sort(cmp);
-
-  const header = [
-    "Inventarnummer",
-    "Seriennummer",
-    "Bezeichnung",
-    "Kategorien",
-    "Standort",
-    "Zustand",
-    "Entleihbar",
-    "Verfügbarkeit",
-    "Aktuell bei",
-    "Einzelpreis (EUR)",
-    "Kaufdatum",
-    "Händler",
-    "Notizen",
-  ];
-  const rows = items.map((it) => [
-    it.number,
-    it.serialNumber,
-    it.name,
-    it.categoryNames.join(", "),
-    it.locationName,
-    conditionLabel(it.condition),
-    it.lendable ? "ja" : "nein",
-    availabilityText(it),
-    it.activeBorrower,
-    euro(it.price),
-    it.purchaseDate,
-    it.vendor,
-    it.notes,
-  ]);
+  const visible = await getVisibleInventoryFieldKeys(board.id);
+  const requested = new URL(request.url).searchParams.get("sort") ?? "name";
+  // Auch die Reihenfolge verriete sonst etwas über ein ausgeblendetes Feld.
+  const sort = Object.hasOwn(COMPARATORS, requested) && visible.has(requested) ? requested : "name";
+  const items = (await listInventoryItems(board.id)).sort(COMPARATORS[sort]);
+  const columns = COLUMNS.filter((column) => !column.field || visible.has(column.field));
+  const header = columns.map((column) => column.label);
+  const rows = items.map((it) => columns.map((column) => column.value(it)));
 
   // BOM + Semikolon → Excel (DE) öffnet Umlaute und Spalten korrekt.
   const csv = buildCsv([header, ...rows]);

@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { ArrowRight, CircleAlert, ShieldCheck } from "lucide-react";
 import { FileInput } from "@/components/FileInput";
 import { Icon } from "@/components/ui/Icon";
+import { useFormAction } from "@/components/useFormAction";
 import { continueDraftAction, createDraftAction } from "@/app/antrag/actions";
 
 type State = { error?: string; guard?: { ts: string; sig: string } };
 
 /** Schritt 1: Studierendenausweis hochladen (legt den Entwurf an). */
 export function StudentCardStartForm({ guard }: { guard: { ts: string; sig: string } }) {
-  const [state, action, pending] = useActionState(createDraftAction, {} as State);
+  const [state, action, pending, formRef] = useFormAction(createDraftAction, {} as State);
   const [hasFile, setHasFile] = useState(false);
   const current = state.guard ?? guard;
-  return <form action={action} noValidate className="space-y-5">
+  return <form ref={formRef} action={action} noValidate className="space-y-5">
     <input type="hidden" name="ts" value={current.ts} />
     <input type="hidden" name="sig" value={current.sig} />
     <div className="absolute left-[-9999px] top-[-9999px]" aria-hidden="true"><label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" /></label></div>
     <div className="rounded-xl border border-dashed border-strong bg-sunken/50 p-5">
-      <label className="label">Studierendenausweis (PDF, PNG oder JPG) *</label>
+      <label className="label">Studierendenausweis (PDF, PNG oder JPG){"\u00a0"}*</label>
       <p className="mb-3 text-xs text-muted">Akzeptierte Formate: PDF, PNG oder JPG (z. B. Foto oder Scan deines aktuellen Ausweises).</p>
       <FileInput
         name="student_card"
@@ -45,8 +46,8 @@ export function StudentCardStartForm({ guard }: { guard: { ts: string; sig: stri
 
 /** Entwurf über den Entwurfslink fortsetzen. */
 export function ContinueDraftForm() {
-  const [state, action, pending] = useActionState(continueDraftAction, {} as State);
-  return <form action={action} noValidate className="space-y-5">
+  const [state, action, pending, formRef] = useFormAction(continueDraftAction, {} as State);
+  return <form ref={formRef} action={action} noValidate className="space-y-5">
     <div>
       <label htmlFor="draft-link" className="label">Dein Entwurfslink *</label>
       <input id="draft-link" name="link" className="input font-mono text-sm" placeholder="https://…/antrag/entwurf/…" autoComplete="off" />

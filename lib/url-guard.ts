@@ -83,3 +83,12 @@ export function isSafeExternalUrl(raw: string): boolean {
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
   return isPublicHost(u.hostname);
 }
+
+/**
+ * Darf ein gespeichertes Passwort ohne neue Eingabe weiterverwendet werden? Nur für denselben
+ * Server: Sonst ließe es sich mit einer geänderten Adresse an einen fremden Host schicken.
+ */
+export function sameOrigin(next: string | null, stored: string | null | undefined): boolean {
+  if (!next || !stored) return !next;
+  try { return new URL(next).origin === new URL(stored).origin; } catch { return false; }
+}

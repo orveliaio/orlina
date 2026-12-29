@@ -24,13 +24,18 @@ export function StatusSelect({
     <div className="flex flex-col gap-1.5">
       <Select
         className="w-full"
+        ariaLabel="Status"
         value={selected}
         disabled={saving}
         options={statuses.map((s) => ({ value: String(s.id), label: s.name }))}
         onChange={async (v) => {
           if (v === String(current)) return;
           setSaving(true); setError("");
-          try { await setCardStatusAction(cardId, Number(v)); setSelected(v); }
+          try {
+            const result = await setCardStatusAction(cardId, Number(v));
+            if (result.error) setError(result.error);
+            else setSelected(v);
+          }
           catch { setError("Dieser Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden."); }
           finally { setSaving(false); }
         }}

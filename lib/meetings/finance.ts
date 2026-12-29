@@ -52,7 +52,7 @@ export async function financeCandidates(user:User,topicId:number) {
   if(!board||!await canAccessBoard(user,board,"write"))return [];
   const existing=await db.select({id:meetingTopics.financeCardId}).from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(eq(meetingTopics.meetingId,meeting.id),eq(meetingTopics.transferred,false))));
   const excluded=existing.flatMap(t=>t.id==null?[]:[t.id]);
-  return db.select({id:cards.id,title:cards.title,number:sql<string|null>`case when exists(select 1 from board_card_fields f where f.board_id=${board.id} and f.field_key='number' and f.visible) then ${cards.number} else null end`}).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId,board.id),isNull(cards.archivedAt),area.financeSourceStatusIds.length?inArray(cards.statusId,area.financeSourceStatusIds):undefined,excluded.length?notInArray(cards.id,excluded):undefined))).orderBy(asc(cards.position),asc(cards.id));
+  return db.select({id:cards.id,title:cards.title,number:sql<string|null>`case when exists(select 1 from board_card_fields f where f.board_id=${board.id} and f.field_key='number' and f.visible) then ${cards.number} else null end`}).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId,board.id),isNull(cards.archivedAt),isNull(cards.withdrawnAt),area.financeSourceStatusIds.length?inArray(cards.statusId,area.financeSourceStatusIds):undefined,excluded.length?notInArray(cards.id,excluded):undefined))).orderBy(asc(cards.position),asc(cards.id));
 }
 /** Meeting revision, duplicate check, TOP and card status/date are committed together. */
 export async function planFinanceCard(user:User,topicId:number,cardId:number,revision:number) {

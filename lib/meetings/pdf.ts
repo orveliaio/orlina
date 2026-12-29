@@ -94,7 +94,7 @@ async function chromiumMeetingAgendaPdf(user: User, id: number): Promise<Uint8Ar
     .topic .docs{margin-top:7pt}
     .topic .docs ul{margin:2pt 0 0;padding-left:11pt;font-size:8.5pt;color:${PDF_COLORS.secondary}}
     .topic .finance{margin-top:7pt;padding:0 10pt;border:.5pt solid ${PDF_COLORS.hairline};border-radius:6pt;break-inside:avoid}
-    .topic .finance .facts{grid-template-columns:30mm 1fr;border-top:0}
+    .topic .finance .facts{grid-template-columns:30mm minmax(0,1fr);border-top:0}
     .topic .finance .facts dt{padding:5pt 8pt 4pt 0}
     .topic .finance .facts dd{font-size:9pt;padding:4pt 0}
     .topic .finance .link{font-size:8pt;color:${PDF_COLORS.secondary};padding:5pt 0 6pt}

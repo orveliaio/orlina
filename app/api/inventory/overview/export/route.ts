@@ -37,7 +37,7 @@ export async function GET(request: Request) {
   if (!user) return new Response("Unauthorized", { status: 401 });
 
   const sort = new URL(request.url).searchParams.get("sort") ?? "board";
-  const cmp = COMPARATORS[sort] ?? COMPARATORS.board;
+  const cmp = Object.hasOwn(COMPARATORS, sort) ? COMPARATORS[sort] : COMPARATORS.board;
   const { items: unsorted, total } = await getOverviewItems();
   const items = [...unsorted].sort(cmp);
   const header = [

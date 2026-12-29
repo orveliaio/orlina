@@ -8,6 +8,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
+import { parseDbId } from "@/lib/ids";
 import { typedConfirmationError,roleConfirmationError } from "@/lib/confirmation";
 
 export type State = { error?: string; success?: string };
@@ -37,7 +38,8 @@ export async function setRoleAction(
     const [actor] = await tx.select().from(users).where(eq(users.id, me.id)).for("update");
     if (!actor?.isActive || actor.role !== "admin") return;
     const [target] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
-    if (!target) return { error: "Nutzer nicht gefunden." };
+    // Das Systemkonto erscheint nicht in der Nutzerverwaltung und bleibt unverändert.
+    if (!target || target.isSystem) return { error: "Nutzer nicht gefunden." };
     const confirmationError = roleConfirmationError(confirmation, target.role, role);
     if (confirmationError) return confirmationError;
 
@@ -55,7 +57,7 @@ export async function setRoleAction(
 /** Local access switch; never changes the upstream SSO account. */
 export async function setUserActiveAction(userId: number, active: boolean,confirmation?:unknown): Promise<State> {
   const me = await requireAdmin();
-  if (!Number.isSafeInteger(userId) || userId < 1 || typeof active !== "boolean") return {error:"Ungültiger Nutzer."};
+  if (parseDbId(userId) == null || typeof active !== "boolean") return {error:"Ungültiger Nutzer."};
   const invalid=typedConfirmationError(confirmation,active?"REAKTIVIEREN":"DEAKTIVIEREN");if(invalid)return invalid;
   if (!active && me.id === userId) return {error:"Du kannst dein eigenes Konto nicht deaktivieren."};
   const result = await db.transaction(async tx => {
@@ -63,7 +65,7 @@ export async function setUserActiveAction(userId: number, active: boolean,confir
     const [actor] = await tx.select().from(users).where(eq(users.id,me.id)).for("update");
     if (!actor?.isActive || actor.role !== "admin") return {error:"Keine aktiven Admin-Rechte."};
     const [target] = await tx.select().from(users).where(eq(users.id,userId)).for("update");
-    if (!target) return {error:"Nutzer nicht gefunden."};
+    if (!target || target.isSystem) return {error:"Nutzer nicht gefunden."};
     if (!active && target.isActive && target.role === "admin" && admins.filter(u=>u.id!==userId).length===0) return {error:"Der letzte aktive Admin kann nicht deaktiviert werden."};
     if (target.isActive !== active) await tx.update(users).set({isActive:active,sessionVersion:sql`${users.sessionVersion} + 1`}).where(eq(users.id,userId));
     return {success:active?"Nutzer reaktiviert. Eine neue Anmeldung ist erforderlich.":"Nutzer deaktiviert."};

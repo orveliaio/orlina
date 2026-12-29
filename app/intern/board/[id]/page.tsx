@@ -8,6 +8,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { Archive, ChartColumn, Settings, Trash2, Columns3 } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -29,6 +30,7 @@ import { getAccounts } from "@/lib/accounts";
 import { getAssigneesForCards } from "@/lib/assignees";
 import { formatCents } from "@/lib/money";
 import { KanbanBoard, type KanbanCard } from "@/components/kanban/KanbanBoard";
+import { BOARD_VIEW_COOKIE, readBoardView } from "@/components/kanban/board-view-cookie";
 import { NewCardButton } from "@/components/kanban/NewCardButton";
 import { maskHiddenCardFields } from "@/lib/card-field-projection";
 import { budgetDisplayForCards } from "@/lib/card-budget-db";
@@ -258,6 +260,7 @@ export default async function BoardPage({
           finalStatusIds={[board.expiredStatusId, board.rejectedStatusId, board.withdrawnStatusId].filter((id): id is number => id != null)}
           bookedCardIds={board.isApplicationBoard ? [...(await bookedCardIds(kanbanCards.map((c) => c.id)))] : []}
           preferenceKey={`orlina:board:${boardId}:user:${user.id}`}
+          viewCookie={{ boardId, userId: user.id, initial: readBoardView((await cookies()).get(BOARD_VIEW_COOKIE)?.value, boardId, user.id) }}
           cards={kanbanCards}
           visible={visible}
           priorities={priorities}

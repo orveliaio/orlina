@@ -65,7 +65,7 @@ REST or bypass authorization by manufacturing HTTP headers.
 
 ## Tools and files
 
-All 22 business method/path combinations have a corresponding MCP tool, verified
+All 25 business method/path combinations have a corresponding MCP tool, verified
 by a contract test. This includes discovery, boards, catalogs, filtered/paginated
 card lists, card creation/update/deletion, comments, immutable activity and files.
 MCP lists always request pagination; use `pagination.hasMore` and increase `offset`.

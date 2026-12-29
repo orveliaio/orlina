@@ -9,7 +9,7 @@ export function validIban(value: string) { const s = value.replace(/\s/g, "").to
     return false; const digits = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, c => String(c.charCodeAt(0) - 55)); let r = 0; for (const d of digits)
     r = (r * 10 + Number(d)) % 97; return r === 1; }
 const text = (max: number, required = true) => z.preprocess(sanitizeSingleLine, required ? z.string().min(1).max(max) : z.string().max(max));
-export const signaturePlaceDateSchema = z.object({ place: text(200), date: z.string().refine(validDate) }).strict();
+export const signaturePlaceDateSchema = z.object({ place: text(100), date: z.string().refine(validDate) }).strict();
 export const paymentSchema = z.object({ cardId: z.number().int().positive().nullable(), business: z.boolean(), number: z.string().max(200), receiptIds: z.array(z.number().int().positive()).max(100).refine(ids=>new Set(ids).size===ids.length), amount: z.number().int().min(0).max(MAX_AMOUNT_CENTS), budgetTitle: text(200), holder: text(200), iban: z.string().transform(s => s.replace(/\s/g, "").toUpperCase()).refine(validIban, "Bitte eine gültige IBAN eingeben."), bank: text(200), purpose: text(1000, false), place: text(200, false).default(""), date: z.string().refine(value => value === "" || validDate(value), "Bitte ein gültiges Datum auswählen.").default("") }).strict();
 export function validatePayment(value: unknown): CashbookPayment {
     const result = paymentSchema.safeParse(value);

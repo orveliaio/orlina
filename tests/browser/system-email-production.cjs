@@ -82,7 +82,8 @@ const assert = require('node:assert/strict');
     await page.goto(`${base}/intern/board/${boardId}/einstellungen`);await page.getByText('Kartenfelder',{exact:true}).click();
     const fieldPanel=page.locator('details').filter({has:page.getByRole('button',{name:'Kartenfelder speichern',exact:true})});
     assert.equal(await fieldPanel.getByRole('checkbox',{name:/^E-Mail-Adresse/}).isDisabled(),true);
-    assert.equal(await fieldPanel.getByRole('checkbox',{name:/^Anlage A/}).isDisabled(),false);
+    // Benannte Anhangsbereiche sind seit Migration 0101 nicht mehr umschaltbar; nur „Dateien (PDF)“ bleibt.
+    assert.equal(await fieldPanel.getByRole('checkbox',{name:/^Anlage A/}).count(),0);assert.equal(await fieldPanel.getByRole('checkbox',{name:/^Dateien \(PDF\)/}).isDisabled(),false);
     await fieldPanel.getByRole('button',{name:'Alle auswählen',exact:true}).click();await fieldPanel.getByRole('button',{name:'Kartenfelder speichern',exact:true}).click();await fieldPanel.getByText('Kartenfelder gespeichert.',{exact:true}).waitFor();
     await page.goto(`${base}/admin/standorte`);assert.equal(await page.getByRole('alert').filter({hasText:'E-Mail-Adresse'}).count(),0);
     const publicPage = await browser.newPage();

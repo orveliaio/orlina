@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import forge from "node-forge";
-import { PDFDocument, PDFArray, PDFDict, PDFHexString, PDFName, PDFSignature, PDFStream, degrees } from "pdf-lib";
+import { PDFDocument, PDFArray, PDFDict, PDFHexString, PDFName, PDFSignature, PDFStream, StandardFonts, degrees } from "pdf-lib";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,4 +101,20 @@ test("place/date of the second signature fills the current field name and forms 
     const current = await appendPdfSignatureDetails(await form([CASHBOOK_SECOND_PLACE_DATE_FIELD]), names, "Berlin, 15.11.2026");
     assert.deepEqual(await values(current), { [CASHBOOK_SECOND_PLACE_DATE_FIELD]: "Berlin, 15.11.2026" });
     await assert.rejects(async () => appendPdfSignatureDetails(await form(["Other"]), names, "x"), /neu erstellt werden/);
+});
+test("a long place is scaled down so that the date after it stays visible", async () => {
+    const value = "Hochschule Anhalt, Campus Köthen (Anhalt), Bernburger Straße 55, Gebäude 04, 29.12.2026";
+    const filled = async (text: string) => {
+        const doc = await PDFDocument.create();
+        const field = doc.getForm().createTextField(CASHBOOK_SECOND_PLACE_DATE_FIELD);
+        field.addToPage(doc.addPage(), { x: 50, y: 400, width: 212, height: 20 });
+        field.setFontSize(9.5); field.setText(""); field.enableReadOnly();
+        doc.getForm().updateFieldAppearances(); mergeSinglePdfWidget(doc, field);
+        const pdf = await PDFDocument.load(await appendPdfSignatureDetails(Buffer.from(await doc.save()), CASHBOOK_SECOND_PLACE_DATE_FIELD, text));
+        const size = Number(/([\d.]+) Tf/.exec(pdf.getForm().getTextField(CASHBOOK_SECOND_PLACE_DATE_FIELD).acroField.getDefaultAppearance() ?? "")?.[1]);
+        return { size, width: (await pdf.embedFont(StandardFonts.Helvetica)).widthOfTextAtSize(text, size) };
+    };
+    const long = await filled(value);
+    assert.ok(long.size >= 4 && long.width <= 210, JSON.stringify(long));
+    assert.equal((await filled("Köthen, 29.12.2026")).size, 9.5);
 });

@@ -20,7 +20,7 @@ export function FinanceTabs({
             type="button"
             onClick={() => setActive(i)}
             aria-pressed={i === active}
-            className={`-mb-px inline-flex h-11 shrink-0 items-center whitespace-nowrap border-b-2 text-sm font-medium transition-colors duration-fast focus-visible:shadow-focus focus-visible:outline-none ${
+            className={`-mb-px inline-flex h-11 shrink-0 items-center whitespace-nowrap border-b-2 text-sm font-medium transition-colors duration-fast focus-visible:shadow-focus-inset focus-visible:outline-none ${
               i === active
                 ? "border-brand-600 text-brand-700"
                 : "border-transparent text-secondary hover:border-neutral-300 hover:text-primary"

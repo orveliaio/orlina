@@ -42,6 +42,7 @@ import { cardFileFields, inventoryFileFields, knownFileSha, logFileEvent, prehas
 import { finalizeCardFileTrash, prehashCardFiles } from "@/lib/attachment-trash";
 import { dbErrorWithoutParams } from "@/lib/db-errors";
 import { generateToken, isTokenConflict } from "@/lib/token";
+import { parseDbId, isTokenShape } from "@/lib/ids";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import {
   LOAN_CONTRACT_PROVIDED_COLUMN,
@@ -60,14 +61,17 @@ export type LoanUnit = { itemId: number; quantity: number };
 
 /**
  * Aufgabentracking: Hat das Inventar-Board der Stücke ein Ziel-Board gesetzt,
- * wird für den Vorgang eine Karte in dessen erster Spalte angelegt und mit dem
- * Vorgang verknüpft. Ohne Ziel-Board passiert nichts.
+ * wird für den Vorgang eine Karte angelegt und mit ihm verknüpft: für Anfragen
+ * in der ersten Spalte, für sofort laufende Ausleihen (`running`) direkt in der
+ * „ausgeliehen"-Spalte — nur dort gilt der Gegenstand als entliehen.
+ * Ohne Ziel-Board passiert nichts.
  */
 async function maybeCreateTrackingCard(
   tx: Tx,
   units: LoanUnit[],
   loanId: number,
   info: { borrower: string; borrowerEmail:string|null; purpose: string | null },
+  running = false,
 ): Promise<void> {
   const leadId = units[0]?.itemId;
   if (leadId == null) return;
@@ -80,19 +84,21 @@ async function maybeCreateTrackingCard(
   if (!firstItem) return;
 
   const [invBoard] = await tx
-    .select({ loanBoardId: inventoryBoards.loanBoardId })
+    .select({ loanBoardId: inventoryBoards.loanBoardId, activeStatusId: inventoryBoards.loanActiveStatusId })
     .from(inventoryBoards)
     .where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, firstItem.boardId)))
     .limit(1);
   if (!invBoard?.loanBoardId) return;
 
-  const [firstCol] = await tx
+  const columns = await tx
     .select({ id: boardStatuses.id })
     .from(boardStatuses)
     .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, invBoard.loanBoardId)))
-    .orderBy(asc(boardStatuses.position))
-    .limit(1);
-  if (!firstCol) return;
+    .orderBy(asc(boardStatuses.position));
+  // Ohne eingerichtete „ausgeliehen"-Spalte zählt der Vorgangsstatus selbst
+  // (siehe getActiveLoanMap); dann genügt die erste Spalte.
+  const column = (running && columns.find((c) => c.id === invBoard.activeStatusId)) || columns[0];
+  if (!column) return;
 
   let title = firstItem.name || "Leihgegenstand";
   if (totalQty > 1) title = `${title} ×${totalQty}`;
@@ -103,7 +109,7 @@ async function maybeCreateTrackingCard(
     .where(
       trashAnd(activeRows.cards, and(
         eq(cards.boardId, invBoard.loanBoardId),
-        eq(cards.statusId, firstCol.id),
+        eq(cards.statusId, column.id),
       )),
     );
   const position = (maxRow?.m ?? -1) + 1;
@@ -112,7 +118,7 @@ async function maybeCreateTrackingCard(
     .insert(cards)
     .values({
       boardId: invBoard.loanBoardId,
-      statusId: firstCol.id,
+      statusId: column.id,
       title,
       applicant: info.borrower || "—",
       submitterEmail:info.borrowerEmail,
@@ -191,7 +197,7 @@ export async function listLoans(itemId: number): Promise<InternalInventoryLoan[]
 export async function getLoanById(
   loanId: number,
 ): Promise<InternalInventoryLoan | undefined> {
-  if (!Number.isInteger(loanId)) return undefined;
+  if (parseDbId(loanId) == null) return undefined;
   const [row] = await db
     .select(internalLoanColumns)
     .from(inventoryLoans)
@@ -522,7 +528,7 @@ export async function createLoan(
           borrower: data.borrower,
           borrowerEmail:data.borrowerEmail,
           purpose: data.purpose,
-        });
+        }, true);
         return row.id;
       });
     } catch (e) {
@@ -663,11 +669,21 @@ export function loanRequestLockIds(units: LoanUnit[]): number[] {
   return [...new Set(units.map((u) => u.itemId))].sort((a, b) => a - b);
 }
 
+/** Bestand eines Stücks bis zum Ende der Transaktion gegen Anfragen und Zuordnungen sperren. */
+export async function lockItemStock(tx: Tx, itemId: number): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOAN_REQUEST_LOCK_NS}, ${itemId})`);
+}
+
+/** Stück-Zuordnungen eines Vorgangs bis zum Ende der Transaktion sperren; Stück-Sperren immer vorher nehmen. */
+export async function lockLoanItems(tx: Tx, loanId: number): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOAN_ITEMS_LOCK_NS}, ${loanId})`);
+}
+
 // Namespace für den Lock, der Stück-Zuordnungen EINES Vorgangs serialisiert
 // (pg_advisory_xact_lock(ns, loanId)); "LI" = Loan Items.
 //
 // SPERRREIHENFOLGE (verbindlich): erst LOAN_REQUEST_LOCK_NS (Stück), dann
-// LOAN_ITEMS_LOCK_NS (Vorgang). `addLoanItem` braucht beide; `removeLoanItem`
+// LOAN_ITEMS_LOCK_NS (Vorgang). `addLoanItem` und `loanShortageError` brauchen beide; `removeLoanItem`
 // nimmt NUR die Vorgangs-Sperre und wartet nie auf eine Stück-Sperre, kann also
 // keinen Zyklus schließen. `createLoanRequest`/`createLoan` nehmen ausschließlich
 // Stück-Sperren. Damit ist die Reihenfolge global konsistent — kein Deadlock.
@@ -920,17 +936,65 @@ export async function getLoanCardProgress(
   };
 }
 
-/** Anfrage annehmen → laufender Vorgang (nur aus einem Pending-Zustand). */
-export async function approveLoan(loanId: number): Promise<void> {
-  await db
-    .update(inventoryLoans)
-    .set({ status: "active" })
-    .where(
-      and(
-        eq(inventoryLoans.id, loanId),
-        inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
-      ),
-    );
+/**
+ * Fehlertext, wenn der Vorgang mehr Einheiten hält, als neben den laufenden
+ * Ausleihen anderer vorhanden sind; sonst null. Anfragen belegen keinen Bestand,
+ * deshalb zeigt sich ein Engpass erst beim Beginn der Ausleihe. Nimmt dieselben
+ * Sperren in derselben Reihenfolge wie `addLoanItem` (Stücke, dann Vorgang).
+ */
+async function loanShortageError(tx: Tx, loanId: number): Promise<string | null> {
+  const readUnits = () => tx
+    .select({ itemId: inventoryLoanItems.itemId, quantity: inventoryLoanItems.quantity })
+    .from(inventoryLoanItems)
+    .where(eq(inventoryLoanItems.loanId, loanId));
+  for (const lockItemId of loanRequestLockIds(await readUnits())) await lockItemStock(tx, lockItemId);
+  await lockLoanItems(tx, loanId);
+  const itemIds = (await readUnits()).map((unit) => unit.itemId);
+  const remaining = await getFreeQuantities(itemIds, { excludeLoanId: loanId, tx, allowNegative: true });
+  const shortId = itemIds.find((id) => (remaining.get(id) ?? 0) < 0);
+  if (shortId == null) return null;
+  const [item] = await tx.select({ name: inventoryItems.name, number: inventoryItems.number }).from(inventoryItems).where(eq(inventoryItems.id, shortId));
+  return `Die Ausleihe kann nicht beginnen: Von „${item?.name ?? "Gegenstand"}“${item?.number ? ` (${item.number})` : ""} ist nicht genug verfügbar. Bitte zuerst die laufende Ausleihe beenden oder die zugeordnete Menge anpassen.`;
+}
+
+/**
+ * Prüfung für Kartenzüge auf einem Leihboard: Fehlertext, wenn der Zug eine
+ * Ausleihe beginnen würde, für die der Bestand nicht reicht; sonst null. In der
+ * Transaktion des Spaltenwechsels aufrufen, denn `syncLoanFromCard` läuft erst
+ * danach und könnte den Engpass nur noch feststellen.
+ */
+export async function loanActivationError(tx: Tx, cardId: number, statusId: number): Promise<string | null> {
+  const [loan] = await tx
+    .select({ id: inventoryLoans.id })
+    .from(inventoryLoans)
+    .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId))
+    .innerJoin(inventoryBoards, eq(inventoryBoards.id, inventoryItems.boardId))
+    .where(trashAnd(activeRows.inventoryLoans, and(
+      eq(inventoryLoans.cardId, cardId),
+      eq(inventoryBoards.loanActiveStatusId, statusId),
+      // Endzustände belegen nie Bestand, egal wo ihre Karte liegt.
+      notInArray(inventoryLoans.status, ["rejected", "withdrawn"]),
+    )))
+    .limit(1);
+  return loan ? loanShortageError(tx, loan.id) : null;
+}
+
+/** Anfrage annehmen → laufender Vorgang (nur aus einem Pending-Zustand und bei ausreichendem Bestand). */
+export async function approveLoan(loanId: number): Promise<{ error?: string }> {
+  return db.transaction(async (tx) => {
+    const error = await loanShortageError(tx, loanId);
+    if (error) return { error };
+    await tx
+      .update(inventoryLoans)
+      .set({ status: "active" })
+      .where(
+        and(
+          eq(inventoryLoans.id, loanId),
+          inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
+        ),
+      );
+    return {};
+  });
 }
 
 /** Anfrage ablehnen (jederzeit vor der Annahme möglich). */
@@ -975,6 +1039,28 @@ export async function advanceLoanToContractProvided(
 }
 
 /**
+ * Ob der Entleiher jetzt Vertragsunterlagen hochladen und einsenden kann: erst
+ * nach der Bereitstellung, also ab dem internen Vertragsupload (Status) oder
+ * sobald die Karte in „Vertrag bereitgestellt" liegt. Vorher eingesendet, stünde
+ * der Vorgang auf „unterschrieben" und nähme den später bereitgestellten Vertrag
+ * nicht mehr entgegen.
+ */
+export async function isLoanContractOpen(
+  loan: Pick<InventoryLoan, "status" | "cardId">,
+  exec: Tx | typeof db = db,
+): Promise<boolean> {
+  if (loan.status === "contract_provided") return true;
+  if (loan.status !== "requested" || loan.cardId == null) return false;
+  const [column] = await exec
+    .select({ name: boardStatuses.name })
+    .from(cards)
+    .innerJoin(boardStatuses, eq(boardStatuses.id, cards.statusId))
+    .where(trashAnd(activeRows.cards, eq(cards.id, loan.cardId)))
+    .limit(1);
+  return column?.name === LOAN_CONTRACT_PROVIDED_COLUMN;
+}
+
+/**
  * Entleiher sendet den Vertrag ein (öffentlich, token-gesichert): Vorgang auf
  * „Vertrag unterschrieben" setzen UND — falls kartengeführt — die verknüpfte
  * Karte in die „Vertrag unterschrieben"-Spalte des Leihboards bewegen, damit der
@@ -1006,6 +1092,13 @@ export async function submitLoanContract(loanId: number): Promise<boolean> {
         sql`SELECT pg_advisory_xact_lock(${LOAN_SYNC_LOCK_NS}, ${pre.cardId})`,
       );
     }
+
+    const [loan] = await tx
+      .select({ status: inventoryLoans.status, cardId: inventoryLoans.cardId })
+      .from(inventoryLoans)
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
+      .for("update");
+    if (!loan || !(await isLoanContractOpen(loan, tx))) return false;
 
     // 1) Vorgangsstatus weiterstellen — nur fortfahren, wenn wirklich advanced
     //    (sonst hat ein paralleler Schritt den Vorgang schon weitergebracht).
@@ -1168,7 +1261,7 @@ export async function countUntrackedLoans(
 export async function getLoanByToken(
   token: string,
 ): Promise<InventoryLoan | undefined> {
-  if (!token) return undefined;
+  if (!isTokenShape(token)) return undefined;
   try {
     const [row] = await db
       .select()
@@ -1297,10 +1390,12 @@ export async function getActiveLoanMap(
  * wird die ihm bereits zugeordnete Menge abgezogen. Dadurch stimmt das Ergebnis
  * einheitlich, egal ob der Vorgang schon läuft (dann steckt seine Menge in
  * `getActiveLoanMap`) oder noch angefragt ist (dann nicht).
+ *
+ * Mit `allowNegative` bleibt ein Fehlbestand als negative Zahl erhalten.
  */
 export async function getFreeQuantities(
   itemIds: number[],
-  opts: { excludeLoanId?: number; tx?: Tx } = {},
+  opts: { excludeLoanId?: number; tx?: Tx; allowNegative?: boolean } = {},
 ): Promise<Map<number, number>> {
   if (!itemIds.length) return new Map();
   const exec = opts.tx ?? db;
@@ -1336,13 +1431,11 @@ export async function getFreeQuantities(
 
   const map = new Map<number, number>();
   for (const it of items) {
-    if (!it.lendable || it.condition !== "active") {
-      map.set(it.id, 0);
-      continue;
-    }
+    const capacity = it.lendable && it.condition === "active" ? it.quantity : 0;
     const lent = lentByOthers.get(it.id)?.lentQuantity ?? 0;
     const own = attached.get(it.id) ?? 0;
-    map.set(it.id, Math.max(0, it.quantity - lent - own));
+    const free = capacity - lent - own;
+    map.set(it.id, opts.allowNegative ? free : Math.max(0, free));
   }
   return map;
 }
@@ -1366,7 +1459,7 @@ export async function listDefects(itemId: number): Promise<DefectView[]> {
 export async function getDefectById(
   defectId: number,
 ): Promise<InventoryDefect | undefined> {
-  if (!Number.isInteger(defectId)) return undefined;
+  if (parseDbId(defectId) == null) return undefined;
   const [row] = await db
     .select()
     .from(inventoryDefects)

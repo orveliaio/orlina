@@ -12,11 +12,11 @@ import { toast } from "@/components/ui/Toaster";
 import { addDays, SECTION_PRESET_OPTIONS, suggestSections, type SectionPreset } from "@/lib/roadmaps/model";
 import { useRoadmapAction } from "./use-roadmap-action";
 
-function PeriodFields({ startsOn, endsOn, onStart, onEnd, portal = false }: { startsOn: string; endsOn: string; onStart: (value: string) => void; onEnd: (value: string) => void; portal?: boolean }) {
+function PeriodFields({ startsOn, endsOn, onStart, onEnd }: { startsOn: string; endsOn: string; onStart: (value: string) => void; onEnd: (value: string) => void }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <div><span className="label">Beginn (optional)</span><DatePicker portal={portal} ariaLabel="Beginn" value={startsOn} onChange={onStart} maxDate={endsOn || undefined} /></div>
-      <div><span className="label">Ende (optional)</span><DatePicker portal={portal} ariaLabel="Ende" value={endsOn} onChange={onEnd} minDate={startsOn || undefined} /></div>
+      <div><span className="label">Beginn (optional)</span><DatePicker ariaLabel="Beginn" value={startsOn} onChange={onStart} maxDate={endsOn || undefined} /></div>
+      <div><span className="label">Ende (optional)</span><DatePicker ariaLabel="Ende" value={endsOn} onChange={onEnd} minDate={startsOn || undefined} /></div>
     </div>
   );
 }
@@ -61,11 +61,17 @@ export function CreateRoadmapForm() {
 export function RoadmapGeneralForm({ id, initial }: { id: number; initial: { name: string; description: string; startsOn: string; endsOn: string } }) {
   const [values, setValues] = useState(initial), [saved, setSaved] = useState(initial), [error, setError] = useState("");
   const { pending, run } = useRoadmapAction();
+  const [seen, setSeen] = useState(initial);
   const dirty = JSON.stringify(values) !== JSON.stringify(saved);
+  // Änderungen anderer Personen übernehmen, solange hier nichts bearbeitet wurde.
+  if (JSON.stringify(initial) !== JSON.stringify(seen)) {
+    setSeen(initial);
+    if (!dirty) { setValues(initial); setSaved(initial); }
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    run(() => updateRoadmapAction(id, values), { onError: setError, onSuccess: () => { setSaved(values); toast("Gespeichert."); } });
+    run(() => updateRoadmapAction(id, values, saved), { onError: setError, onSuccess: () => { setSaved(values); toast("Gespeichert."); } });
   }
   return (
     <form onSubmit={submit} noValidate className="space-y-4" data-live-refresh-managed data-live-refresh-dirty={dirty}>
@@ -89,7 +95,7 @@ export function DuplicateRoadmapDialog({ roadmap, open, onClose }: { roadmap: { 
     run(() => duplicateRoadmapAction(roadmap.id, { name, startsOn, onlyOpen: scope === "open" }), { onError: setError });
   }
   return (
-    <Modal portal manageFocus open={open} onClose={onClose} title="Vorhaben duplizieren">
+    <Modal portal manageFocus open={open} busy={pending} onClose={onClose} title="Vorhaben duplizieren">
       <form onSubmit={submit} noValidate>
         <div className="space-y-4">
           <p className="text-sm text-secondary">Abschnitte, Ziele und Unterpunkte werden in ein neues Vorhaben kopiert, das zunächst nur dir gehört. Alle Ziele beginnen wieder bei „Geplant“. Verantwortliche, Ergebnisse, Kommentare, Verlauf und Freigaben werden nicht übernommen.</p>
@@ -102,7 +108,7 @@ export function DuplicateRoadmapDialog({ roadmap, open, onClose }: { roadmap: { 
           </div>}
           {error && <ConfirmError>{error}</ConfirmError>}
         </div>
-        <ConfirmFooter><button type="button" className="btn-secondary" onClick={onClose}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">Duplizieren</button></ConfirmFooter>
+        <ConfirmFooter><button type="button" className="btn-secondary" disabled={pending} onClick={onClose}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">Duplizieren</button></ConfirmFooter>
       </form>
     </Modal>
   );

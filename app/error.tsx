@@ -3,11 +3,14 @@
 
 "use client";
 
-import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { CircleAlert } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 
-export default function Error({ reset }: { error: Error; reset: () => void }) {
+const INTERNAL = /^\/(intern|finanzen|admin|vorlagen|archiv)(\/|$)/;
+
+export default function Error() {
+  const home = INTERNAL.test(usePathname() ?? "") ? "/intern" : "/";
   return (
     <main className="flex min-h-screen items-center justify-center bg-app px-4 py-12">
       <div className="card flex w-full max-w-md flex-col items-center rounded-2xl p-8 text-center shadow-lg">
@@ -20,12 +23,13 @@ export default function Error({ reset }: { error: Error; reset: () => void }) {
           an einen Administrator.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
-          <button onClick={reset} className="btn-primary">
+          {/* `reset()` zeichnete nur dasselbe Ergebnis erneut; erst ein Neuladen holt Daten und fehlende Skripte. */}
+          <button onClick={() => window.location.reload()} className="btn-primary">
             Erneut versuchen
           </button>
-          <Link href="/intern" className="btn-secondary">
+          <a href={home} className="btn-secondary">
             Zur Startseite
-          </Link>
+          </a>
         </div>
       </div>
     </main>

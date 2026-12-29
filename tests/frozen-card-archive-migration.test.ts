@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 
 test("frozen-card archive upgrade preserves every stored value and only permits technical archive updates", { skip: !process.env.TEST_FROZEN_ARCHIVE_MIGRATION_DATABASE_URL }, async () => {
   const url = process.env.TEST_FROZEN_ARCHIVE_MIGRATION_DATABASE_URL!;
@@ -30,11 +31,10 @@ test("frozen-card archive upgrade preserves every stored value and only permits 
     const tables = ["users", "boards", "board_statuses", "cards", "attachments"];
     const snapshot = async () => Promise.all(tables.map(async table => [table, (await pool.query(`select * from ${table} order by id`)).rows]));
     const before = await snapshot();
-    const upgradedSnapshot=async()=>{const rows=await snapshot();for(const [table,values] of rows)if(table==="boards")for(const row of values as Record<string,unknown>[]) {assert.equal(row.deleted_at,null);delete row.deleted_at;}return rows;};
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
-    assert.deepEqual(await upgradedSnapshot(), before, "upgrade preserves all existing content, locks, status and archive state");
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
-    assert.deepEqual(await upgradedSnapshot(), before, "repeated startup migration preserves the same values");
+    await migrateThrough(pool, 104);
+    assert.deepEqual(await snapshot(), before, "upgrade preserves all existing content, locks, status and archive state");
+    await migrateThrough(pool, 104);
+    assert.deepEqual(await snapshot(), before, "repeated startup migration preserves the same values");
     await pool.query("update cards set nextcloud_link='/new/archive',archive_pending=false,archive_last_attempt_at=now(),archive_last_error=null where id=$1", [card]);
     for (const id of [card,archived]) {
       await assert.rejects(pool.query("update cards set title='Changed',archive_pending=false where id=$1", [id]));
@@ -42,5 +42,6 @@ test("frozen-card archive upgrade preserves every stored value and only permits 
       await assert.rejects(pool.query("update cards set nextcloud_link=null where id=$1", [id]));
       await assert.rejects(pool.query("delete from cards where id=$1", [id]));
     }
+    await migrateToLatest(pool);
   } finally { await pool.end(); await rm(temporary, { recursive: true, force: true }); }
 });

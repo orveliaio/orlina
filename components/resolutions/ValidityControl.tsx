@@ -3,6 +3,8 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useState, type FormEvent } from "react";
+import { useRevealAlert } from "@/components/reveal-alert";
+import { callAction } from "@/components/callAction";
 import { DatePicker } from "@/components/DatePicker";
 import { Modal } from "@/components/Modal";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
@@ -22,7 +24,8 @@ export function ValidityControl({ repealedOn, repealNote, repealAction, reinstat
 }) {
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(repealedOn ?? "");
-  const [state, dispatch, pending] = useActionState(repealAction, {});
+  const [state, dispatch, pending] = useActionState((previous: State, data: FormData): Promise<State> => callAction(() => repealAction(previous, data)), {});
+  const formRef = useRevealAlert(state);
   useEffect(() => { if (state.success) setOpen(false); }, [state]);
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,8 +40,8 @@ export function ValidityControl({ repealedOn, repealNote, repealAction, reinstat
       {repealedOn && (
         <ConfirmButton action={reinstateAction} label="Wieder in Kraft setzen" className="btn-secondary btn-wrap w-full" title="Beschluss wieder in Kraft setzen" message="Das Datum „Außer Kraft ab“ und der Hinweis werden entfernt. Der Beschluss gilt danach wieder als in Kraft, auch öffentlich." confirmLabel="Wieder in Kraft setzen" />
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title={repealedOn ? "Außer-Kraft-Angaben ändern" : "Beschluss außer Kraft setzen"}>
-        <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <Modal open={open} busy={pending} onClose={() => setOpen(false)} title={repealedOn ? "Außer-Kraft-Angaben ändern" : "Beschluss außer Kraft setzen"}>
+        <form ref={formRef} onSubmit={onSubmit} noValidate className="space-y-4">
           <p className="text-sm text-secondary">Trage ein, ab wann der Beschluss nicht mehr gilt, etwa das Datum des aufhebenden Beschlusses. Liegt das Datum in der Zukunft, bleibt der Beschluss bis dahin in Kraft.</p>
           <div>
             <span className="label">Außer Kraft ab</span>
@@ -49,7 +52,7 @@ export function ValidityControl({ repealedOn, repealNote, repealAction, reinstat
           </label>
           {state.error && <p role="alert" className="text-sm text-danger-700">{state.error}</p>}
           <ConfirmFooter>
-            <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Abbrechen</button>
+            <button type="button" className="btn-secondary" disabled={pending} onClick={() => setOpen(false)}>Abbrechen</button>
             <button className="btn-primary" disabled={pending || !date}>{pending ? "Wird gespeichert …" : "Speichern"}</button>
           </ConfirmFooter>
         </form>

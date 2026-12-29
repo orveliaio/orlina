@@ -113,7 +113,7 @@ a{color:${PDF_COLORS.brand};text-decoration:underline;text-decoration-thickness:
 .section-title{display:flex;align-items:baseline;justify-content:space-between;gap:12pt;padding-bottom:5pt;margin:20pt 0 9pt;border-bottom:.75pt solid ${PDF_COLORS.strong};break-after:avoid}
 .section-title .meta{font-size:8pt;font-weight:400;color:${PDF_COLORS.muted}}
 /* Faktenraster: Label-Spalte + Wert, Haarlinien zwischen Zeilen */
-.facts{display:grid;grid-template-columns:34mm 1fr;border-top:.5pt solid ${PDF_COLORS.hairline}}
+.facts{display:grid;grid-template-columns:34mm minmax(0,1fr);border-top:.5pt solid ${PDF_COLORS.hairline}}
 .facts>div{display:contents}
 .facts dt,.facts dd{padding:5pt 0;border-bottom:.5pt solid ${PDF_COLORS.hairline};margin:0}
 .facts dt{font-size:7.5pt;font-weight:500;color:${PDF_COLORS.muted};padding-right:10pt;padding-top:6.5pt}
@@ -198,7 +198,7 @@ export const FOOTER_LIFT_MM = 3;
 
 /** Laufende Fußzeile mit „Seite X von Y“. */
 export function footerTemplate({ title, createdAt, marginX = 18 }: { title: string; createdAt: string; marginX?: number }): string {
-  return `<style>${TEMPLATE_FONT}</style><div style="width:100%;margin:0 ${marginX}mm ${FOOTER_LIFT_MM}mm;padding-top:2.5mm;border-top:0.5pt solid ${PDF_COLORS.rule};display:flex;justify-content:space-between;gap:12pt;font-family:'IBM Plex Sans',Helvetica,sans-serif;font-size:7pt;color:${PDF_COLORS.muted}"><span style="max-width:45%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(title)}</span><span>Erstellt am ${esc(createdAt)}</span><span>Seite <span class="pageNumber"></span> von <span class="totalPages"></span></span></div>`;
+  return `<style>${TEMPLATE_FONT}</style><div style="width:100%;min-width:0;margin:0 ${marginX}mm ${FOOTER_LIFT_MM}mm;padding-top:2.5mm;border-top:0.5pt solid ${PDF_COLORS.rule};display:flex;justify-content:space-between;gap:12pt;font-family:'IBM Plex Sans',Helvetica,sans-serif;font-size:7pt;color:${PDF_COLORS.muted}"><span style="min-width:0;max-width:45%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(title)}</span><span style="white-space:nowrap">Erstellt am ${esc(createdAt)}</span><span style="white-space:nowrap">Seite <span class="pageNumber"></span> von <span class="totalPages"></span></span></div>`;
 }
 
 export function formatDateDe(value: string | Date | null | undefined): string {

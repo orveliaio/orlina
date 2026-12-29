@@ -45,8 +45,10 @@ async function addApplications(report:ReportPdf,user:User,ids:number[]) {
     for(const file of files.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind)||a.id-b.id)){
       const bytes=await readFile(absPath(file.path));
       if(file.mime==="application/pdf")await report.append(bytes,file.kind==="decision"&&!card.lockedAt?`Antragsbescheid (Entwurf) – ${file.filename}`:file.filename,2);
-      else if(file.mime.startsWith("image/"))await report.image(await sharp(bytes).rotate().png().toBuffer(),"image/png",file.filename);
-      else throw new Error(`Die Unterlage „${file.filename}“ hat ein nicht unterstütztes Dateiformat.`);
+      else{
+        const image=file.mime.startsWith("image/")?await sharp(bytes).rotate().png().toBuffer().catch(()=>null):null;
+        if(image)await report.image(image,"image/png",file.filename);else await report.unreadable(file.filename,2);
+      }
     }
   }
 }

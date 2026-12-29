@@ -3,38 +3,34 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import {
   createFeedbackAreaAction,
   type State,
 } from "@/app/admin/umfragen/actions";
 
 export function CreateFeedbackAreaForm() {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     createFeedbackAreaAction,
     {} as State,
   );
-  const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (state.success) ref.current?.reset();
-  }, [state.success]);
 
   return (
     <form
-      ref={ref}
+      ref={formRef}
       action={action}
       noValidate
       className="card flex flex-wrap items-end gap-2 p-4"
     >
       <div className="flex-1">
-        <label className="label">Neuer Bereich</label>
+        <label className="block"><span className="label">Neuer Bereich</span>
         <input
           name="name"
           className="input"
           placeholder="z. B. Bibliothek"
           maxLength={80}
           required
-        />
+        /></label>
       </div>
       <button type="submit" disabled={pending} className="btn-primary">
         {"Anlegen"}

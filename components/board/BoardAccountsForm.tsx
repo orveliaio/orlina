@@ -3,8 +3,12 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
+import { useRetainedForm } from "@/components/useRetainedForm";
 import { saveBoardAccountsAction } from "@/app/intern/board/[id]/einstellungen/account-actions";
+
+type State = { error?: string; success?: string };
 
 /** Erlaubte Konten für Einplanungen und Standardkonto eines Antragsboards. */
 export function BoardAccountsForm({ boardId, accounts, allowedIds, defaultAccountId, yearScoped = false }: {
@@ -15,12 +19,13 @@ export function BoardAccountsForm({ boardId, accounts, allowedIds, defaultAccoun
   allowedIds: number[];
   defaultAccountId: number | null;
 }) {
-  const [state, action, pending] = useActionState(saveBoardAccountsAction.bind(null, boardId), {} as { error?: string; success?: string });
+  const [state, action, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => saveBoardAccountsAction(boardId, previous, form)), {});
+  const formRef = useRetainedForm();
   const [selected, setSelected] = useState(allowedIds);
   const [defaultId, setDefaultId] = useState(defaultAccountId ? String(defaultAccountId) : "");
   const defaultOptions = selected.length ? accounts.filter((a) => selected.includes(a.id)) : accounts;
   return (
-    <form noValidate action={action} onReset={(event) => event.preventDefault()} className="space-y-4">
+    <form ref={formRef} noValidate action={action} className="space-y-4">
       <p className="text-sm text-slate-600">
         Auf Karten dieses Boards kann nur auf die ausgewählten Konten eingeplant werden. Die Anträge
         erscheinen in der Finanzübersicht des jeweiligen Kontos und Haushaltsjahres. Ohne Auswahl sind

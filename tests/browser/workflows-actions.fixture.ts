@@ -31,3 +31,5 @@ export async function saveBudgetPlanAction(_id: number, revision: number, input:
     return { revision: revision + 1 };
   } catch (error) { return { error: (error as Error).message }; }
 }
+
+export async function checkBudgetPlanAction() { return { warnings: [] }; }

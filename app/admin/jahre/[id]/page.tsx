@@ -6,6 +6,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
+import { parseDbId } from "@/lib/ids";
 import { db } from "@/lib/db";
 import { activeRows } from "@/lib/trash-visibility";
 import { boardStatuses, boards, cashbooks, financeBoards, financeTemplates, fiscalYears } from "@/lib/db/schema";
@@ -26,8 +27,8 @@ function Status({ closedAt }: { closedAt: Date | null }) {
 
 export default async function AdminYearPage({ params }: { params: Promise<{ id: string }> }) {
   await requireAdmin();
-  const id = Number((await params).id);
-  const year = Number.isSafeInteger(id) ? await fiscalYearOverview(id) : null;
+  const id = parseDbId((await params).id);
+  const year = id == null ? null : await fiscalYearOverview(id);
   if (!year) notFound();
   const archived = !!year.archivedAt;
   const allAccounts = await getAccounts();
@@ -125,7 +126,7 @@ export default async function AdminYearPage({ params }: { params: Promise<{ id: 
             ))}
           </ul>
         )}
-        {!archived && <p className="text-xs text-slate-500">Ein Antragsboard lässt sich sperren, wenn alle Karten in „Zahlungen abgeschlossen“, „Verfallen“ oder „Abgelehnt“ stehen (Board-Einstellungen → Sperrspalten und Abschlussspalten) und sein Papierkorb leer ist. Offene Karten können unten in ein Antragsboard eines anderen Jahres übertragen werden. Die erlaubten Konten wählst du in den Board-Einstellungen unter „Konten“.</p>}
+        {!archived && <p className="text-xs text-slate-500">Ein Antragsboard lässt sich sperren, wenn alle Karten in „Zahlungen abgeschlossen“, „Verfallen“, „Abgelehnt“ oder „Zurückgezogen“ stehen (Board-Einstellungen → Pflichtspalten) und sein Papierkorb leer ist. Offene Karten können unten in ein Antragsboard eines anderen Jahres übertragen werden. Die erlaubten Konten wählst du in den Board-Einstellungen unter „Konten“.</p>}
         {!archived && <AssignBoardForm yearId={year.id} boards={freeBoards} />}
         {hasConvertibleBoards && <p className="text-xs text-slate-500">Ein altes Board fehlt in der Auswahl? Boards aus der Zeit vor den Antragsboards musst du zuerst unter <Link className="text-link hover:underline" href="/admin/antragsboards#umwandeln">Antragsboards → Alte Boards umwandeln</Link> umwandeln.</p>}
         {!archived && <CreateApplicationBoardForm templates={await listTemplateOptions()} fiscalYearId={year.id} />}

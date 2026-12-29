@@ -5,6 +5,7 @@
 
 import { toast } from "@/components/ui/Toaster";
 import { useState, useTransition } from "react";
+import { callAction } from "@/components/callAction";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Select } from "@/components/Select";
 import {
@@ -19,7 +20,8 @@ export type TokenRow = {
   scope: "read" | "write";
   createdAt: string; // ISO
   lastUsedAt: string | null; // ISO
-  boards: string[]; // eingeschränkte Board-Namen; leer = alle
+  restricted: boolean;
+  boards: string[]; // Board-Namen eines eingeschränkten Tokens; leer, wenn alle davon gelöscht sind
 };
 
 export type BoardOption = { id: number; name: string };
@@ -69,12 +71,12 @@ export function ApiTokens({
     setError(null);
     setCopied(false);
     startTransition(async () => {
-      const r = await createApiTokenAction({
+      const r = await callAction(() => createApiTokenAction({
         name,
         scope,
         boardIds: [...selected],
-      });
-      if (!r.ok) {
+      }));
+      if ("error" in r) {
         setError(r.error);
         return;
       }
@@ -243,7 +245,7 @@ export function ApiTokens({
                   </td>
                   <td className="py-2 pr-3 text-xs text-slate-600">
                     {t.boards.length === 0 ? (
-                      <span className="text-muted">Alle</span>
+                      <span className="text-muted">{t.restricted ? "Keine (Boards gelöscht)" : "Alle"}</span>
                     ) : (
                       t.boards.join(", ")
                     )}

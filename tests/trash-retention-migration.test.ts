@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 
 test("30-day upgrade extends pending resource/file entries from deletion, preserves longer deadlines and leaves completed history/content unchanged", { skip: !process.env.TEST_TRASH_RETENTION_MIGRATION_DATABASE_URL }, async () => {
   const url = process.env.TEST_TRASH_RETENTION_MIGRATION_DATABASE_URL!;
@@ -39,7 +40,7 @@ test("30-day upgrade extends pending resource/file entries from deletion, preser
     const tables = ["users", "boards", "board_statuses", "cards", "board_access"];
     const content = async () => Promise.all(tables.map(async table => [table, (await pool.query(`select * from ${table}`)).rows]));
     const originalContent = await content();
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+    await migrateThrough(pool, 108);
     const after = (await pool.query("select * from trash_entries order by id")).rows;
     for (const [i, value] of before.entries()) {
       const expected = value.state === "trashed" && cases[i].days < 30 ? new Date(value.deleted_at.getTime() + 30 * 86400000) : value.expires_at;
@@ -50,7 +51,8 @@ test("30-day upgrade extends pending resource/file entries from deletion, preser
     assert.ok(after[2].expires_at < new Date(), "entries older than 30 days do not receive 30 additional days from upgrade");
     assert.deepEqual(await content(), originalContent, "frozen content and grants are preserved");
     await assert.rejects(pool.query("insert into trash_entries(kind,entity_id,label,deleted_at,expires_at) values('board',9999,'Too short',now(),now()+interval '120 hours')"));
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+    await migrateThrough(pool, 108);
     assert.deepEqual((await pool.query("select * from trash_entries order by id")).rows, after);
+    await migrateToLatest(pool);
   } finally { await pool.end(); await rm(temporary, { recursive: true, force: true }); }
 });

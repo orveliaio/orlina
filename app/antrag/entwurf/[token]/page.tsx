@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
-import { ArrowLeft } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
 import { Badge } from "@/components/ui/Badge";
-import { Icon } from "@/components/ui/Icon";
+import { BackLink } from "@/components/ui/BackLink";
 import { db } from "@/lib/db";
 import { cards } from "@/lib/db/schema";
 import { publicBaseUrl } from "@/lib/public-api";
 import { draftState } from "@/lib/application-portal/submission";
 import { getApplicationSettings } from "@/lib/application-portal/settings";
-import { DraftError } from "@/lib/application-portal/drafts";
+import { DraftError, submittedApplication } from "@/lib/application-portal/drafts";
 import { ApplicationWizard } from "@/components/portal/ApplicationWizard";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +20,8 @@ export const metadata = { title: "Antragsentwurf — Orlina", referrer: "no-refe
 export default async function DraftPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ neu?: string }> }) {
   const { token } = await params;
   const { neu } = await searchParams;
+  const submitted = await submittedApplication(token);
+  if (submitted) redirect(`${publicBaseUrl()}/status/${submitted.statusToken}?eingereicht=1`);
   let state;
   try { state = await draftState(token); }
   catch (error) {
@@ -42,10 +44,7 @@ export default async function DraftPage({ params, searchParams }: { params: Prom
   return <main className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:pt-10">
     <PublicNav current="antrag" />
     <div className="mb-6">
-      <Link href="/" className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-primary">
-        <Icon icon={ArrowLeft} size={14} />
-        Zurück zur Übersicht
-      </Link>
+      <BackLink href="/">Zurück zur Übersicht</BackLink>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold tracking-tight text-primary">
           {state.draft.mode === "amendment" ? "Neue Fassung deines Antrags" : state.draft.mode === "replacement" ? "Ersatzantrag stellen" : "Finanzantrag stellen"}

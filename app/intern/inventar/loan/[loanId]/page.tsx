@@ -25,9 +25,10 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { LoanContractUpload } from "@/components/inventory/LoanContractUpload";
 import { BorrowerNoteForm } from "@/components/inventory/BorrowerNoteForm";
 import { LoanQuantityEditor } from "@/components/inventory/LoanQuantityEditor";
+import { ApproveLoanForm } from "@/components/inventory/ApproveLoanForm";
 import { LoanColumnSelect } from "@/components/inventory/LoanColumnSelect";
 import {
-  approveLoanAction,
+
   deleteLoanConfirmedAction,
   rejectLoanAction,
   returnLoanAction,
@@ -98,7 +99,7 @@ export default async function InventoryLoanPage({
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
         <Breadcrumbs className="mb-2" items={[{ label: "Inventar", href: "/intern/inventar" }, { label: board.name, href: `/intern/inventar/${board.id}` }, { label: item.name || "Gegenstand", href: `/intern/inventar/item/${item.id}` }, { label: `Vorgang: ${loan.borrower}` }]} />
-        <h1 className="flex flex-wrap items-center gap-2.5 text-2xl font-bold text-primary">
+        <h1 className="flex flex-wrap items-center gap-2.5 text-2xl font-bold text-primary [overflow-wrap:anywhere]">
           Vorgang: {loan.borrower}
           <span
             className={`inline-flex h-6 items-center whitespace-nowrap rounded-full px-2.5 text-xs font-medium ${loanStageClass(loan.status)}`}
@@ -130,7 +131,7 @@ export default async function InventoryLoanPage({
               </span>
               <div className="mt-1">
                 {canEdit ? <LoanColumnSelect
-                  cardId={loan.cardId}
+                  loanId={loan.id}
                   columns={cardProgress.columns}
                   current={cardProgress.currentStatusId}
                 /> : <span>{cardProgress.columns.find(c => c.id === cardProgress.currentStatusId)?.name}</span>}
@@ -150,10 +151,7 @@ export default async function InventoryLoanPage({
           {canEdit && !cardProgress && pending && (
             <>
               {loan.status === "contract_signed" ? (
-                <form action={approveLoanAction}>
-                  <input type="hidden" name="loanId" value={loan.id} />
-                  <SubmitButton className="btn-primary">Annehmen</SubmitButton>
-                </form>
+                <ApproveLoanForm loanId={loan.id} />
               ) : (
                 <span className="text-sm text-muted">
                   Annehmen ist möglich, sobald der unterschriebene Vertrag

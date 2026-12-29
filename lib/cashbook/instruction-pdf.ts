@@ -49,13 +49,13 @@ export type RenderedInstructionOrder = {
 const CSS = `
   .intro{margin-top:14pt;font-size:10pt;line-height:1.55;color:${PDF_COLORS.ink}}
   .intro strong{font-weight:600}
-  .facts.transfer{grid-template-columns:42mm 1fr}
+  .facts.transfer{grid-template-columns:42mm minmax(0,1fr)}
   .facts.transfer .amount-val{font-size:12pt;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
   .sig-intro{font-size:9pt;line-height:1.48;color:${PDF_COLORS.secondary};margin-bottom:12pt}
-  .sig-grid{display:grid;grid-template-columns:1fr 1fr;gap:12mm;align-items:start}
+  .sig-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12mm;align-items:start}
   .sig-box{border:.5pt solid ${PDF_COLORS.hairline};border-radius:6pt;padding:10pt 12pt;background:#fff}
   .sig-box .eyebrow{margin-bottom:8pt}
-  .place-date-slot{min-height:20pt;height:20pt;display:flex;align-items:flex-end;padding:2pt 2pt 3pt;border-bottom:.5pt solid ${PDF_COLORS.rule};font-size:9.5pt;color:${PDF_COLORS.ink}}
+  .place-date-slot{min-height:20pt;overflow-wrap:anywhere;display:flex;align-items:flex-end;padding:2pt 2pt 3pt;border-bottom:.5pt solid ${PDF_COLORS.rule};font-size:9.5pt;color:${PDF_COLORS.ink}}
   .field-caption{margin-top:3pt;font-size:7.5pt;color:${PDF_COLORS.muted}}
   .sig-space{height:54pt;margin:5pt 0 5pt}
   .sig-line{border-top:.75pt solid ${PDF_COLORS.ink};padding-top:4pt}

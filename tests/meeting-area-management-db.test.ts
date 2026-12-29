@@ -55,8 +55,9 @@ test("meeting delegates configure all settings with live direct/group write righ
     for (const person of [writer, groupWriter]) { assert.equal(await canConfigureAreaSettings(person, area), true); await requireArea(person, area.id, "settings"); await assert.rejects(requireArea(person, area.id, "manage")); await assert.rejects(requireMeeting(person, meeting.id, "manage")); await assert.rejects(requireTopic(person, secret.id)); }
     assert.equal(await canConfigureAreaSettings(writer, other), false);
     context.__areaManagerUser = writer;
-    await assert.rejects(api.management.setMeetingAreaManagerAction(area.id, {}, form({ userId: String(reader.id), operation: "add" })), /Zugriff/);
-    await assert.rejects(api.management.setMeetingAreaManagerAction(area.id, {}, form({ userId: String(groupWriter.id), operation: "remove" })), /Zugriff/);
+    assert.match((await api.management.setMeetingAreaManagerAction(area.id, {}, form({ userId: String(reader.id), operation: "add" }))).error, /Zugriff/);
+    assert.match((await api.management.setMeetingAreaManagerAction(area.id, {}, form({ userId: String(groupWriter.id), operation: "remove" }))).error, /Zugriff/);
+    assert.deepEqual((await db.select().from(s.meetingAreaManagers).where(eq(s.meetingAreaManagers.areaId, area.id))).map(row => row.userId).sort((a, b) => a - b), [writer.id, groupWriter.id].sort((a, b) => a - b));
     assert.ok((await api.settings.deleteMeetingAreaAction(area.id, "LÖSCHEN", area.name)).error);
     assert.ok((await api.settings.confirmedDeleteMeetingAction(meeting.id, "LÖSCHEN")).error);
     assert.ok((await api.settings.saveAreaAction(area.id, {}, form({ name: "Configured name", description: "Configured description" }))).success);

@@ -81,6 +81,9 @@ test("inventory managers can configure exactly the delegated areas and require l
     assert.deepEqual((await db.select().from(s.inventoryBoardFields).where(eq(s.inventoryBoardFields.boardId, inventory.id))).filter(row => row.visible).map(row => row.fieldKey), ["notes"]);
     assert.ok((await api.settings.updateInventoryNumberingAction({}, ownedForm({ enabled: "on", prefix: "INV", padding: "4", next: "12" }))).success);
     assert.equal((await db.select().from(s.inventoryNumbering).where(eq(s.inventoryNumbering.boardId, inventory.id)))[0].prefix, "INV");
+    await db.update(s.inventoryNumbering).set({ next: 15 }).where(eq(s.inventoryNumbering.boardId, inventory.id));
+    assert.ok((await api.settings.updateInventoryNumberingAction({}, ownedForm({ enabled: "on", prefix: "INV", padding: "5" }))).success);
+    assert.equal((await db.select().from(s.inventoryNumbering).where(eq(s.inventoryNumbering.boardId, inventory.id)))[0].next, 15);
     assert.ok((await api.email.saveBoardEmailRuleAction(loan.id, status.id, {}, form({ enabled: "on", recipients: "inventory-test@example.org" }))).success);
     await api.settings.addInventoryAccessUserAction(inventory.id, form({ userId: String(outsider.id), accessLevel: "read" }));
     const [grant] = await db.select().from(s.inventoryBoardAccess).where(and(eq(s.inventoryBoardAccess.boardId, inventory.id), eq(s.inventoryBoardAccess.userId, outsider.id)));

@@ -129,6 +129,13 @@ export function corsScopeForPath(pathname: string): CorsScope | null {
   return null;
 }
 
+/**
+ * Anfragen mit Body laufen nie durch `middleware.ts` (siehe dort `missing`): Next.js
+ * kopiert den Body für die Middleware, wartet aber nicht auf die Kopie und kürzt sie
+ * auf 10 MB. Handler verloren dadurch Teile großer oder langsam gesendeter Uploads.
+ */
+const BODY_HEADERS = ["content-length", "transfer-encoding"] as const;
+
 export type CorsPlan =
   /** CORS ist aus oder der Pfad ist nicht betroffen: nichts verändern. */
   | { kind: "pass" }
@@ -187,4 +194,29 @@ export function planCors(input: {
       Vary: vary,
     },
   };
+}
+
+/** Ergänzt die CORS-Header für Anfragen mit Body, die die Middleware auslässt. */
+export function annotateBodyCors(req: Request, res: Response): Response {
+  if (!BODY_HEADERS.some((name) => req.headers.has(name))) return res;
+  const plan = planCors({
+    method: req.method,
+    pathname: new URL(req.url).pathname,
+    headers: req.headers,
+    allowed: configuredCorsOrigins(),
+  });
+  if (plan.kind !== "annotate") return res;
+  const headers = new Headers(res.headers);
+  for (const [key, value] of Object.entries(plan.headers)) {
+    if (key === "Vary") headers.append(key, value);
+    else headers.set(key, value);
+  }
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** Schreibender Route-Handler einer CORS-fähigen API (`/api/v1`). */
+export function withBodyCors<A extends unknown[]>(
+  handler: (req: Request, ...args: A) => Promise<Response>,
+): (req: Request, ...args: A) => Promise<Response> {
+  return async (req, ...args) => annotateBodyCors(req, await handler(req, ...args));
 }

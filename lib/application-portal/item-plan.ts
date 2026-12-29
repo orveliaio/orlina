@@ -99,5 +99,32 @@ export function normalizeItemAllocations(input: BudgetPlanAllocation[], items: P
   return [...linked, ...rows.filter(row => row.itemId == null)];
 }
 
+/**
+ * davon-Positionen für Schreibwege, die sie nicht kennen (REST/MCP): Unveränderte Zeilen
+ * behalten ihre bisherige, geänderte erben sie nur bei gleichem Konto und Titel (an gleicher
+ * Stelle bei gleicher Zeilenzahl, sonst nur, wenn eindeutig ist, welche gemeint ist).
+ */
+export function inheritDavonPositions(input: BudgetPlanAllocation[], before: BudgetPlanAllocation[]): BudgetPlanAllocation[] {
+  const rows = input.map(row => ({ ...row }));
+  const open = new Set(rows.keys()), unused = new Set(before.keys());
+  const sameTitle = (a: BudgetPlanAllocation, b: BudgetPlanAllocation) => a.budgetTitle === b.budgetTitle && (a.accountId ?? null) === (b.accountId ?? null);
+  const assign = (index: number, old: number) => {
+    open.delete(index); unused.delete(old);
+    if (before[old].davonId != null) rows[index].davonId = before[old].davonId;
+  };
+  const exact = (index: number, old: number) => sameTitle(rows[index], before[old]) && rows[index].amount === before[old].amount;
+  if (rows.length === before.length) for (const index of [...open]) if (exact(index, index)) assign(index, index);
+  for (const index of [...open]) {
+    const old = [...unused].find(entry => exact(index, entry));
+    if (old != null) assign(index, old);
+  }
+  if (rows.length === before.length) for (const index of [...open]) if (unused.has(index) && sameTitle(rows[index], before[index])) assign(index, index);
+  for (const index of [...open]) {
+    const candidates = [...unused].filter(entry => sameTitle(rows[index], before[entry]));
+    if (candidates.length && candidates.every(entry => before[entry].davonId === before[candidates[0]].davonId)) assign(index, candidates[0]);
+  }
+  return rows;
+}
+
 /** Hinweis für Antragstellende: gemeinsamer Wortlaut für Statusseite, Assistent, Upload und Bescheid. */
 export const RECEIPT_TITLE_NOTICE = "Gegenstände aus verschiedenen Haushaltstiteln dürfen niemals auf derselben Quittung stehen.";

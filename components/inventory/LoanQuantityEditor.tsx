@@ -76,7 +76,7 @@ export function LoanQuantityEditor({
             >
               <Link
                 href={`/intern/inventar/item/${it.id}`}
-                className="font-medium text-slate-800 hover:text-brand-600"
+                className="min-w-0 font-medium text-slate-800 [overflow-wrap:anywhere] hover:text-brand-600"
               >
                 {baseText(it)}
                 {it.quantity > 1 && (
@@ -85,7 +85,7 @@ export function LoanQuantityEditor({
                   </span>
                 )}
               </Link>
-              <>{canEdit && <form action={removeLoanItemAction}>
+              <>{canEdit && <form action={removeLoanItemAction} className="shrink-0">
                 <input type="hidden" name="loanId" value={loanId} />
                 <input type="hidden" name="itemId" value={it.id} />
                 <SubmitButton
@@ -108,7 +108,7 @@ export function LoanQuantityEditor({
           <input type="hidden" name="loanId" value={loanId} />
           <div className="min-w-[14rem] flex-1">
             <label className="label">Weitere Einheit zuordnen</label>
-            <Select
+            <Select ariaLabel="Weitere Einheit zuordnen"
               name="itemId"
               value={toAdd}
               onChange={setToAdd}

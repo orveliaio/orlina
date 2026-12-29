@@ -7,12 +7,13 @@ import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 
-import { missingBoardFields, missingBoardFieldsMessage, lockLocationBoard } from "@/lib/location-board-fields";
+import { acceptsApplications, lockLocationBoard, missingBoardFields, missingBoardFieldsMessage, NO_APPLICATION_UPLOADS_MESSAGE } from "@/lib/location-board-fields";
+import { boardRoleIssues } from "@/lib/application-board-roles";
 import { revalidatePath } from "next/cache";
 import { and, eq, max } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { boards, boardStatuses, locations } from "@/lib/db/schema";
+import { boards, boardStatuses, locations, type Board } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-errors";
 import { APPLICATION_REQUIRED_CARD_FIELD_KEYS } from "@/lib/constants";
@@ -112,6 +113,15 @@ export async function deleteLocationAction(locationId: number, confirmation?: un
   revalidatePath("/admin/standorte"); revalidatePath("/intern", "layout"); revalidatePath("/");
 }
 
+/** Warum ein Board (noch) keine Anträge annehmen kann; dieselben Bedingungen wie im öffentlichen Formular. */
+async function routingProblem(module: string, board: Board, tx: Parameters<Parameters<typeof db.transaction>[0]>[0]): Promise<string | null> {
+  if (!acceptsApplications(board)) return NO_APPLICATION_UPLOADS_MESSAGE;
+  const missing = await missingBoardFields(board.id, APPLICATION_REQUIRED_CARD_FIELD_KEYS, tx);
+  if (missing.length) return missingBoardFieldsMessage(missing);
+  const roles = module === "finance" ? await boardRoleIssues(board, tx) : [];
+  return roles.length ? `Bitte zuerst die Pflichtspalten in den Boardeinstellungen festlegen: ${roles.join(" ")}` : null;
+}
+
 export async function setLocationTargetAction(
   locationId: number,
   _prev: State,
@@ -165,6 +175,7 @@ export async function setLocationTargetAction(
         "Leihvorgang-Boards können kein Ziel sein — sie werden über das Inventar verwaltet. Bitte ein normales Board wählen.",
     };
   }
+  if (!acceptsApplications(zielBoard)) return { error: NO_APPLICATION_UPLOADS_MESSAGE };
   const [status] = await db
     .select({ id: boardStatuses.id })
     .from(boardStatuses)
@@ -176,8 +187,8 @@ export async function setLocationTargetAction(
   try {
     const result=await db.transaction(async (tx) => {
       await lockLocationBoard(tx, boardId);
-      const missing=await missingBoardFields(boardId,sourceLocation.module==="finance"?APPLICATION_REQUIRED_CARD_FIELD_KEYS.filter(key=>!["finance_request","student_card"].includes(key)||zielBoard.attachmentFields==null||zielBoard.attachmentFields.includes(key)):APPLICATION_REQUIRED_CARD_FIELD_KEYS,tx);
-      if(missing.length)return {error:missingBoardFieldsMessage(missing)};
+      const problem=await routingProblem(sourceLocation.module,zielBoard,tx);
+      if(problem)return {error:problem};
       await tx.update(locations)
         .set({ targetBoardId: boardId, targetStatusId: statusId })
         .where(eq(locations.id, locationId)).returning({ id: locations.id });
@@ -221,10 +232,10 @@ export async function toggleLocationEnabledAction(
     if (!loc.enabled && loc.targetBoardId){
       await lockLocationBoard(tx, loc.targetBoardId);
       const [targetBoard]=await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id,loc.targetBoardId)));
-      if(loc.module==="finance"&&!targetBoard?.isApplicationBoard)return {error:"Bitte ein Antragsboard als Ziel wählen."};
-      const required=loc.module==="finance"?APPLICATION_REQUIRED_CARD_FIELD_KEYS.filter(key=>!["finance_request","student_card"].includes(key)||targetBoard?.attachmentFields==null||targetBoard.attachmentFields.includes(key)):APPLICATION_REQUIRED_CARD_FIELD_KEYS;
-      const missing=await missingBoardFields(loc.targetBoardId,required,tx);
-      if(missing.length)return {error:missingBoardFieldsMessage(missing)};
+      if(!targetBoard)return {error:"Das Ziel-Board ist nicht mehr verfügbar."};
+      if(loc.module==="finance"&&!targetBoard.isApplicationBoard)return {error:"Bitte ein Antragsboard als Ziel wählen."};
+      const problem=await routingProblem(loc.module,targetBoard,tx);
+      if(problem)return {error:problem};
     }
     const updated = await tx
       .update(locations)

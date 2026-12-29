@@ -33,6 +33,9 @@ services:
     image: ghcr.io/orveliaio/orlina:${ORLINA_TAG:-latest}
     pull_policy: always
     restart: unless-stopped
+    # Räumt beendete Chromium-Prozesse der PDF-Erzeugung ab. Ohne Init-Prozess blieben
+    # nach jeder Erzeugung einige als Zombies liegen, bis der Container neu startet.
+    init: true
     # Erkennt einen hängenden Container (läuft, aber kaputt) — node bringt fetch
     # mit, /api/health antwortet ohne DB-Zugriff mit 200.
     healthcheck:

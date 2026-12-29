@@ -10,6 +10,8 @@ import { applyPdfEdits, type FieldEdit, type TextEdit } from "@/lib/pdf-edit";
 import { decryptUserCert, inspectP12 } from "@/lib/cert";
 import { readSignature } from "@/lib/signature";
 import { signPdf, type SignPlacement } from "@/lib/sign";
+import { assertPdfWithinLimits, PdfLimitError } from "@/lib/pdf-guard";
+import { EncryptedPdfError } from "@/lib/pdf-incremental";
 import type { User } from "@/lib/db/schema";
 
 export type EditSignInput = {
@@ -83,12 +85,18 @@ export async function applyEditsAndSign(
   const edits = sanitizeEdits(input.edits);
   const hasEdits = edits.texts.length > 0 || edits.fields.length > 0;
   let failedFields: string[] = [];
+  try {
+    await assertPdfWithinLimits(pdf);
+  } catch (e) {
+    return { ok: false, error: e instanceof PdfLimitError ? e.message : "Die PDF-Datei konnte nicht gelesen werden." };
+  }
   if (hasEdits) {
     try {
       const res = await applyPdfEdits(pdf, edits);
       pdf = res.pdf;
       failedFields = res.failed;
     } catch (e) {
+      if (e instanceof EncryptedPdfError) return { ok: false, error: e.message };
       console.error("[pdf-edit] applyPdfEdits failed:", e);
       return { ok: false, error: "Die Bearbeitung konnte nicht angewendet werden." };
     }
@@ -159,6 +167,7 @@ export async function applyEditsAndSign(
       });
       signed = true;
     } catch (e) {
+      if (e instanceof EncryptedPdfError) return { ok: false, error: e.message };
       console.error("[pdf-sign] signPdf failed:", e);
       return {
         ok: false,

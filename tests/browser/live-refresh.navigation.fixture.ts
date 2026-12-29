@@ -3,3 +3,4 @@
 const router = { refresh: () => window.dispatchEvent(new Event('fixture-refresh')) };
 export const useRouter = () => router;
 export const usePathname = () => '/intern/test';
+export const unstable_rethrow = () => {};

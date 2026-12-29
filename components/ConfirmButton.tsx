@@ -4,6 +4,7 @@
 "use client";
 
 import { useState, useTransition, type ReactNode } from "react";
+import { callAction } from "@/components/callAction";
 import { Modal } from "@/components/Modal";
 import { ConfirmError, ConfirmFooter, ConfirmInput, ConfirmLead, Kbd } from "@/components/ui/ConfirmParts";
 
@@ -56,13 +57,13 @@ export function ConfirmButton({
         {label}
       </button>
 
-      <Modal open={open} onClose={close} title={title}>
+      <Modal open={open} onClose={close} title={title} busy={pending}>
         {message && <ConfirmLead tone={confirmClassName.includes("danger") ? "danger" : "brand"}><p>{message}</p></ConfirmLead>}
         {requireTyped && (
           <div className="mt-5">
-            <label className="label">
+            <label className="block"><span className="label">
               Zum Bestätigen <Kbd>{requireTyped}</Kbd> eingeben:
-            </label>
+            </span>
             <ConfirmInput
               matched={unlocked}
               className="w-full sm:w-64"
@@ -70,12 +71,12 @@ export function ConfirmButton({
               value={typed}
               disabled={pending}
               onChange={(e) => setTyped(e.target.value)}
-            />
+            /></label>
           </div>
         )}
         {error && <ConfirmError>{error}</ConfirmError>}
         <ConfirmFooter>
-          <button type="button" onClick={close} className="btn-secondary">
+          <button type="button" onClick={close} disabled={pending} className="btn-secondary">
             Abbrechen
           </button>
           <button
@@ -84,7 +85,7 @@ export function ConfirmButton({
             className={confirmClassName}
             onClick={() =>
               startTransition(async () => {
-                const r = await action(requireTyped ? typed : undefined);
+                const r = await callAction(() => action(requireTyped ? typed : undefined));
                 if (r && "error" in r && r.error) {
                   setError(r.error);
                 } else {

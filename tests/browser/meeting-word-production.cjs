@@ -46,7 +46,7 @@ const {unzipOffice,zip}=require('../../lib/zip.ts');const {wordTemplateFixture}=
   for(const [kind,userId] of [['owner',owner],['admin',admin],['writer',writer],['reader',reader]]){
    const userCtx=await browser.newContext();await userCtx.addCookies([{name:'orlina_session',value:await sealData(sso.session(userId),{password:process.env.AUTH_SECRET}),url:base,httpOnly:true,sameSite:'Lax'}]);const p=await userCtx.newPage();await p.goto(`${base}/intern/sitzungen/${meetingId}`);
    const allowed=['owner','admin'].includes(kind);
-   for(const format of ['PDF','Word'])assert.equal(await p.getByRole('link',{name:`Tagesordnung als ${format}`,exact:true}).count(),allowed?1:0);
+   for(const format of ['PDF','Word'])assert.equal(await p.getByRole('link',{name:`Protokollvorlage als ${format}`,exact:true}).count(),allowed?1:0);
    const word=await userCtx.request.get(`${base}/api/meetings/${meetingId}/word`),pdf=await userCtx.request.get(`${base}/api/meetings/${meetingId}/pdf`),template=await userCtx.request.get(`${base}/api/meeting-areas/${areaId}/word-template`);
    for(const response of [word,pdf,template]){assert.equal(response.status(),allowed?200:404,kind+' export status');assert.equal(response.headers()['cache-control'],'private, no-store');assert.equal(response.headers()['referrer-policy'],'no-referrer');}
    if(allowed){
@@ -59,7 +59,7 @@ const {unzipOffice,zip}=require('../../lib/zip.ts');const {wordTemplateFixture}=
    await userCtx.close();
   }
   for(const url of [`/api/meetings/${meetingId}/word`,`/api/meetings/${meetingId}/pdf`,`/api/meeting-areas/${areaId}/word-template`,`/api/meeting-document/1`]){const response=await fetch(base+url,{headers:{Authorization:'Bearer rejected-synthetic-token'}});assert.equal(response.status,401);assert.equal(response.headers.get('referrer-policy'),'no-referrer');}
-  await page.getByRole('button',{name:'Wordvorlage entfernen',exact:true}).click();await page.getByRole('button',{name:'Wordvorlage hochladen',exact:true}).waitFor();
+  await page.locator('details').filter({has:page.getByRole('button',{name:'Wordvorlage entfernen',exact:true})}).getByPlaceholder('LÖSCHEN',{exact:true}).fill('LÖSCHEN');await page.getByRole('button',{name:'Wordvorlage entfernen',exact:true}).click();await page.getByLabel('Name zur Bestätigung').fill('Official.dotx');await page.getByRole('dialog').getByRole('button',{name:'Löschen',exact:true}).click();await page.getByRole('button',{name:'Wordvorlage hochladen',exact:true}).waitFor();
   await page.goto(`${base}/intern/sitzungen/${meetingId}`);assert.equal(await page.getByRole('link',{name:'Protokollvorlage als Word',exact:true}).count(),0);assert.equal((await ctx.request.get(`${base}/api/meetings/${meetingId}/pdf`)).status(),200);
   assert.deepEqual(errors,[]);console.log('PASS active template rejection, template upload, style mapping, original download, owner/admin-only Word/PDF, confidential contents, package preservation, no bearer access, removal and 1400/390px layouts. Artifacts: '+output);
  }catch(error){const p=browser?.contexts().at(-1)?.pages().at(-1);if(p)await p.screenshot({path:join(output,'failure.png'),fullPage:true});console.error(log.slice(-3000));throw error;}

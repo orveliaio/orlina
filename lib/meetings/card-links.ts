@@ -9,7 +9,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { accessibleMeetings, canManageMeeting, requireMeeting } from "./access";
 import { touchMeeting } from "./service";
 import { berlinInputDate } from "./validation";
-import { scheduleFinancialCard, finishFinancialMove, type FinancialMove } from "./finance-status";
+import { scheduleFinancialCard, finishFinancialMove, WITHDRAWN_PLAN_ERROR, type FinancialMove } from "./finance-status";
 import { syncCardCashbookDocuments } from "@/lib/cashbook/documents";
 
 export async function meetingOptions(user:User) {
@@ -33,7 +33,8 @@ export async function linkCardMeeting(user:User,cardId:number,meetingId:number|n
   let move:FinancialMove|undefined;
   await db.transaction(async tx=>{
     const ids=[...new Set([oldMeetingId,target?.id].filter((id):id is number=>id!=null))].sort((a,b)=>a-b);
-    const affected=ids.length?await tx.select().from(meetings).where(sql`${meetings.id} in (${sql.join(ids.map(id=>sql`${id}`),sql`,`)})`):[];
+    // Eine Sitzung im Papierkorb ist eingefroren: Ihr TOP bleibt unverändert, die Karte lässt sich trotzdem lösen.
+    const affected=ids.length?await tx.select().from(meetings).where(sql`${activeRows.meetings} and ${meetings.id} in (${sql.join(ids.map(id=>sql`${id}`),sql`,`)})`):[];
     for(const areaId of [...new Set(affected.map(m=>m.areaId))].sort((a,b)=>a-b))await tx.select().from(meetingAreas).where(eq(meetingAreas.id,areaId)).for("share");
     for(const id of ids)await tx.select().from(meetings).where(eq(meetings.id,id)).for("update");
     const [actor]=await tx.select().from(users).where(eq(users.id,user.id)).for("share");
@@ -44,6 +45,7 @@ export async function linkCardMeeting(user:User,cardId:number,meetingId:number|n
     const [current]=await tx.select().from(cardMeetingLinks).where(eq(cardMeetingLinks.cardId,cardId)).for("update");
     if((current?.revision??-1)!==revision)throw new Error("Die Sitzungsverknüpfung wurde geändert. Bitte neu laden.");
     if(target){
+      if(card.withdrawnAt)throw new Error(WITHDRAWN_PLAN_ERROR);
       const live=await requireMeeting(actor,target.id);
       const [existing]=await tx.select().from(meetingTopics).where(and(activeRows.meetingTopics,eq(meetingTopics.meetingId,live.id),eq(meetingTopics.financeCardId,cardId),eq(meetingTopics.transferred,false)));
       if(live.state==="closed"&&!existing)throw new Error("Diese Sitzung ist abgeschlossen. Für eine neue Einplanung muss ihre Verwaltung sie zuerst wieder öffnen.");

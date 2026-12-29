@@ -78,7 +78,7 @@ export default async function AdminFinanceBoardsPage() {
                       buttonLabel="Löschen"
                       compact
                       title={`Finanzboard „${b.name}" löschen`}
-                      message="Die Finanzübersicht inkl. Haushaltsplan wird unwiderruflich gelöscht."
+                      message="Die Finanzübersicht inkl. Haushaltsplan wird gelöscht."
                     />}
                   </div>}
                 </div>

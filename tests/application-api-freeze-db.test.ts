@@ -130,6 +130,16 @@ test("REST and MCP honor irreversible freezes, application scopes and public sta
   const nextCorrection={...correction,revision:2,allocations:[{amountCents:8500,budgetTitle:"1300",accountId:account.id}]};
   assert.equal((await callMcpTool(mcp(),"update_budget_plan",{id:card.id,data:nextCorrection})).isError,false);
   assert.equal((await PATCH(request(write,"PATCH",{title:"Still frozen"}),params(card.id))).status,409);
+  // davon-Positionen stehen nicht im API-Vertrag und dürfen beim Zurückschreiben des gelesenen Stands nicht verloren gehen.
+  const [davonCard] = await db.insert(s.cards).values({ boardId: board.id, statusId: incoming.id, title: "Davon", applicant: "", token: randomUUID().replace(/-/g, "") }).returning();
+  await db.insert(s.cardBudgetPlans).values({ cardId: davonCard.id, revision: 1, allocations: [{ amount: 5000, budgetTitle: "HT 1", accountId: account.id, davonId: 71 }, { amount: 7000, budgetTitle: "HT 2", accountId: account.id, davonId: 72 }] });
+  const readPlan = await (await budgetPlanApi(request(write), String(davonCard.id))).json();
+  assert.deepEqual(readPlan.allocations.map((row: object) => Object.keys(row).sort()), [["accountId", "amountCents", "budgetTitle"], ["accountId", "amountCents", "budgetTitle"]]);
+  const davonIds = async () => (await db.select().from(s.cardBudgetPlans).where(eq(s.cardBudgetPlans.cardId, davonCard.id)))[0].allocations.map(row => row.davonId ?? null);
+  assert.equal((await budgetPlanApi(request(write, "PATCH", { revision: 1, allocations: [{ ...readPlan.allocations[0], amountCents: 5500 }, readPlan.allocations[1]] }), String(davonCard.id))).status, 200);
+  assert.deepEqual(await davonIds(), [71, 72]);
+  assert.equal((await callMcpTool(mcp(), "update_budget_plan", { id: davonCard.id, data: { revision: 2, allocations: [readPlan.allocations[1], { amountCents: 1, budgetTitle: "1300", accountId: account.id }] } })).isError, false);
+  assert.deepEqual(await davonIds(), [72, null]);
   await db.delete(s.boardAccess).where(eq(s.boardAccess.userId, writer.id));
   assert.equal((await callMcpTool(mcp(), "get_card", { id: card.id })).isError, true, "MCP context cannot retain revoked board access");
   assert.equal((await GET(request(write), params(card.id))).status, 404);

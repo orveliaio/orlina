@@ -8,6 +8,7 @@ import {join} from "node:path";
 import {Pool} from "pg";
 import {drizzle} from "drizzle-orm/node-postgres";
 import {migrate} from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 test("planning upgrade retains frozen data and legacy fields and adds only the resolved account",{skip:!process.env.TEST_PLANNING_UPGRADE_URL},async()=>{
  const url=process.env.TEST_PLANNING_UPGRADE_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_test_/);
  const pool=new Pool({connectionString:url}),folder=await mkdtemp(join(tmpdir(),"orlina-planning-upgrade-"));
@@ -25,7 +26,7 @@ test("planning upgrade retains frozen data and legacy fields and adds only the r
   await pool.query('insert into card_budget_plans(card_id,allocations,revision) values ($1,$2,7)',[card,JSON.stringify(allocations)]);
   await pool.query('update cards set locked_at=now(),locked_by=$1 where id=$2',[owner,card]);
   const before=(await pool.query('select * from cards where id=$1',[card])).rows[0];
-  await migrate(drizzle(pool),{migrationsFolder:'drizzle'});
+  await migrateThrough(pool, 99);
   assert.deepEqual((await pool.query('select * from cards where id=$1',[card])).rows[0],before);
   const plan=(await pool.query('select * from card_budget_plans where card_id=$1',[card])).rows[0];assert.equal(plan.revision,7);assert.deepEqual(plan.allocations,[{...allocations[0],accountId:account},allocations[1]]);
   assert.equal((await pool.query('select legacy_finance_fields from boards where id=$1',[board])).rows[0].legacy_finance_fields,true);
@@ -34,5 +35,6 @@ test("planning upgrade retains frozen data and legacy fields and adds only the r
   await assert.rejects(pool.query("update card_budget_plans set allocations='[]',revision=8 where card_id=$1",[card]));
   const fresh=(await pool.query("insert into boards(name,owner_id) values ('New',$1) returning id,legacy_finance_fields",[owner])).rows[0];assert.equal(fresh.legacy_finance_fields,false);
   await assert.rejects(pool.query("insert into board_card_fields(board_id,field_key,visible) values ($1,'approved_amount',true)",[fresh.id]));
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(folder,{recursive:true,force:true});}
 });

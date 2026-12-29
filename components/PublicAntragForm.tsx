@@ -3,9 +3,11 @@
 
 "use client";
 
-import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { startTransition, useState, type FormEvent } from "react";
 import { Select } from "@/components/Select";
 import { FileInput } from "@/components/FileInput";
+import { useFormAction } from "@/components/useFormAction";
+import { useRevealAlert } from "@/components/reveal-alert";
 import type {PublicApplicationLocation} from "@/lib/public-application-submission";
 import { submitAntragAction, type SubmitState } from "@/app/actions";
 
@@ -18,12 +20,13 @@ export function PublicAntragForm({
   financeModule?:boolean;
   guard: { ts: string; sig: string };
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending] = useFormAction(
     submitAntragAction,
     {} as SubmitState,
   );
   // Clientseitig fehlende Pflichtangaben (für eine klare „bitte ergänzen"-Meldung).
   const [missing, setMissing] = useState<string[]>([]);
+  const formRef = useRevealAlert(state, missing);
   const [locationId,setLocationId]=useState("");
   const selected=locations.find(location=>String(location.id)===locationId);
   const enabledSlots=selected?.attachmentFields??(financeModule?[]:["finance_request","student_card","annex_a","annex_b"]);
@@ -73,7 +76,7 @@ export function PublicAntragForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-5">
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-5">
       <p className="text-small text-muted">Pflichtfelder sind mit * gekennzeichnet.</p>
       {/* Zeitfalle (signiert). Nach einem abgelaufenen Token liefert die Action
           ein frisches mit — sonst scheiterte der zweite Versuch genauso. */}
@@ -155,12 +158,13 @@ export function PublicAntragForm({
       {financeModule&&!selected&&<p className="rounded-lg bg-neutral-50 px-4 py-3 text-sm text-muted">Bitte zuerst einen Standort auswählen. Danach werden die benötigten Unterlagen angezeigt.</p>}
       {enabledSlots.includes("finance_request")&&<div>
         <label className="label">Finanzantrag (PDF) *</label>
-        <FileInput name="finance_request" accept="application/pdf,.pdf" />
+        <FileInput ariaLabel="Finanzantrag (PDF)" name="finance_request" accept="application/pdf,.pdf" />
       </div>}
 
       {enabledSlots.includes("student_card")&&<div>
         <label className="label">Studierendenausweis (PDF, PNG, JPG) *</label>
         <FileInput
+          ariaLabel="Studierendenausweis (PDF, PNG, JPG)"
           name="student_card"
           accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg"
         />
@@ -169,11 +173,11 @@ export function PublicAntragForm({
       <div className="grid gap-4 sm:grid-cols-2">
         {enabledSlots.includes("annex_a")&&<div>
           <label className="label">Anlage A (PDF) <span className="font-normal text-muted">(optional)</span></label>
-          <FileInput name="annex_a" accept="application/pdf,.pdf" />
+          <FileInput ariaLabel="Anlage A (PDF)" name="annex_a" accept="application/pdf,.pdf" />
         </div>}
         {enabledSlots.includes("annex_b")&&<div>
           <label className="label">Anlage B (PDF) <span className="font-normal text-muted">(optional)</span></label>
-          <FileInput name="annex_b" accept="application/pdf,.pdf" />
+          <FileInput ariaLabel="Anlage B (PDF)" name="annex_b" accept="application/pdf,.pdf" />
         </div>}
       </div>
 

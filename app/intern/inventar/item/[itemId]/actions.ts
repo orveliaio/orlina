@@ -15,6 +15,10 @@ import {
   getAvailableItemQuantity,
   getInventoryItemById,
 } from "@/lib/inventory-items";
+import { parseDbId } from "@/lib/ids";
+import { CardMoveError, moveCard } from "@/lib/card-move";
+import { isCalendarDate, isCalendarDateTime, LOAN_TEXT_LIMITS } from "@/lib/inventory-input";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import {
   addLoanItem,
   approveLoan,
@@ -52,52 +56,74 @@ function revItem(item: InventoryItem) {
   revalidatePath(`/intern/inventar/${item.boardId}`);
 }
 
-function text(fd: FormData, k: string, max = 500): string | null {
-  const v = fd.get(k);
-  return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
-}
-function date(fd: FormData, k: string): string | null {
-  const v = fd.get(k);
-  // akzeptiert Datum (YYYY-MM-DD) und Datum+Uhrzeit (datetime-local)
-  return typeof v === "string" &&
-    /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v.trim())
-    ? v.trim()
-    : null;
+function text(fd: FormData, k: string, max: number, clean = sanitizeSingleLine): string | null {
+  return clean(fd.get(k)).slice(0, max) || null;
 }
 
 // --- Entleihvorgänge ----------------------------------------------------
 
-export async function createLoanAction(fd: FormData): Promise<void> {
+export type LoanActionState = { error?: string; ok?: boolean };
+
+export async function createLoanAction(_prev: LoanActionState, fd: FormData): Promise<LoanActionState> {
   const itemId = Number(fd.get("itemId"));
   const { userId, item } = await assertItemAccess(itemId);
-  const borrower = text(fd, "borrower", 200);
-  if (!borrower) return;
+  const borrower = text(fd, "borrower", LOAN_TEXT_LIMITS.borrower);
+  if (!borrower) return { error: "Bitte gib an, wer den Gegenstand ausleiht." };
+  // Datum (YYYY-MM-DD) oder Datum + Uhrzeit; beides darf leer bleiben.
+  const [startDate, endDate] = ["startDate", "endDate"].map((key) => String(fd.get(key) ?? "").trim());
+  if ([startDate, endDate].some((value) => value && !isCalendarDate(value) && !isCalendarDateTime(value))) {
+    return { error: "Bitte wähle einen gültigen Zeitraum." };
+  }
+  if (startDate && endDate && endDate <= startDate) return { error: "Das Ende der Ausleihe muss nach dem Beginn liegen." };
   // Mengen-Gegenstand: gewünschte Anzahl (1..verfügbar). Einzel-Item bleibt 1.
   let quantity = 1;
   if (item.quantity > 1) {
-    const avail = await getAvailableItemQuantity(itemId);
-    if (avail <= 0) return; // nichts mehr verfügbar
-    const raw = fd.get("quantity");
-    const n = typeof raw === "string" ? Number.parseInt(raw.trim(), 10) : NaN;
-    quantity = Number.isInteger(n) && n >= 1 ? Math.min(n, avail) : 1;
+    const raw = String(fd.get("quantity") ?? "").trim();
+    if (!/^\d+$/.test(raw) || Number(raw) < 1) return { error: "Bitte gib eine gültige Stückzahl an." };
+    quantity = Number(raw);
+  }
+  const available = await getAvailableItemQuantity(itemId);
+  if (quantity > available) {
+    return { error: available > 0 ? `Aktuell sind nur ${available} Stück verfügbar.` : "Dieser Gegenstand ist aktuell nicht verfügbar." };
   }
   try {
     await createLoan([{ itemId, quantity }], userId, {
       borrower,
       borrowerEmail: null,
-      purpose: text(fd, "purpose"),
-      startDate: date(fd, "startDate"),
-      endDate: date(fd, "endDate"),
-      notes: text(fd, "notes", 2000),
+      purpose: text(fd, "purpose", LOAN_TEXT_LIMITS.purpose),
+      startDate: startDate || null,
+      endDate: endDate || null,
+      notes: text(fd, "notes", 2000, sanitizeMultiLine),
     });
   } catch (e) {
-    // Die Menge wurde zwischen Vorprüfung und Anlage vergeben (oder das
-    // Einzelstück ist bereits verliehen). Wie die übrigen Abbrüche in dieser
-    // Datei ohne Meldung zurückkehren — die Seite lädt neu und zeigt den
-    // aktuellen Bestand. Alles andere weiterwerfen.
+    // Die Menge wurde zwischen Vorprüfung und Anlage vergeben.
     if (!(e instanceof LoanCapacityError)) throw e;
+    revItem(item);
+    return { error: "Die gewünschte Menge wurde gerade vergeben. Bitte prüfe den aktuellen Bestand." };
   }
   revItem(item);
+  return { ok: true };
+}
+
+/** Spalte der verknüpften Karte ändern; sie bestimmt den Stand des Vorgangs. */
+export async function setLoanColumnAction(loanId: number, statusId: number): Promise<{ error?: string }> {
+  const loan = await getLoanById(loanId);
+  if (!loan?.cardId || parseDbId(statusId) == null) return { error: "Vorgang nicht gefunden." };
+  const cardId = loan.cardId;
+  const user = await requireUser();
+  const { item } = await assertItemAccess(loan.itemId);
+  let moved;
+  try {
+    moved = await moveCard(user, cardId, statusId);
+  } catch (e) {
+    if (e instanceof LoanCapacityError || e instanceof CardMoveError) return { error: e.message };
+    console.error("[inventory] Spaltenwechsel fehlgeschlagen:", e instanceof Error ? e.message : "unbekannt");
+  }
+  if (!moved) return { error: "Die Spalte konnte nicht geändert werden. Bitte lade die Seite neu." };
+  revItem(item);
+  revalidatePath(`/intern/inventar/loan/${loan.id}`);
+  revalidatePath(`/intern/board/${moved.boardId}`);
+  return {};
 }
 
 export async function returnLoanAction(fd: FormData): Promise<void> {
@@ -118,12 +144,14 @@ export async function deleteLoanConfirmedAction(loanId:number,confirmation?:unkn
   await deleteLoan(loan.id,userId);revItem(item);redirect(`/intern/inventar/item/${item.id}`);
 }
 
-export async function approveLoanAction(fd: FormData): Promise<void> {
+export async function approveLoanAction(_prev: LoanActionState, fd: FormData): Promise<LoanActionState> {
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return;
+  if (!loan) return { error: "Vorgang nicht gefunden." };
   const { item } = await assertItemAccess(loan.itemId);
-  await approveLoan(loan.id);
+  const { error } = await approveLoan(loan.id);
   revItem(item);
+  revalidatePath(`/intern/inventar/loan/${loan.id}`);
+  return error ? { error } : { ok: true };
 }
 
 export async function rejectLoanAction(fd: FormData): Promise<void> {
@@ -144,7 +172,7 @@ export async function setLoanBorrowerNoteAction(
   if (!loan) return { error: "Vorgang nicht gefunden." };
   try {
     const { item } = await assertItemAccess(loan.itemId);
-    const note = text(fd, "borrowerNote", 3000);
+    const note = text(fd, "borrowerNote", 3000, sanitizeMultiLine);
     await setLoanBorrowerNote(loan.id, note);
     revItem(item);
     revalidatePath(`/intern/inventar/loan/${loan.id}`);
@@ -159,8 +187,8 @@ export async function addLoanItemAction(fd: FormData): Promise<void> {
   const loan = await getLoanById(Number(fd.get("loanId")));
   if (!loan) return;
   const { item } = await assertItemAccess(loan.itemId);
-  const itemId = Number(fd.get("itemId"));
-  if (Number.isInteger(itemId)) await addLoanItem(loan.id, itemId);
+  const itemId = parseDbId(fd.get("itemId"));
+  if (itemId != null) await addLoanItem(loan.id, itemId);
   revItem(item);
   revalidatePath(`/intern/inventar/loan/${loan.id}`);
 }
@@ -170,8 +198,8 @@ export async function removeLoanItemAction(fd: FormData): Promise<void> {
   const loan = await getLoanById(Number(fd.get("loanId")));
   if (!loan) return;
   const { item } = await assertItemAccess(loan.itemId);
-  const itemId = Number(fd.get("itemId"));
-  if (Number.isInteger(itemId)) await removeLoanItem(loan.id, itemId);
+  const itemId = parseDbId(fd.get("itemId"));
+  if (itemId != null) await removeLoanItem(loan.id, itemId);
   revItem(item);
   revalidatePath(`/intern/inventar/loan/${loan.id}`);
 }

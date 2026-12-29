@@ -3,7 +3,7 @@
 
 "use server";
 
-import { receiptsActive } from "@/lib/application-board-roles";
+import { applicationRoleIssues, loadRoleStatuses, receiptsActive } from "@/lib/application-board-roles";
 import { triggerViolationMessage } from "@/lib/db-errors";
 import { deleteConfirmationError } from "@/lib/confirmation";
 import { moveToTrash } from "@/lib/trash";
@@ -28,7 +28,7 @@ import { isForeignKeyViolation } from "@/lib/db-errors";
 import { ARCHIVE_FOLDER_FIELD_KEYS, CARD_FIELD_KEYS, ATTACHMENT_FIELD_KEYS, LEGACY_FINANCE_FIELD_KEYS, DEFAULT_ARCHIVE_FOLDER_SEPARATOR, PDF_MIME } from "@/lib/constants";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { testConnection } from "@/lib/nextcloud";
-import { isSafeExternalUrl } from "@/lib/url-guard";
+import { isSafeExternalUrl, sameOrigin } from "@/lib/url-guard";
 import { deleteStoredFile, displayFileName, saveNamedBuffer, validateUpload } from "@/lib/attachments";
 import { isUsableInstructionTemplatePdf } from "@/lib/instruction-form";
 
@@ -203,7 +203,7 @@ export async function deleteStatusAction(
     if (isForeignKeyViolation(err)) {
       return {
         error:
-          "Spalte enthält Karten oder ist Ziel eines Standorts bzw. eines Feedback-Bereichs. Bitte zuerst leeren bzw. Routing umstellen.",
+          "Spalte enthält Karten (auch archivierte oder Karten im Papierkorb) oder ist Ziel eines Standorts bzw. eines Feedback-Bereichs. Bitte zuerst leeren bzw. Routing umstellen.",
       };
     }
     const roleMessage = triggerViolationMessage(err);
@@ -290,7 +290,10 @@ export async function setResubmitStatusAction(
 ): Promise<State> {
   const { board } = await requireBoardSettingsAccess(boardId);
   const id = await validBoardStatus(boardId, formData.get("statusId"));
-  if (board.isApplicationBoard && id != null && id === board.withdrawnStatusId) return { error: "Die Spalte „Zurückgezogen“ kann keine Nachreichungsspalte sein." };
+  if (board.isApplicationBoard && id != null) {
+    const issue = applicationRoleIssues({ ...board, resubmitStatusId: id }, await loadRoleStatuses(boardId), { settings: true }).find((text) => text.includes("Nachreichungs"));
+    if (issue) return { error: issue };
+  }
   await db.update(boards).set({ resubmitStatusId: id }).where(eq(boards.id, boardId));
   rev(boardId);
   return { success: "Gespeichert." };
@@ -531,22 +534,20 @@ export async function setBoardNumberingAction(
   const padRaw = String(formData.get("padding") ?? "").trim();
   const padding = padRaw === "" ? 0 : Math.max(0, Math.min(10, Number(padRaw) || 0));
 
-  const nextRaw = String(formData.get("next") ?? "").trim();
+  // Ohne `next` bleibt der Zähler, wie er ist: Während das Formular offen war, können Nummern vergeben worden sein.
+  const nextRaw = formData.has("next") ? String(formData.get("next")).trim() : null;
   // Obergrenze = int4-Maximum (Spalte ist integer) → kein Overflow-500.
-  if (!/^\d+$/.test(nextRaw) || Number(nextRaw) > 2_147_483_647) {
+  if (nextRaw !== null && (!/^\d+$/.test(nextRaw) || Number(nextRaw) > 2_147_483_647)) {
     return {
       error: "Bitte eine gültige Startnummer angeben (ganze Zahl 0–2147483647).",
     };
   }
-  const next = Number(nextRaw);
+  const values = { enabled, prefix, year, code, separator, padding, ...(nextRaw === null ? {} : { next: Number(nextRaw) }) };
 
   await db
     .insert(boardNumbering)
-    .values({ boardId, enabled, prefix, year, code, separator, padding, next })
-    .onConflictDoUpdate({
-      target: boardNumbering.boardId,
-      set: { enabled, prefix, year, code, separator, padding, next },
-    });
+    .values({ boardId, ...values })
+    .onConflictDoUpdate({ target: boardNumbering.boardId, set: values });
   rev(boardId);
   return { success: "Antragsnummer-Einstellungen gespeichert." };
 }
@@ -727,6 +728,9 @@ export async function setArchiveConfigAction(
     .from(boardArchive)
     .where(eq(boardArchive.boardId, boardId))
     .limit(1);
+  if (!newPassword && existing?.ncPasswordEnc && !sameOrigin(ncUrl, existing.ncUrl)) {
+    return { error: "Bei einer anderen Nextcloud-Adresse bitte das App-Passwort erneut eingeben." };
+  }
   const ncPasswordEnc = newPassword
     ? encryptSecret(newPassword)
     : (existing?.ncPasswordEnc ?? null);

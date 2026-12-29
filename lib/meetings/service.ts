@@ -106,9 +106,13 @@ export async function saveMeeting(user: User, id: number | null, raw: unknown, r
 export async function saveAreaGrant(user: User, areaId: number, subject: "user" | "group", subjectId: number, level: "read" | "write" | "remove") {
   await requireArea(user, areaId, "settings");
   if (!["user", "group"].includes(subject) || !["read", "write", "remove"].includes(level) || !Number.isSafeInteger(subjectId) || subjectId < 1) throw new MeetingError("Ungültige Freigabe.");
-  const table = subject === "user" ? users : groups;
-  const [target] = await db.select({ id: table.id }).from(table).where(and(eq(table.id, subjectId),subject==="group"?sql`${groups.deletedAt} is null`:undefined));
-  if (!target) throw new MeetingError("Person oder Gruppe nicht vorhanden.");
+  // Entziehen bleibt auch bei deaktivierten Personen und gelöschten Gruppen möglich.
+  if (level !== "remove") {
+    const [target] = subject === "user"
+      ? await db.select({ id: users.id }).from(users).where(and(eq(users.id, subjectId), eq(users.isActive, true), eq(users.isSystem, false)))
+      : await db.select({ id: groups.id }).from(groups).where(and(eq(groups.id, subjectId), activeRows.groups));
+    if (!target) throw new MeetingError("Diese Person oder Gruppe ist nicht verfügbar.");
+  }
   const field = subject === "user" ? meetingAreaAccess.userId : meetingAreaAccess.groupId;
   await db.transaction(async tx => {
   await lockAreaSettings(tx,user,areaId);
@@ -131,10 +135,15 @@ async function validateParent(user: User, meetingId: number | null, parentId: nu
   if(parentId==null)return null;
   if(meetingId==null||parentId===topicId)throw new MeetingError("Ein Unter-TOP braucht einen anderen Haupt-TOP derselben Sitzung.");
   const {topic:parent}=await requireTopic(user,parentId);
-  if(parent.transferred)throw new MeetingError("Der Haupt-TOP wurde bereits weitergegeben.");
+  if(parentId!==previousParent&&parent.transferred)throw new MeetingError("Der Haupt-TOP wurde bereits weitergegeben.");
   if(parent.meetingId!==meetingId||parent.parentId!=null)throw new MeetingError("Unter-TOPs können nur einem Haupt-TOP derselben Sitzung zugeordnet werden.");
   if(parentId!==previousParent&&!["scheduled","treated"].includes(parent.state))throw new MeetingError("Bitte zuerst den Haupt-TOP einplanen.");
-  if(topicId!=null){const [child]=await db.select({id:meetingTopics.id}).from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.parentId,topicId))).limit(1);if(child)throw new MeetingError("Ein Haupt-TOP mit Unter-TOPs kann nicht selbst untergeordnet werden.");}
+  if(topicId!=null){
+    // Unter-TOPs im Papierkorb behalten ihre Zuordnung und zählen auch für die Datenbankprüfung.
+    const children=await db.select({deletedAt:meetingTopics.deletedAt}).from(meetingTopics).where(eq(meetingTopics.parentId,topicId));
+    if(children.some(child=>child.deletedAt==null))throw new MeetingError("Ein Haupt-TOP mit Unter-TOPs kann nicht selbst untergeordnet werden.");
+    if(children.length)throw new MeetingError("Ein gelöschter Unter-TOP dieses Haupt-TOPs liegt noch im Papierkorb. Der Haupt-TOP kann erst untergeordnet werden, wenn der Unter-TOP dort endgültig gelöscht ist.");
+  }
   return parent;
 }
 export async function createTopic(user: User, meetingId: number | null, raw: unknown, cardId?: number) {
@@ -291,8 +300,11 @@ export async function reorderTopics(user: User, meetingId: number, ids: number[]
     if (editable.length !== ids.length || ids.some(id => !editable.some(row => row.id === id))) throw new MeetingError("Die Tagesordnung wurde geändert. Bitte neu laden.");
     const ordered=ids.map((id,index)=>({...editable.find(row=>row.id===id)!,position:index}));
     if(agendaTopics(ordered,meeting).map(row=>row.id).join(",")!==ids.join(","))throw new MeetingError("Haupt-TOPs werden zusammen mit ihren Unter-TOPs sortiert. Unter-TOPs bleiben in ihrer Gruppe.");
-    const slots=editable.map(row=>row.position).sort((a,b)=>a-b);
-    for (const [index, id] of ids.entries()) await tx.update(meetingTopics).set({ position: slots[index] }).where(eq(meetingTopics.id, id));
+    // Wiederhergestellte TOPs können eine inzwischen neu vergebene Position tragen. Erst eindeutige Plätze machen die Reihenfolge wirksam.
+    let last=-1;const positions=new Map<number,number>(rows.map(row=>[row.id,last=Math.max(row.position,last+1)]));
+    const slots=editable.map(row=>positions.get(row.id)!).sort((a,b)=>a-b);
+    for(const [index,id] of ids.entries())positions.set(id,slots[index]);
+    for(const row of rows)if(positions.get(row.id)!==row.position)await tx.update(meetingTopics).set({position:positions.get(row.id)}).where(eq(meetingTopics.id,row.id));
   });
 }
 export async function readableCard(user: User, cardId: number, write = false) {
@@ -404,6 +416,7 @@ export async function personalTopicForAction(user:User,id:number):Promise<number
   const {topic,meeting}=await requireTopic(user,id);
   if(topic.createdBy!==user.id)throw new MeetingError("Nur die einreichende Person kann ihr eigenes Thema verwalten.");
   if(!meeting)return id;
+  if(topic.isFinanceItem)throw new MeetingError("Finanzanträge werden über den Finanzanträge-TOP einer Sitzung eingeplant.");
   if(topic.state!=="withdrawn")throw new MeetingError("Nur zurückgezogene Sitzungsthemen können von hier erneut vorgeschlagen werden.");
   if(topic.originTopicId!=null){const original=await requireTopic(user,topic.originTopicId);if(original.meeting||original.topic.createdBy!==user.id)throw new MeetingError("Kein Zugriff.");return original.topic.id;}
   const inheritedPrivate=topic.parentId!=null&&(await requireTopic(user,topic.parentId)).topic.confidential;

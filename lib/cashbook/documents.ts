@@ -3,8 +3,8 @@
 import { asResourceViewer } from "@/lib/system-user";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { db, pool } from "@/lib/db";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { db, withConnection } from "@/lib/db";
 import { attachments, boards, cards, cardMeetingLinks, cashbooks, cashbookEntries, cashbookSupplements, cashbookDocumentJobs, cashbookActivity, cashbookSupplementArchives, meetingAreas, meetings, meetingResultProtocols, users, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { absPath } from "@/lib/attachments";
@@ -19,16 +19,21 @@ import type { CashbookFile, CashbookMeetingSnapshot } from "@/lib/cashbook-types
 import { copyAttachment, publishCopy, verifyCashbookFiles } from "./source-files";
 import { requireCashbook, requireCashbookEntry } from "./access";
 import { ReportPdf } from "@/lib/reports/pdf";
+import { reportErrorMessage } from "@/lib/reports/errors";
 const digest=(bytes:Buffer|string)=>createHash("sha256").update(bytes).digest("hex");
 /** Layout version of the generated Buchungsbeleg. Raising it lets every posted, dated entry receive a newly rendered voucher; earlier vouchers remain as former versions. */
 const VOUCHER_LAYOUT=3;
 
-export async function cashbookDocumentState(entryId:number) {
-  const [supplement]=await db.select().from(cashbookSupplements).where(eq(cashbookSupplements.entryId,entryId));
-  const [job]=await db.select().from(cashbookDocumentJobs).where(eq(cashbookDocumentJobs.entryId,entryId));
-  return {meeting:supplement?.meeting??null,overrideId:supplement?.meetingOverrideId??null,revision:supplement?.revision??-1,files:supplement?.files??[],error:job?.lastError??null};
+/** Unterlagenstand beliebig vieler Vorgänge in je einer Abfrage (Buchungsübersicht, Exporte). */
+export async function cashbookDocumentStates(entryIds:number[]) {
+  const supplements=entryIds.length?await db.select().from(cashbookSupplements).where(inArray(cashbookSupplements.entryId,entryIds)):[];
+  const jobs=entryIds.length?await db.select().from(cashbookDocumentJobs).where(inArray(cashbookDocumentJobs.entryId,entryIds)):[];
+  const supplementOf=new Map(supplements.map(row=>[row.entryId,row])),jobOf=new Map(jobs.map(row=>[row.entryId,row]));
+  return new Map(entryIds.map(id=>{const supplement=supplementOf.get(id);return [id,{meeting:supplement?.meeting??null,overrideId:supplement?.meetingOverrideId??null,revision:supplement?.revision??-1,files:supplement?.files??[],error:jobOf.get(id)?.lastError??null}];}));
 }
-export async function entryWithDocuments<T extends {id:number;files:CashbookFile[]}>(entry:T) { const state=await cashbookDocumentState(entry.id); return {...entry,files:[...entry.files,...state.files],meeting:state.meeting,documentState:state}; }
+export async function cashbookDocumentState(entryId:number) { return (await cashbookDocumentStates([entryId])).get(entryId)!; }
+export async function entriesWithDocuments<T extends {id:number;files:CashbookFile[]}>(entries:T[]) { const states=await cashbookDocumentStates(entries.map(entry=>entry.id)); return entries.map(entry=>{const state=states.get(entry.id)!;return {...entry,files:[...entry.files,...state.files],meeting:state.meeting,documentState:state};}); }
+export async function entryWithDocuments<T extends {id:number;files:CashbookFile[]}>(entry:T) { return (await entriesWithDocuments([entry]))[0]; }
 
 export async function setCashbookMeeting(user:User,entryId:number,meetingId:number|null,revision:number) {
   const {entry,book}=await requireCashbookEntry(user,entryId);await requireCashbook(user,book.id,"write");
@@ -44,13 +49,13 @@ export async function setCashbookMeeting(user:User,entryId:number,meetingId:numb
     await tx.insert(cashbookSupplements).values({entryId,meetingOverrideId:meetingId,revision:revision+1}).onConflictDoUpdate({target:cashbookSupplements.entryId,set:{meetingOverrideId:meetingId,revision:revision+1}});
     await tx.insert(cashbookActivity).values({cashbookId:book.id,entryId,userId:user.id,type:"meeting_link",detail:{before:current?.meeting??null,after:meeting?{title:meeting.title}:null,comment:meeting?"Sitzung manuell verknüpft":"Sitzung wieder aus dem Antrag übernehmen"}});
   });
-  await syncCashbookDocuments(entry.id);
+  // Die Zuordnung ist gespeichert; fehlgeschlagene Ergänzungen wiederholt der Hintergrundlauf.
+  await syncCashbookDocuments(entry.id).catch(()=>{});
 }
 
 /** Files are prepared without row locks; queue + source revisions protect the publication. */
 export async function syncCashbookDocuments(entryId:number) {
-  const client=await pool.connect();
-  try {
+  await withConnection(async client => {
     const lock=await client.query<{locked:boolean}>("select pg_try_advisory_lock($1,$2) locked",[0x4344,entryId]);if(!lock.rows[0]?.locked)return;
     try {
       const [job]=await db.select().from(cashbookDocumentJobs).where(eq(cashbookDocumentJobs.entryId,entryId));if(!job||job.completedRevision>=job.revision)return;
@@ -99,7 +104,8 @@ export async function syncCashbookDocuments(entryId:number) {
             ["Buchungsstand",original?`Korrektur zu ${original.bookingNumber}. ${entry.correctionReason}`:"Originalbuchung"],["Angelegt von",creator?.name||creator?.username||"-"],["Angelegt am",formatDateTime(entry.createdAt)],["Anweisung erteilt",entry.authorizedAt?formatDateTime(entry.authorizedAt):"-"],["Erste Unterschrift",entry.firstSignedAt?`${creator?.name||creator?.username} / ${formatDateTime(entry.firstSignedAt)}`:entry.correctsId?"Direkte Korrekturbuchung":"Nicht hinterlegt (Altbestand / Demodaten)"],["Zweite Unterschrift",entry.secondSignedAt?`${second?.name||second?.username||"-"} / ${formatDateTime(entry.secondSignedAt)}`:entry.correctsId?"Direkte Korrekturbuchung":"Nicht hinterlegt (Altbestand / Demodaten)"],
             ["Unterlagen",[...entry.files,...files].filter(f=>!f.obsolete&&f.kind!=="voucher").map(f=>f.filename).join("; ")||"Keine Unterlagen"],
           ],0);
-          const bytes=await doc.finish(),sha256=digest(bytes),path=`cashbooks/${book.id}/vouchers/${entry.id}/${key}.pdf`;await publishCopy(path,bytes,sha256);files.push({id:key,kind:"voucher",filename:`${entry.bookingNumber}_Buchungsbeleg.pdf`,path,mime:"application/pdf",sha256});
+          // Jede Erzeugung ergibt andere Bytes: Die Prüfsumme im Pfad hält eine Wiederholung nach einem abgebrochenen Versuch möglich.
+          const bytes=await doc.finish(),sha256=digest(bytes),path=`cashbooks/${book.id}/vouchers/${entry.id}/${key}-${sha256}.pdf`;await publishCopy(path,bytes,sha256);files.push({id:key,kind:"voucher",filename:`${entry.bookingNumber}_Buchungsbeleg.pdf`,path,mime:"application/pdf",sha256});
         }
       }
       await verifyCashbookFiles(files);
@@ -119,10 +125,10 @@ export async function syncCashbookDocuments(entryId:number) {
         await tx.update(cashbookDocumentJobs).set({completedRevision:job.revision,lastError:null}).where(eq(cashbookDocumentJobs.entryId,entryId));
       });
     } catch(error) {
-      await db.update(cashbookDocumentJobs).set({lastError:error instanceof Error?error.message:"Unterlagen konnten nicht ergänzt werden."}).where(eq(cashbookDocumentJobs.entryId,entryId));
+      await db.update(cashbookDocumentJobs).set({lastError:reportErrorMessage(error,"Unterlagen konnten nicht ergänzt werden.","cashbook-documents")}).where(eq(cashbookDocumentJobs.entryId,entryId));
       throw error;
     } finally { await client.query("select pg_advisory_unlock($1,$2)",[0x4344,entryId]); }
-  } finally {client.release();}
+  });
 }
 export async function retryCashbookDocuments(){const rows=await db.select({id:cashbookDocumentJobs.entryId}).from(cashbookDocumentJobs).innerJoin(cashbookEntries,eq(cashbookEntries.id,cashbookDocumentJobs.entryId)).where(and(activeRows.cashbookEntries,sql`${cashbookDocumentJobs.completedRevision}<${cashbookDocumentJobs.revision}`)).orderBy(asc(cashbookDocumentJobs.entryId));for(const row of rows)await syncCashbookDocuments(row.id).catch(()=>{});}
 export async function syncCardCashbookDocuments(cardId:number){const rows=await db.select({id:cashbookEntries.id}).from(cashbookEntries).where(and(activeRows.cashbookEntries,sql`${cashbookEntries.data}->>'cardId'=${String(cardId)}`));for(const row of rows)await syncCashbookDocuments(row.id).catch(()=>{});}

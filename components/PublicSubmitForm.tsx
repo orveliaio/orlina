@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { usePublicUploads } from "@/components/PublicUploadScope";
 import {
   submitPublicAction,
@@ -20,12 +20,12 @@ export function PublicSubmitForm({
   purpose: "receipt" | "resubmission";
 }) {
   const { busy } = usePublicUploads();
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     submitPublicAction.bind(null, token),
     {} as PublicUploadState,
   );
   return (
-    <form action={action}>
+    <form ref={formRef} action={action}>
       <input type="hidden" name="purpose" value={purpose} />
       <button type="submit" disabled={pending || busy} className="btn-success">
         {label}

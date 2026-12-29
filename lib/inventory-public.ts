@@ -6,6 +6,7 @@ import { and as trashAnd } from "drizzle-orm";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { inventoryBoards, type InventoryBoard } from "@/lib/db/schema";
+import { parseDbId } from "@/lib/ids";
 import { getVisibleInventoryFieldKeys } from "@/lib/inventory-fields";
 import {
   getInventoryOptions,
@@ -44,7 +45,7 @@ export async function getPublicInventoryBoards(): Promise<InventoryBoard[]> {
 export async function getPublicInventoryBoardById(
   boardId: number,
 ): Promise<InventoryBoard | undefined> {
-  if (!Number.isInteger(boardId)) return undefined;
+  if (parseDbId(boardId) == null) return undefined;
   const [row] = await db
     .select()
     .from(inventoryBoards)

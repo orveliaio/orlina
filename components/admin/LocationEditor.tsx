@@ -3,7 +3,8 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -18,6 +19,8 @@ import {
 
 type BoardWithStatuses = {
   missingRequiredFields?:string[];
+  /** Meldung, wenn das Board grundsätzlich keine Anträge annehmen kann. */
+  unsuitable?: string;
   id: number;
   name: string;
   statuses: { id: number; name: string }[];
@@ -51,7 +54,7 @@ export function LocationEditor({
     location.targetStatusId ? String(location.targetStatusId) : "",
   );
 
-  const [targetState, targetAction, targetPending] = useActionState(
+  const [targetState, targetAction, targetPending, targetRef] = useFormAction(
     setLocationTargetAction.bind(null, location.id),
     {} as State,
   );
@@ -89,7 +92,7 @@ export function LocationEditor({
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
-        <form action={targetAction} className="flex flex-wrap items-end gap-2 max-sm:w-full">
+        <form ref={targetRef} action={targetAction} className="flex flex-wrap items-end gap-2 max-sm:w-full">
           <div className="w-full sm:w-56">
             <label className="label">Ziel-Board</label>
             <Select
@@ -122,8 +125,8 @@ export function LocationEditor({
               ]}
             />
           </div>
-          {!!selectedBoard?.missingRequiredFields?.length&&<p role="alert" className="max-w-lg rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Bitte zuerst folgende Pflichtfelder in den <a className="underline" href={`/intern/board/${selectedBoard.id}/einstellungen`}>Boardeinstellungen</a> aktivieren: {selectedBoard.missingRequiredFields.join(", ")}.</p>}
-          <button type="submit" disabled={targetPending||!!selectedBoard?.missingRequiredFields?.length} className="btn-primary max-sm:w-full">
+          {selectedBoard?.unsuitable?<p role="alert" className="max-w-lg rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">{selectedBoard.unsuitable}</p>:!!selectedBoard?.missingRequiredFields?.length&&<p role="alert" className="max-w-lg rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Bitte zuerst folgende Pflichtfelder in den <a className="underline" href={`/intern/board/${selectedBoard.id}/einstellungen`}>Boardeinstellungen</a> aktivieren: {selectedBoard.missingRequiredFields.join(", ")}.</p>}
+          <button type="submit" disabled={targetPending||!!selectedBoard?.unsuitable||!!selectedBoard?.missingRequiredFields?.length} className="btn-primary max-sm:w-full">
             {"Ziel speichern"}
           </button>
         </form>

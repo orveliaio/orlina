@@ -12,6 +12,7 @@ export function OverviewExport() {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select
+        ariaLabel="Sortierung des Exports"
         className="w-full sm:w-72"
         value={sort}
         onChange={setSort}

@@ -61,7 +61,7 @@ writeFileSync(join(output, "index.html"), '<!doctype html><html lang="de"><meta 
       assert.deepEqual(await order(), ["finances", "tasks", "boards", "cashbooks"]);
       await page.waitForFunction(() => window.savedHomePrefs.at(-1)?.home?.inventories === false);
       const saved = await page.evaluate(() => window.savedHomePrefs.at(-1).home);
-      assert.deepEqual(saved.order, ["finances", "tasks", "boards", "inventories", "meetings", "resolutions", "cashbooks"]);
+      assert.deepEqual(saved.order, ["finances", "tasks", "boards", "inventories", "roadmaps", "meetings", "resolutions", "cashbooks"]);
       assert.equal(saved.inventories, false);
       await page.screenshot({ path: join(output, `home-${width}.png`), fullPage: true });
       if (width === 1200) {

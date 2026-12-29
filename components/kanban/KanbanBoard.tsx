@@ -4,12 +4,14 @@
 "use client";
 
 import { officeCanMove, type OfficeMoveRules } from "@/lib/board-move-policy";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
   getFirstCollision,
   pointerWithin,
   rectIntersection,
@@ -20,6 +22,7 @@ import {
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
+  type KeyboardCoordinateGetter,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 import {
@@ -36,10 +39,15 @@ import { todayInBerlin } from "@/lib/dates";
 import type { PriorityOption } from "@/lib/priorities";
 import { Avatar } from "@/components/Avatar";
 import { Select } from "@/components/Select";
-import { BoardViews, type BoardView } from "./BoardViews";
+import { SORT_ACCESSIBILITY } from "@/components/ui/sortable";
+import { BoardViews } from "./BoardViews";
+import { BOARD_VIEW_COOKIE, isBoardView, withBoardView, type BoardView } from "./board-view-cookie";
 import { Banknote, CalendarDays, CircleCheckBig, Clock, CloudUpload, FilePlus2, Lock, LockKeyhole, Receipt, RotateCcw, Search, X } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/Segmented";
+
+/** Horizontaler Stand der Spalten beim Öffnen einer Karte (sessionStorage). */
+const KANBAN_SCROLL = "orlina:kanban-scroll";
 
 type PriorityMap = Record<number, { label: string; color: string }>;
 
@@ -94,6 +102,7 @@ export function KanbanBoard({
   priorities,
   members,
   preferenceKey,
+  viewCookie,
   canEdit = true,
   officeMoveRules,
   finalStatusIds = [],
@@ -105,6 +114,8 @@ export function KanbanBoard({
   priorities: PriorityOption[];
   members: Member[];
   preferenceKey?: string;
+  /** Vom Server aus dem Cookie gelesene Ansicht samt Schlüssel zum Fortschreiben. */
+  viewCookie?: { boardId: number; userId: number; initial: BoardView };
   canEdit?: boolean;
   officeMoveRules?: OfficeMoveRules | null;
   /** Spalten „Verfallen“/„Abgelehnt“: Karten mit Kassenbuch-Buchungen dürfen nicht dorthin. */
@@ -112,16 +123,26 @@ export function KanbanBoard({
   bookedCardIds?: number[];
 }) {
   const router = useRouter();
-  const [view, setView] = useState<BoardView>("kanban");
-  useEffect(() => {
-    setView("kanban");
+  const [view, setView] = useState<BoardView>(viewCookie?.initial ?? "kanban");
+  const viewBoardId = viewCookie?.boardId, viewUserId = viewCookie?.userId;
+  function rememberView(next: BoardView) {
+    if (viewBoardId == null || viewUserId == null) return;
+    const current = document.cookie.split("; ").find((entry) => entry.startsWith(`${BOARD_VIEW_COOKIE}=`))?.slice(BOARD_VIEW_COOKIE.length + 1);
+    document.cookie = `${BOARD_VIEW_COOKIE}=${withBoardView(current, viewBoardId, viewUserId, next)}; path=/intern/board; max-age=31536000; samesite=lax`;
+  }
+  // Vor dem ersten Zeichnen, damit beim Wechsel zum Board nichts umspringt.
+  useLayoutEffect(() => {
     try {
       const saved = preferenceKey ? localStorage.getItem(`${preferenceKey}:view`) : null;
-      if (saved === "list" || saved === "table" || saved === "calendar") setView(saved);
+      if (!isBoardView(saved)) return;
+      setView(saved);
+      rememberView(saved);
     } catch { /* Storage may be unavailable in private browsing. */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preferenceKey]);
   function changeView(next: BoardView) {
     setView(next);
+    rememberView(next);
     try { if (preferenceKey) localStorage.setItem(`${preferenceKey}:view`, next); } catch { /* Optional preference. */ }
   }
   const priorityMap: PriorityMap = Object.fromEntries(
@@ -137,11 +158,18 @@ export function KanbanBoard({
   const [activeId, setActiveId] = useState<number | null>(null);
   const justDragged = useRef(false);
   const dragging = useRef(false);
+  const startOrder = useRef("");
   const [moveError, setMoveError] = useState("");
   const canMoveCard = (card: KanbanCard, target: number) => canEdit || officeCanMove(officeMoveRules, card.statusId, target);
+  // Server Actions laufen nacheinander: Die Antwort auf die erste von zwei schnellen
+  // Bewegungen kennt die zweite noch nicht und darf sie nicht zurücksetzen.
+  const pendingMoves = useRef(0);
+  const skippedUpdate = useRef(false);
+  const latest = useRef({ cards, statuses, cols });
+  latest.current = { cards, statuses, cols };
   function restoreCards() {
-    setCardById(new Map(cards.map(card => [card.id, card])));
-    setCols(buildCols(statuses, cards));
+    setCardById(new Map(latest.current.cards.map(card => [card.id, card])));
+    setCols(buildCols(latest.current.statuses, latest.current.cards));
   }
 
   // Filter (rein clientseitig)
@@ -155,13 +183,42 @@ export function KanbanBoard({
   // sonst würde der Effekt beim Loslassen mit noch-alten Daten laufen und die
   // optimistische Reihenfolge kurz auf den Ausgangszustand zurücksetzen.
   useEffect(() => {
-    if (dragging.current) return;
+    if (pendingMoves.current > 0) skippedUpdate.current = true;
+    if (dragging.current || pendingMoves.current > 0) return;
     setCardById(new Map(cards.map((c) => [c.id, c])));
     setCols(buildCols(statuses, cards));
   }, [cards, statuses]);
 
+  // Mit der Tastatur: hoch/runter zur Nachbarkarte, links/rechts in die nächste
+  // Spalte, in die die Karte darf.
+  const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context: { active, droppableRects } }) => {
+    // Der Sensor behält diese Funktion vom Beginn des Ziehens, die Spalten ändern sich dabei.
+    const current = latest.current.cols;
+    const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.code];
+    const id = Number(active?.id), from = statuses.find(status => current[status.id]?.includes(id))?.id, card = cardById.get(id);
+    if (!step || from == null || !card) return;
+    event.preventDefault();
+    const visibleIds = (statusId: number) => (current[statusId] ?? []).filter(other => { const c = cardById.get(other); return c && matches(c); });
+    let target: UniqueIdentifier | undefined;
+    if (event.code === "ArrowUp" || event.code === "ArrowDown") {
+      const ids = visibleIds(from);
+      target = ids[ids.indexOf(id) + step];
+    } else {
+      const order = statuses.map(status => status.id);
+      let index = order.indexOf(from) + step;
+      while (order[index] != null && !canMoveCard(card, order[index])) index += step;
+      if (order[index] == null) return;
+      target = visibleIds(order[index])[Math.max(0, visibleIds(from).indexOf(id))] ?? `col-${order[index]}`;
+    }
+    const rect = target == null ? undefined : droppableRects.get(target);
+    return rect && { x: rect.left, y: rect.top };
+  };
+  // Touch erst nach kurzem Halten: Die Karten füllen auf dem Handy fast die ganze
+  // Fläche, eine Wischbewegung soll dort scrollen und nicht verschieben.
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates, keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
   );
   const visibleSet = new Set(visible);
   const today = todayInBerlin();
@@ -192,6 +249,16 @@ export function KanbanBoard({
 
   const resultFocusKey = filtersActive ? JSON.stringify([q.trim().toLowerCase(), fPriority, fAssignee, fOverdue]) : "";
   const kanbanViewport = useRef<HTMLDivElement>(null);
+  // Zurück von einer Karte: dieselbe Spalte wieder zeigen. Gilt einmal, sonst beginnt das Board vorn.
+  useLayoutEffect(() => {
+    if (view !== "kanban" || !kanbanViewport.current) return;
+    try {
+      const [key, left] = JSON.parse(sessionStorage.getItem(KANBAN_SCROLL) ?? "[]") as [string?, number?];
+      if (key !== preferenceKey || !Number.isFinite(left)) return;
+      sessionStorage.removeItem(KANBAN_SCROLL);
+      kanbanViewport.current.scrollLeft = left!;
+    } catch {}
+  }, [view, preferenceKey]);
   const firstMatchingStatus = statuses.find(st => (cols[st.id] ?? []).some(id => {
     const card = cardById.get(id);
     return card && matches(card);
@@ -245,6 +312,7 @@ export function KanbanBoard({
     setMoveError("");
     justDragged.current = true;
     dragging.current = true;
+    startOrder.current = (cols[card.statusId] ?? []).join();
     setActiveId(Number(e.active.id));
   }
 
@@ -306,21 +374,35 @@ export function KanbanBoard({
       restoreCards();
       return;
     }
+    // Kurz gehalten oder aufgenommen, aber nicht bewegt: nichts zu speichern.
+    if (card.statusId === to && (cols[to] ?? []).join() === startOrder.current) {
+      if (!pendingMoves.current) restoreCards();
+      return;
+    }
     if (card && card.statusId !== to) {
       const next = new Map(cardById);
       next.set(aId, { ...card, statusId: to });
       setCardById(next);
     }
 
-    void moveCardAction(aId, to, cols[to] ?? []).catch(() => {
-      setMoveError("Der Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden. Bitte erneut laden.");
+    pendingMoves.current++;
+    const failed = (message: string) => {
+      pendingMoves.current--;
+      setMoveError(message);
       restoreCards();
       router.refresh();
-    });
+    };
+    void moveCardAction(aId, to, cols[to] ?? []).then((result) => {
+      if (result.error) return failed(result.error);
+      if (--pendingMoves.current > 0 || !skippedUpdate.current) return;
+      skippedUpdate.current = false;
+      router.refresh();
+    }, () => failed("Der Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden. Bitte erneut laden."));
   }
 
   function openCard(id: number) {
     if (justDragged.current) return;
+    try { sessionStorage.setItem(KANBAN_SCROLL, JSON.stringify([preferenceKey, kanbanViewport.current?.scrollLeft ?? 0])); } catch {}
     router.push(`/intern/card/${id}`);
   }
 
@@ -352,7 +434,7 @@ export function KanbanBoard({
         {showAssigneeFilter && (
           <div className="w-full sm:w-48">
             <label className="label">Zugewiesen</label>
-            <Select
+            <Select ariaLabel="Zugewiesen"
               value={fAssignee}
               onChange={setFAssignee}
               options={[
@@ -373,7 +455,7 @@ export function KanbanBoard({
             {showPriorityFilter && (
               <div className="flex-1 sm:w-44 sm:flex-none">
                 <label className="label">Priorität</label>
-                <Select
+                <Select ariaLabel="Priorität"
                       value={fPriority}
                   onChange={setFPriority}
                   options={[
@@ -427,14 +509,17 @@ export function KanbanBoard({
           return card && matches(card) ? [card] : [];
         }))} statuses={statuses} visible={visible} priorities={priorities} preferenceKey={preferenceKey}
           onMove={async (cardId, statusId) => {
+            setMoveError("");
             const card = cardById.get(cardId);
             if (!card || !canMoveCard(card, statusId)) return;
             if (card.statusId !== statusId && finalStatusIds.includes(statusId) && bookedCardIds.includes(card.id)) { setMoveError("Karten mit Buchungen im Kassenbuch können nicht nach „Verfallen“, „Abgelehnt“ oder „Zurückgezogen“ verschoben werden."); return; }
-            await moveCardAction(cardId, statusId, [...(cols[statusId] ?? []).filter(id => id !== cardId), cardId]);
+            const result = await moveCardAction(cardId, statusId, [...(cols[statusId] ?? []).filter(id => id !== cardId), cardId]);
+            if (result.error) setMoveError(result.error);
             router.refresh();
           }} />
       ) : <DndContext
         id="dnd-kanban"
+        accessibility={SORT_ACCESSIBILITY}
         sensors={sensors}
         collisionDetection={collisionDetection}
         onDragStart={onDragStart}
@@ -582,11 +667,20 @@ function SortableCard({
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       {...attributes}
+      // Auch ohne Schreibrecht lässt sich die Karte öffnen.
+      aria-disabled={undefined}
+      aria-describedby={canEdit ? attributes["aria-describedby"] : undefined}
       {...listeners}
+      onKeyDown={(event) => {
+        if (!isDragging && (event.key === "Enter" || (event.key === " " && !canEdit))) {
+          event.preventDefault();
+          onOpen(card.id);
+        } else listeners?.onKeyDown?.(event);
+      }}
       onClick={() => onOpen(card.id)}
       className={clsx(
-        "rounded-xl border bg-surface p-3.5 shadow-xs transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:shadow-md",
-        canEdit ? "cursor-grab touch-none active:cursor-grabbing" : "cursor-pointer",
+        "rounded-xl border bg-surface p-3.5 shadow-xs transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:shadow-md focus-visible:shadow-focus focus-visible:outline-none",
+        canEdit ? "cursor-grab touch-manipulation select-none [-webkit-touch-callout:none] active:cursor-grabbing" : "cursor-pointer",
         card.withdrawn ? "border-danger-600 bg-danger-50 ring-1 ring-danger-600/30" : card.pendingLock ? "border-danger-600 ring-1 ring-danger-600/30" : card.resubmitted
           ? "border-warning-300 hover:border-warning-500"
           : "border-subtle hover:border-brand-300/80",
@@ -631,7 +725,7 @@ function CardView({
       )}
     >
       {visibleSet.has("number") && card.number && (
-        <div className="mb-1 inline-flex items-center rounded-md bg-brand-50 px-1.5 py-0.5 tabular-nums text-2xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200/70">{card.number}</div>
+        <div className="mb-1 inline-flex max-w-full items-center rounded-md bg-brand-50 px-1.5 py-0.5 tabular-nums text-2xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200/70 [overflow-wrap:anywhere]">{card.number}</div>
       )}
       <div className="line-clamp-3 break-words text-sm font-medium text-primary">{card.title}</div>
       {visibleSet.has("applicant") && card.applicant && (

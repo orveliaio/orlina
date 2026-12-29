@@ -14,8 +14,12 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { boardTemplates, boardTemplateStatuses } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
+import { isUniqueViolation } from "@/lib/db-errors";
 
 export type State = { error?: string; success?: string };
+
+// Der Name bleibt während der Aufbewahrung im Papierkorb belegt.
+const NAME_TAKEN = "Es gibt bereits ein Template mit diesem Namen (auch im Papierkorb). Bitte einen anderen Namen wählen.";
 
 const nameSchema = z.object({
   name: z.string().min(1, "Name erforderlich.").max(120),
@@ -39,18 +43,18 @@ export async function createTemplateAction(
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
   }
-  const exists = await db
-    .select({ id: boardTemplates.id })
-    .from(boardTemplates)
-    .where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.name, parsed.data.name)))
-    .limit(1);
-  if (exists.length) return { error: "Template-Name bereits vergeben." };
-
-  const [tpl] = await db
-    .insert(boardTemplates)
-    .values({ name: parsed.data.name, description: parsed.data.description ?? null })
-    .returning();
-  redirect(`/vorlagen/boards/${tpl.id}`);
+  let id: number;
+  try {
+    const [tpl] = await db
+      .insert(boardTemplates)
+      .values({ name: parsed.data.name, description: parsed.data.description ?? null })
+      .returning({ id: boardTemplates.id });
+    id = tpl.id;
+  } catch (error) {
+    if (isUniqueViolation(error)) return { error: NAME_TAKEN };
+    throw error;
+  }
+  redirect(`/vorlagen/boards/${id}`);
 }
 
 export async function renameTemplateAction(
@@ -66,18 +70,15 @@ export async function renameTemplateAction(
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
   }
-  const clash = await db
-    .select({ id: boardTemplates.id })
-    .from(boardTemplates)
-    .where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.name, parsed.data.name)))
-    .limit(1);
-  if (clash[0] && clash[0].id !== templateId) {
-    return { error: "Template-Name bereits vergeben." };
+  try {
+    await db
+      .update(boardTemplates)
+      .set({ name: parsed.data.name, description: parsed.data.description ?? null })
+      .where(eq(boardTemplates.id, templateId));
+  } catch (error) {
+    if (isUniqueViolation(error)) return { error: NAME_TAKEN };
+    throw error;
   }
-  await db
-    .update(boardTemplates)
-    .set({ name: parsed.data.name, description: parsed.data.description ?? null })
-    .where(eq(boardTemplates.id, templateId));
   rev(templateId);
   return { success: "Gespeichert." };
 }
@@ -183,14 +184,15 @@ export async function duplicateTemplateAction(templateId: number): Promise<void>
     .limit(1);
   if (!orig) return;
 
-  // Eindeutigen Namen finden (boardTemplates.name ist UNIQUE).
+  // Eindeutigen Namen finden (boardTemplates.name ist UNIQUE, auch für Vorlagen im Papierkorb).
   const existing = new Set(
-    (await db.select({ name: boardTemplates.name }).from(boardTemplates).where(activeRows.boardTemplates)).map(
+    (await db.select({ name: boardTemplates.name }).from(boardTemplates)).map(
       (r) => r.name,
     ),
   );
-  let name = `${orig.name} - copy`;
-  for (let i = 2; existing.has(name); i++) name = `${orig.name} - copy ${i}`;
+  const copyName = (suffix: string) => orig.name.slice(0, 120 - suffix.length) + suffix;
+  let name = copyName(" - copy");
+  for (let i = 2; existing.has(name); i++) name = copyName(` - copy ${i}`);
 
   const cols = await db
     .select()
@@ -202,7 +204,7 @@ export async function duplicateTemplateAction(templateId: number): Promise<void>
   await db.transaction(async (tx) => {
     const [tpl] = await tx
       .insert(boardTemplates)
-      .values({ name: name.slice(0, 120), description: orig.description })
+      .values({ name, description: orig.description })
       .returning({ id: boardTemplates.id });
     newId = tpl.id;
     if (cols.length) {

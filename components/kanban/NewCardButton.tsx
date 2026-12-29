@@ -6,6 +6,7 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { callAction } from "@/components/callAction";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { Modal } from "@/components/Modal";
 import { CardEditor } from "@/components/antrag/CardEditor";
@@ -46,6 +47,7 @@ export function NewCardButton({
   const [cardId, setCardId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
+  const [error, setError] = useState("");
   // Verhindert ein Rennen zwischen Verwerfen und Behalten (z.B. Escape/Backdrop
   // während des Verwerfen-Awaits): Sobald einer der beiden Wege startet, ist der
   // andere gesperrt – sonst könnte eine gerade verworfene Karte über onClose
@@ -53,26 +55,39 @@ export function NewCardButton({
   const closing = useRef(false);
 
   async function start() {
+    if (busy) return;
     setUnsaved(false);
+    setError("");
     setBusy(true);
-    const res = await createBlankCardAction(boardId);
+    const res: { id?: number; error?: string } = await callAction(() => createBlankCardAction(boardId));
     setBusy(false);
     if (res.id) {
       closing.current = false;
       setCardId(res.id);
       setOpen(true);
-    }
+    } else setError(res.error ?? "Die Karte konnte nicht angelegt werden.");
   }
 
   // Behalten (Fertig/Schließen): hier wird – falls aktiv – die Antragsnummer
   // vergeben. Verwerfen läuft NICHT hier durch → verbraucht keine Nummer.
   async function keep() {
-    if (closing.current || unsaved) return;
+    if (closing.current || cardId == null) return;
+    if (unsaved) {
+      // Verlassen des Felds speichert den Entwurf oder zeigt, was daran noch fehlt.
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement) { field.blur(); field.focus(); }
+      return;
+    }
     closing.current = true;
-    const id = cardId;
+    setBusy(true);
+    setError("");
+    const result: { error?: string } | void = await callAction(() => finalizeNewCardAction(cardId));
+    closing.current = false;
+    setBusy(false);
+    // Der Dialog bleibt offen, bis die Antragsnummer sicher vergeben ist.
+    if (result?.error) { setError(result.error); return; }
     setOpen(false);
     setCardId(null);
-    if (id) await finalizeNewCardAction(id);
     router.refresh();
   }
 
@@ -87,9 +102,12 @@ export function NewCardButton({
 
   return (
     <>
+      {error && !open && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {/* Nicht `disabled`: Nach dem Schließen kehrt der Fokus hierher zurück. */}
       <button
+        type="button"
         onClick={start}
-        disabled={busy}
+        aria-disabled={busy}
         className="btn-primary"
       >
         <Plus size={16} strokeWidth={1.75} aria-hidden />
@@ -108,7 +126,7 @@ export function NewCardButton({
         headerActions={
           <>
             <DeleteConfirm action={discard} recycleBinMessage="Die bereits gespeicherte neue Karte wird mit ihren Inhalten und Anhängen für 30 Tage in den Board-Papierkorb verschoben. Schreibberechtigte können sie dort wiederherstellen oder endgültig löschen." wordInModal buttonLabel="Verwerfen" buttonClassName="btn-danger btn-sm" title="Neue Karte verwerfen"/>
-            <button onClick={keep} disabled={unsaved} title={unsaved ? "Bitte zuerst alle Felder gültig ausfüllen und das automatische Speichern abwarten." : undefined} className="btn-primary btn-sm">
+            <button type="button" onClick={keep} disabled={unsaved || busy} title={unsaved ? "Bitte zuerst alle Felder gültig ausfüllen und das automatische Speichern abwarten." : undefined} className="btn-primary btn-sm">
               Fertig
             </button>
           </>
@@ -116,6 +134,7 @@ export function NewCardButton({
       >
         {cardId !== null && (
           <div className="space-y-6">
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
             <CardEditor
               onDirtyChange={setUnsaved}
               cardId={cardId}

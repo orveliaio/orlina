@@ -7,7 +7,7 @@ import { pool } from "@/lib/db";
 import { env } from "@/lib/env";
 
 /** Bewusst OHNE öffentlichen Status-Token: Der Emitter ist interner und öffentlicher Streams gemeinsam. */
-export type CardChange = { boardId: number | null; cardId: number | null };
+export type CardChange = { boardId: number | null; cardId: number | null; resync?: true };
 
 /**
  * Installiert (idempotent) einen Postgres-Trigger, der bei JEDER Änderung an
@@ -84,6 +84,8 @@ function startListener(): void {
     client
       .connect()
       .then(() => client.query("LISTEN card_change"))
+      // Während der Unterbrechung verpasste Änderungen: alle offenen Seiten einmal nachziehen.
+      .then(() => emitter.emit("change", { boardId: null, cardId: null, resync: true } satisfies CardChange))
       .catch(down);
   };
 
@@ -105,7 +107,7 @@ export function subscribeCardChanges(cb: (c: CardChange) => void): () => void {
 // mit boardId (+ ggf. ID des Vorgangs, nie dessen Status-Token) aus.
 // ===========================================================================
 
-export type InventoryChange = { boardId: number | null; loanId: number | null };
+export type InventoryChange = { boardId: number | null; loanId: number | null; resync?: true };
 
 /**
  * Installiert (idempotent) Trigger auf allen Inventar-Tabellen, die bei jeder
@@ -194,6 +196,7 @@ function startInventoryListener(): void {
     client
       .connect()
       .then(() => client.query("LISTEN inventory_change"))
+      .then(() => invEmitter.emit("change", { boardId: null, loanId: null, resync: true } satisfies InventoryChange))
       .catch(down);
   };
 

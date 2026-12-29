@@ -7,13 +7,10 @@ import { CalendarDays, ChevronDown, Clock, Columns3, GripVertical, ListChecks, M
 import { Icon } from "@/components/ui/Icon";
 import { EmptyState } from "@/components/ui/EmptyState";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   DndContext,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
@@ -23,6 +20,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
+import { useDebouncedSave } from "@/components/useDebouncedSave";
 import { formatCents } from "@/lib/money";
 import { todayInBerlin } from "@/lib/dates";
 import { priorityBadgeClass } from "@/lib/constants";
@@ -70,6 +69,7 @@ export function TaskOverview({
   priorities,
   prefs: initialPrefs,
   goals = [],
+  headingLevel: Heading = "h2",
 }: {
   cards: TaskCardRow[];
   /** Offene Ziele aus Vorhaben, für die die Person verantwortlich ist (nach Vorhaben sortiert). */
@@ -78,6 +78,8 @@ export function TaskOverview({
   statusesByBoard: Record<number, Status[]>;
   priorities: Priority[];
   prefs: TaskPrefs;
+  /** „h1“, wenn die Übersicht die ganze Seite ist (nicht auf der Startseite). */
+  headingLevel?: "h1" | "h2";
 }) {
   // Lokaler Zustand nur für die eigenen Schlüssel (boards/boardOrder) — home
   // gehört dem HomeDashboard und wird per JSONB-Merge unangetastet gelassen.
@@ -89,9 +91,7 @@ export function TaskOverview({
   const prioById = new Map(priorities.map((p) => [p.id, p]));
   const today = todayInBerlin();
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  const sensors = useSortSensors();
 
   // Board-Reihenfolge: erst die per Drag bestimmte, dann neue/unsortierte hinten.
   const boardById = new Map(boards.map((b) => [b.id, b]));
@@ -102,17 +102,7 @@ export function TaskOverview({
   ];
 
   // Hintergrund-Speichern (debounced), ohne Reload.
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const t = setTimeout(() => {
-      saveTaskPrefsAction(prefs).catch(() => {});
-    }, 600);
-    return () => clearTimeout(t);
-  }, [prefs]);
+  useDebouncedSave(prefs, saveTaskPrefsAction, 600);
 
   const setBoard = (boardId: number, next: EffPref) =>
     setPrefs((prev) => ({
@@ -242,7 +232,7 @@ export function TaskOverview({
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-primary">Meine Aufgaben</h2>
+          <Heading className="text-xl font-bold text-primary">Meine Aufgaben</Heading>
           <p className="mt-0.5 text-small text-muted">
             {filtered.length} von {cards.length} mir zugewiesenen Karten{goals.length > 0 && ` · ${goals.length} ${goals.length === 1 ? "Ziel" : "Ziele"} aus Vorhaben`}
           </p>
@@ -267,6 +257,7 @@ export function TaskOverview({
           </p>
           <DndContext
             id="dnd-task-overview"
+            accessibility={SORT_ACCESSIBILITY}
             sensors={sensors}
             collisionDetection={closestCenter}
             onDragEnd={onBoardDragEnd}
@@ -371,12 +362,13 @@ function SortableBoardRow({
           </span>
           <input
             type="checkbox"
+            aria-label={`${board.name} anzeigen`}
             checked={bp.enabled}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onChange({ ...bp, enabled: e.target.checked })}
             className="h-4 w-4"
           />
-          <span className="flex-1">{board.name}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{board.name}</span>
           {bp.enabled && (
             <span className="text-xs font-normal text-link">
               Spalten &amp; Felder

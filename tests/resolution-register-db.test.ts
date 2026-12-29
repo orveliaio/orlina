@@ -50,6 +50,30 @@ test("numbering format and host planning are pure and predictable", () => {
   }
 });
 
+test("search text from the address never reaches the database unfiltered", async () => {
+  const filters = parseResolutionFilters({ q: "  Musik\u0000anlage \n 2026 " }, []);
+  assert.equal(filters.q, "Musikanlage 2026");
+  assert.equal(parseResolutionFilters({ q: "a".repeat(500) }, []).q.length, 200);
+  await listResolutions({ registerIds: [1], publicOnly: true }, parseResolutionFilters({ q: "\u0000" }, [1]));
+});
+
+test("deleting, repealing and restoring at the same time never deadlocks", { timeout: 120_000 }, async () => {
+  assert.match(new URL(process.env.DATABASE_URL!).pathname, /^\/orlina_workflows_test_/);
+  const [admin] = await db.insert(s.users).values({ username: `res-lock-${randomUUID().slice(0, 8)}`, role: "admin" }).returning();
+  const register = await createRegister(admin, { name: `Sperren ${randomUUID().slice(0, 8)}`, description: "", numbering: { prefix: "B", separator: "-", padding: "4", code: "", next: "1" } });
+  const code = (error: unknown) => (error as { code?: string; cause?: { code?: string } }).cause?.code ?? (error as { code?: string }).code;
+  for (let round = 0; round < 25; round++) {
+    const resolution = await createResolution(admin, register, input());
+    const results = await Promise.allSettled([
+      repealResolution(admin, resolution.id, { repealedOn: "2026-12-01", note: "" }, 0),
+      new Promise((resolve) => setTimeout(resolve, round % 12)).then(() => moveToTrash(admin, "resolution", resolution.id, "LÖSCHEN")),
+      createResolution(admin, register, input()),
+    ]);
+    for (const result of results) if (result.status === "rejected") assert.notEqual(code(result.reason), "40P01");
+    assert.equal(results[1].status, "fulfilled");
+  }
+});
+
 test("resolution register: admin setup, grants, numbering, validity, public view and recycle bin", { timeout: 120_000 }, async () => {
   assert.match(new URL(process.env.DATABASE_URL!).pathname, /^\/orlina_workflows_test_/);
   const suffix = randomUUID().slice(0, 8);

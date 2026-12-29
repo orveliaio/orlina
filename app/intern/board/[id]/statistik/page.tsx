@@ -37,9 +37,9 @@ function Bar({
   return (
     <div className="grid grid-cols-[minmax(0,10rem)_1fr_2.5rem] items-center gap-3 text-sm">
       <div className="truncate text-secondary">{label}</div>
-      <div className="h-2 overflow-hidden rounded-full bg-neutral-100">
+      <div className="meter-track h-2 overflow-hidden rounded-full bg-neutral-100">
         <div
-          className={`h-full rounded-full transition-[width] duration-slow ease-out ${badgeClass ?? "bg-brand-500"}`}
+          className={`meter-fill h-full rounded-full transition-[width] duration-slow ease-out ${badgeClass ?? "bg-brand-500"}`}
           style={{ width: `${Math.max(pct, count > 0 ? 3 : 0)}%` }}
         />
       </div>
@@ -173,7 +173,8 @@ export default async function BoardStatsPage({
     });
   }
   for (const r of rows) {
-    const b = buckets.find((x) => x.key === berlinYearMonth(r.createdAt));
+    const month = berlinYearMonth(r.createdAt);
+    const b = buckets.find((x) => x.key === month);
     if (b) b.count++;
   }
   const maxMonth = Math.max(1, ...buckets.map((b) => b.count));

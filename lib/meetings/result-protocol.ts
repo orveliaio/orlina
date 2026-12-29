@@ -6,9 +6,10 @@ import { and, desc, eq } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import { db } from "@/lib/db";
 import { meetings, meetingAreas, meetingResultProtocols, users, type User } from "@/lib/db/schema";
-import { saveNamedBuffer, deleteStoredFile, absPath } from "@/lib/attachments";
+import { saveNamedBuffer, deleteStoredFile, absPath, displayFileName } from "@/lib/attachments";
 import { MAX_UPLOAD_BYTES } from "@/lib/constants";
 import { activeRows } from "@/lib/trash-visibility";
+import { assertPdfWithinLimits } from "@/lib/pdf-guard";
 import { requireMeeting } from "./access";
 import { retryCashbookDocuments } from "@/lib/cashbook/documents";
 
@@ -18,8 +19,8 @@ export async function uploadResultProtocol(user:User,meetingId:number,revision:n
   const meeting=await requireMeeting(user,meetingId,"write");
   if(!file.size||file.size>MAX_UPLOAD_BYTES)throw new Error("Bitte ein PDF mit höchstens 25 MB auswählen.");
   const bytes=Buffer.from(await file.arrayBuffer());
-  try{const pdf=await PDFDocument.load(bytes);if(pdf.isEncrypted||!pdf.getPageCount())throw new Error();}catch{throw new Error("Bitte ein lesbares, unverschlüsseltes PDF hochladen.");}
-  const stored=await saveNamedBuffer(`meetings/${meetingId}/result-protocols`,file.name.replace(/[\r\n\/\\]/g,"_").slice(0,200),bytes,"application/pdf");
+  try{await assertPdfWithinLimits(bytes);const pdf=await PDFDocument.load(bytes);if(pdf.isEncrypted||!pdf.getPageCount())throw new Error();}catch{throw new Error("Bitte ein lesbares, unverschlüsseltes PDF hochladen.");}
+  const stored=await saveNamedBuffer(`meetings/${meetingId}/result-protocols`,displayFileName(file.name.replace(/[\/\\]/g,"_")),bytes,"application/pdf");
   try{await db.transaction(async tx=>{
     await tx.select().from(meetingAreas).where(eq(meetingAreas.id,meeting.areaId)).for("share");
     const [live]=await tx.select().from(meetings).where(and(activeRows.meetings,eq(meetings.id,meetingId))).for("update");

@@ -4,6 +4,8 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import {and,eq,isNull} from "drizzle-orm";
 import {db} from "@/lib/db";
+import {boardRoleIssues} from "@/lib/application-board-roles";
+import {acceptsApplications} from "@/lib/location-board-fields";
 import {applicationFormModules,boards,boardStatuses,locations,type User} from "@/lib/db/schema";
 export type ApplicationModule="locations"|"finance";
 export const applicationModuleLabels={locations:"Standorte",finance:"Finanzanträge-Formular"};
@@ -20,8 +22,11 @@ export async function setApplicationModule(user:User,module:ApplicationModule,en
   if(!state||state.revision!==revision)throw new Error("Die Module wurden zwischenzeitlich geändert. Bitte die Seite aktualisieren.");
   if(enabled){
    if(state.activeModule!=null)throw new Error(`Bitte zuerst das Modul „${applicationModuleLabels[state.activeModule]}“ deaktivieren.`);
-   const ready=await tx.select({id:locations.id}).from(locations).innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,locations.targetBoardId))).innerJoin(boardStatuses,trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,locations.targetStatusId),eq(boardStatuses.boardId,locations.targetBoardId)))).where(trashAnd(activeRows.locations, and(eq(locations.module,module),eq(locations.enabled,true),isNull(boards.inventoryBoardId),module==="finance"?eq(boards.isApplicationBoard,true):undefined))).limit(1);
-   if(!ready.length)throw new Error("Bitte zuerst mindestens einen Standort mit gültigem Ziel einrichten und aktivieren.");
+   const targets=await tx.select({board:boards}).from(locations).innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,locations.targetBoardId))).innerJoin(boardStatuses,trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,locations.targetStatusId),eq(boardStatuses.boardId,locations.targetBoardId)))).where(trashAnd(activeRows.locations, and(eq(locations.module,module),eq(locations.enabled,true),isNull(boards.inventoryBoardId),module==="finance"?eq(boards.isApplicationBoard,true):undefined)));
+   // Dieselben Bedingungen wie im öffentlichen Portal; sonst wäre das Modul aktiv, ohne dass jemand einen Antrag stellen kann.
+   const ready=[];
+   for(const {board} of targets)if(module!=="finance"||(acceptsApplications(board)&&!(await boardRoleIssues(board,tx)).length))ready.push(board.id);
+   if(!ready.length)throw new Error("Bitte zuerst mindestens einen Standort mit gültigem Ziel einrichten und aktivieren."+(module==="finance"?" Das Antragsboard braucht vollständige Pflichtspalten sowie die Anhangsbereiche Finanzantrag und Studierendenausweis.":""));
   }else if(state.activeModule!==module)throw new Error("Dieses Modul ist bereits deaktiviert.");
   await tx.update(applicationFormModules).set({activeModule:enabled?module:null,revision:state.revision+1}).where(eq(applicationFormModules.id,1));
  });

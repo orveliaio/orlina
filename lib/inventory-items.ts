@@ -21,6 +21,7 @@ import {
   type InventoryOption,
 } from "@/lib/db/schema";
 import { deleteStoredFile } from "@/lib/attachments";
+import { parseDbId } from "@/lib/ids";
 import { cardFileFields, inventoryFileFields, knownFileSha, logFileEvent, prehashStoredFiles, userActor } from "@/lib/file-audit";
 import { finalizeCardFileTrash, prehashCardFiles } from "@/lib/attachment-trash";
 import { buildInventoryNumber } from "@/lib/numbering";
@@ -28,6 +29,8 @@ import {
   getActiveLoanMap,
   getFreeQuantities,
   getOpenDefectCountMap,
+  lockItemStock,
+  lockLoanItems,
   updateTrackingCardTitle,
   type LoanUnit,
 } from "@/lib/inventory-loans";
@@ -67,7 +70,7 @@ export async function addInventoryOption(
   name: string,
 ): Promise<InventoryOption> {
   const trimmed = name.trim();
-  const [existing] = await db
+  const find = async () => (await db
     .select()
     .from(inventoryOptions)
     .where(
@@ -77,13 +80,16 @@ export async function addInventoryOption(
         eq(inventoryOptions.name, trimmed),
       ),
     )
-    .limit(1);
+    .limit(1))[0];
+  const existing = await find();
   if (existing) return existing;
   const [row] = await db
     .insert(inventoryOptions)
     .values({ boardId, kind, name: trimmed })
+    .onConflictDoNothing()
     .returning();
-  return row;
+  // Ohne Zeile hat ein paralleler Aufruf dieselbe Option angelegt.
+  return row ?? (await find());
 }
 
 /** Option löschen (Gegenstands-Referenzen werden per FK auf NULL gesetzt). */
@@ -94,7 +100,7 @@ export async function deleteInventoryOption(optionId: number): Promise<void> {
 export async function getInventoryOptionById(
   optionId: number,
 ): Promise<InventoryOption | undefined> {
-  if (!Number.isInteger(optionId)) return undefined;
+  if (parseDbId(optionId) == null) return undefined;
   const [row] = await db
     .select()
     .from(inventoryOptions)
@@ -296,7 +302,7 @@ export async function countInventoryItems(
 export async function getInventoryItemById(
   id: number,
 ): Promise<InventoryItem | undefined> {
-  if (!Number.isInteger(id)) return undefined;
+  if (parseDbId(id) == null) return undefined;
   const [row] = await db
     .select()
     .from(inventoryItems)
@@ -369,6 +375,22 @@ export type ItemInput = {
 };
 
 /**
+ * Standort und Kategorien auf Optionen dieses Inventars und der passenden Art
+ * beschränken; fremde, gelöschte und doppelte IDs entfallen.
+ */
+async function ownOptions(tx: Tx, boardId: number, locationId: number | null | undefined, categoryIds: number[] | undefined) {
+  const requested = [...new Set([...(locationId == null ? [] : [locationId]), ...(categoryIds ?? [])])].filter((id) => parseDbId(id) != null);
+  const rows = requested.length
+    ? await tx.select({ id: inventoryOptions.id, kind: inventoryOptions.kind }).from(inventoryOptions)
+        .where(and(eq(inventoryOptions.boardId, boardId), inArray(inventoryOptions.id, requested)))
+    : [];
+  return {
+    locationId: rows.find((row) => row.kind === "location" && row.id === locationId)?.id ?? null,
+    categoryIds: rows.filter((row) => row.kind === "category" && categoryIds?.includes(row.id)).map((row) => row.id),
+  };
+}
+
+/**
  * Gegenstand anlegen. Ist die Nummerierung aktiv und keine Nummer angegeben,
  * wird automatisch eine vergeben (atomar in derselben Transaktion).
  */
@@ -378,6 +400,7 @@ export async function createInventoryItem(
   data: ItemInput,
 ): Promise<number> {
   return db.transaction(async (tx) => {
+    const { locationId, categoryIds } = await ownOptions(tx, boardId, data.locationId, data.categoryIds);
     const [item] = await tx
       .insert(inventoryItems)
       .values({
@@ -390,7 +413,7 @@ export async function createInventoryItem(
         condition: data.condition,
         conditionNote: data.conditionNote,
         lendable: data.lendable,
-        locationId: data.locationId,
+        locationId,
         price: data.price,
         purchaseDate: data.purchaseDate,
         vendor: data.vendor,
@@ -402,9 +425,9 @@ export async function createInventoryItem(
     if (!data.number) {
       await assignInventoryNumberTx(tx, boardId, item.id);
     }
-    if (data.categoryIds.length) {
+    if (categoryIds.length) {
       await tx.insert(inventoryItemCategories).values(
-        data.categoryIds.map((optionId) => ({ itemId: item.id, optionId })),
+        categoryIds.map((optionId) => ({ itemId: item.id, optionId })),
       );
     }
     return item.id;
@@ -420,9 +443,23 @@ export type ItemPatch = Partial<Omit<ItemInput, "categoryIds">> & {
 export async function updateInventoryItem(
   id: number,
   patch: ItemPatch,
-): Promise<void> {
+): Promise<{ error?: string }> {
   const { categoryIds, ...fields } = patch;
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    // Dieselbe Sperre wie beim Ausleihen: Die Stückzahl darf nicht unter die
+    // verliehene Menge fallen, auch nicht durch eine gleichzeitige Ausleihe.
+    if (fields.quantity !== undefined) await lockItemStock(tx, id);
+    const [current] = await tx
+      .select({ boardId: inventoryItems.boardId, quantity: inventoryItems.quantity })
+      .from(inventoryItems)
+      .where(trashAnd(activeRows.inventoryItems, eq(inventoryItems.id, id)));
+    if (!current) return { error: "Gegenstand nicht gefunden." };
+    if (fields.quantity !== undefined && fields.quantity < current.quantity) {
+      const lent = (await getActiveLoanMap([id], { tx })).get(id)?.lentQuantity ?? 0;
+      if (fields.quantity < lent) return { error: `Aktuell sind ${lent} Stück verliehen. Die Stückzahl kann nicht kleiner sein.` };
+    }
+    const own = await ownOptions(tx, current.boardId, fields.locationId, categoryIds);
+    if (fields.locationId !== undefined) fields.locationId = own.locationId;
     await tx
       .update(inventoryItems)
       .set({ ...fields, updatedAt: new Date() })
@@ -431,21 +468,23 @@ export async function updateInventoryItem(
       await tx
         .delete(inventoryItemCategories)
         .where(eq(inventoryItemCategories.itemId, id));
-      if (categoryIds.length) {
+      if (own.categoryIds.length) {
         await tx.insert(inventoryItemCategories).values(
-          categoryIds.map((optionId) => ({ itemId: id, optionId })),
+          own.categoryIds.map((optionId) => ({ itemId: id, optionId })),
         );
       }
     }
+    return {};
   });
 }
 
 /**
  * Gegenstand löschen. Räumt dabei die Leih-Verknüpfungen sauber ab:
- *  - Vorgänge, für die das Stück das Leit-Stück ist, werden per FK-Cascade
+ *  - Vorgänge mit weiteren Stücken bleiben bestehen: War das Stück ihr
+ *    Leit-Stück, übernimmt ein anderes; ihre Unterlagen ziehen dorthin um und
+ *    der Karten-Titel (×N) wird nach dem Entfernen aktualisiert.
+ *  - Vorgänge, die nur dieses Stück betreffen, werden per FK-Cascade
  *    mitgelöscht → deren Tracking-Karten werden hier entfernt (sonst verwaist).
- *  - Vorgänge, in denen das Stück nur EINES von mehreren ist, bleiben bestehen;
- *    ihr Karten-Titel (×N) wird nach dem Entfernen aktualisiert.
  */
 export async function deleteInventoryItem(id: number, actorUserId: number | null = null): Promise<void> {
   // Dateipfade VOR dem Löschen sichern: Der FK-Cascade entfernt zwar die Zeilen
@@ -455,17 +494,15 @@ export async function deleteInventoryItem(id: number, actorUserId: number | null
   // gelöscht wurde (Aufbewahrungs-/Datenschutzproblem).
   const filePaths: string[] = [];
 
-  // Vorgänge, die dieses Stück als Leit-Stück haben — sie verschwinden per
-  // FK-Cascade mit dem Gegenstand (`inventory_loans.item_id` ON DELETE CASCADE).
-  const leadLoans = await db
+  // Vorgänge, die dieses Stück als Leit-Stück haben. Ohne weiteres Stück
+  // verschwinden sie per FK-Cascade mit dem Gegenstand
+  // (`inventory_loans.item_id` ON DELETE CASCADE); entschieden wird das erst in
+  // der Transaktion.
+  const candidates = await db
     .select({ id: inventoryLoans.id, cardId: inventoryLoans.cardId })
     .from(inventoryLoans)
     .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.itemId, id)));
-  // Karten dieser Vorgänge (sonst verwaist auf dem Leihboard).
-  const leadCardIds = leadLoans
-    .map((r) => r.cardId)
-    .filter((c): c is number => c != null);
-  const leadLoanIds = leadLoans.map((r) => r.id);
+  const candidateIds = candidates.map((r) => r.id).sort((a, b) => a - b);
 
   // Vorgänge, in denen das Stück nur Mitglied (nicht Leit-Stück) ist.
   const survivingLoanIds = Array.from(
@@ -491,14 +528,44 @@ export async function deleteInventoryItem(id: number, actorUserId: number | null
   // Prüfsummen aller betroffenen Dateien VOR der Transaktion (keine Datei-IO unter
   // Sperren): eigene Anhänge, Ausweise der Leit-Vorgänge, Tracking-Kartendateien.
   const preInventoryFiles = await db.select({ id: inventoryAttachments.id, path: inventoryAttachments.path }).from(inventoryAttachments)
-    .where(or(eq(inventoryAttachments.itemId, id), leadLoanIds.length ? inArray(inventoryAttachments.loanId, leadLoanIds) : sql`false`));
+    .where(or(eq(inventoryAttachments.itemId, id), candidateIds.length ? inArray(inventoryAttachments.loanId, candidateIds) : sql`false`));
   const hashes = new Map([
     ...await prehashStoredFiles(preInventoryFiles.map((file) => ({ fileTable: "inventory_attachments" as const, fileId: file.id, path: file.path }))),
-    ...await prehashCardFiles(leadCardIds),
+    ...await prehashCardFiles(candidates.map((r) => r.cardId).filter((c): c is number => c != null)),
   ]);
   const actor = userActor(actorUserId);
 
   await db.transaction(async (tx) => {
+    // Vorgänge mit weiteren Stücken an eines davon übergeben. Die Vorgangs-Sperre
+    // hält Zuordnen und Entfernen von Stücken bis zum Ende an.
+    for (const loanId of candidateIds) {
+      await lockLoanItems(tx, loanId);
+      const [next] = await tx.select({ itemId: inventoryLoanItems.itemId }).from(inventoryLoanItems)
+        .where(and(eq(inventoryLoanItems.loanId, loanId), ne(inventoryLoanItems.itemId, id)))
+        .orderBy(asc(inventoryLoanItems.itemId)).limit(1);
+      if (!next) continue;
+      await tx.update(inventoryLoans).set({ itemId: next.itemId }).where(and(eq(inventoryLoans.id, loanId), eq(inventoryLoans.itemId, id)));
+      survivingLoanIds.push(loanId);
+    }
+    const leadLoans = candidates.filter((loan) => !survivingLoanIds.includes(loan.id));
+    // Karten dieser Vorgänge (sonst verwaist auf dem Leihboard).
+    const leadCardIds = leadLoans.map((r) => r.cardId).filter((c): c is number => c != null);
+    const leadLoanIds = leadLoans.map((r) => r.id);
+
+    // Unterlagen fortbestehender Vorgänge (Vertrag, Ausweis) gehören zum Vorgang,
+    // nicht zu diesem Stück: ans heutige Leit-Stück umhängen, sonst nähme sie der
+    // Cascade mit.
+    const umziehend = await tx
+      .select({ file: inventoryAttachments, leadItemId: inventoryLoans.itemId })
+      .from(inventoryAttachments)
+      .innerJoin(inventoryLoans, eq(inventoryLoans.id, inventoryAttachments.loanId))
+      .where(and(eq(inventoryAttachments.itemId, id), ne(inventoryLoans.itemId, id)));
+    for (const { file, leadItemId } of umziehend) {
+      await tx.update(inventoryAttachments).set({ itemId: leadItemId }).where(eq(inventoryAttachments.id, file.id));
+      await logFileEvent(tx, { ...inventoryFileFields({ ...file, itemId: leadItemId }), action: "move", actor,
+        sha256: await knownFileSha(tx, "inventory_attachments", file.id, file.path, hashes), details: { source: "web", reason: "Bisheriger Gegenstand des Leihvorgangs gelöscht", deletedItemId: id } });
+    }
+
     // Studierendenausweise der mit-cascadierten Vorgänge ZUERST löschen — exakt
     // wie in `deleteLoan`. Sie hängen am LEIT-Stück des Vorgangs, und das muss
     // nicht dieses hier sein: Wandert die Leit-Rolle über `removeLoanItem` auf

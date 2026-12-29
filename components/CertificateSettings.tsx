@@ -4,9 +4,9 @@
 "use client";
 
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { useActionState } from "react";
 import { FileInput } from "@/components/FileInput";
 import { SubmitButton } from "@/components/SubmitButton";
+import { useFormAction } from "@/components/useFormAction";
 import {
   removeCertificateAction,
   uploadCertificateAction,
@@ -25,7 +25,7 @@ function fmtDate(iso: string | null): string {
 }
 
 export function CertificateSettings({ cert }: { cert: Cert | null }) {
-  const [state, action] = useActionState<CertState, FormData>(
+  const [state, action, , formRef] = useFormAction<CertState>(
     uploadCertificateAction,
     {},
   );
@@ -77,21 +77,21 @@ export function CertificateSettings({ cert }: { cert: Cert | null }) {
         </p>
       )}
 
-      <form action={action} className="space-y-3">
+      <form ref={formRef} action={action} className="space-y-3">
         <FileInput
           name="file"
           accept=".p12,.pfx,application/x-pkcs12"
           label={cert ? "Neue .p12 wählen" : ".p12 wählen"}
         />
         <div>
-          <label className="label">Zertifikat-Passwort</label>
+          <label className="block"><span className="label">Zertifikat-Passwort</span>
           <input
             type="password"
             name="passphrase"
             autoComplete="off"
             className="input max-w-xs"
             placeholder="Passwort der .p12 (leer lassen, falls keines)"
-          />
+          /></label>
         </div>
         <SubmitButton className="btn-primary">
           {cert ? "Zertifikat ersetzen" : "Zertifikat hinzufügen"}

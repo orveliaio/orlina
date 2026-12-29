@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
 test("cashbook archive upgrade preserves existing books, posted corrections and files and leaves archiving disabled",{skip:!process.env.TEST_CASHBOOK_ARCHIVE_MIGRATION_DATABASE_URL},async()=>{
  const url=process.env.TEST_CASHBOOK_ARCHIVE_MIGRATION_DATABASE_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_upgrade_test_/);
@@ -21,9 +22,10 @@ test("cashbook archive upgrade preserves existing books, posted corrections and 
   const original=(await pool.query("insert into cashbook_entries(cashbook_id,creator_id,state,role,authorized_at,data,files) values($1,$2,'posted','speaker',now(),$3,$4) returning id",[book,owner.id,JSON.stringify(data),JSON.stringify(files)])).rows[0].id;
   await pool.query("insert into cashbook_entries(cashbook_id,creator_id,state,role,authorized_at,data,files,corrects_id,correction_reason) values($1,$2,'posted','speaker',now(),$3,$4,$5,'Original reason')",[book,owner.id,JSON.stringify({...data,amount:999}),JSON.stringify(files),original]);
   await pool.query("insert into cashbook_activity(cashbook_id,entry_id,user_id,type,detail) values($1,$2,$3,'created','{}')",[book,original,owner.id]);
-  const tables=['users','cashbooks','cashbook_entries','cashbook_activity'];const snapshot=()=>Promise.all(tables.map(async table=>[table,(await pool.query(`select * from ${table} order by id`)).rows]));const before=await snapshot();await migrate(drizzle(pool),{migrationsFolder:'drizzle'});assert.deepEqual(await snapshot(),before);assert.equal((await pool.query('select count(*) from cashbook_archive')).rows[0].count,'0');assert.equal((await pool.query('select count(*) from cashbook_archive_jobs')).rows[0].count,'0');await migrate(drizzle(pool),{migrationsFolder:'drizzle'});assert.deepEqual(await snapshot(),before);
+  const tables=['users','cashbooks','cashbook_entries','cashbook_activity'];const snapshot=()=>Promise.all(tables.map(async table=>[table,(await pool.query(`select * from ${table} order by id`)).rows]));const before=await snapshot();await migrateThrough(pool, 110);assert.deepEqual(await snapshot(),before);assert.equal((await pool.query('select count(*) from cashbook_archive')).rows[0].count,'0');assert.equal((await pool.query('select count(*) from cashbook_archive_jobs')).rows[0].count,'0');await migrateThrough(pool, 110);assert.deepEqual(await snapshot(),before);
   await pool.query("insert into cashbook_archive(cashbook_id,enabled,nc_url,nc_username,nc_password_enc,target_folder) values($1,true,'https://synthetic.invalid','synthetic','never-decrypted','/archive')",[book]);assert.equal((await pool.query('select count(*) from cashbook_archive_jobs')).rows[0].count,'0');
   const submitted=(await pool.query("insert into cashbook_entries(cashbook_id,creator_id,state,role,second_signer_id,first_signed_at,second_signed_at,data,files) values($1,$2,'submitted','speaker',$3,now(),now(),$4,$5) returning id",[book,owner.id,second.id,JSON.stringify(data),JSON.stringify(files)])).rows[0].id;
   await pool.query("update cashbook_entries set state='posted',authorized_at=now() where id=$1",[submitted]);assert.equal((await pool.query('select entry_id from cashbook_archive_jobs where entry_id=$1',[submitted])).rowCount,1);await assert.rejects(pool.query("update cashbook_entries set data='{}' where id=$1",[submitted]));
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(temporary,{recursive:true,force:true});}
 });

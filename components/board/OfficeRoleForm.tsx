@@ -5,8 +5,11 @@
 
 import { useActionState, useState } from "react";
 import { Select } from "@/components/Select";
+import { callAction } from "@/components/callAction";
 import { useRetainedForm } from "@/components/useRetainedForm";
 import { saveOfficeRoleAction } from "@/app/intern/board/[id]/einstellungen/actions";
+
+type State = { error?: string; success?: string };
 
 export function OfficeRoleForm({ boardId, people, statuses, initial }: {
   boardId: number;
@@ -15,7 +18,7 @@ export function OfficeRoleForm({ boardId, people, statuses, initial }: {
   initial: { enabled: boolean; userId: number | null; sourceStatusIds: number[]; targetStatusIds: number[] };
 }) {
   const [enabled, setEnabled] = useState(initial.enabled);
-  const [state, action, pending] = useActionState(saveOfficeRoleAction.bind(null, boardId), {});
+  const [state, action, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => saveOfficeRoleAction(boardId, previous, form)), {});
   const formRef = useRetainedForm();
   return <form ref={formRef} action={action} className="space-y-4">
     <p className="text-sm text-slate-500">Die Bürokraft darf bei lesendem Board-Zugriff ausschließlich Karten aus den gewählten Ausgangsspalten in die gewählten Zielspalten verschieben. Karteninhalte, Kommentare und Anhänge bleiben unveränderbar. Vorhandene Schreibrechte aus direkten oder Gruppenfreigaben haben Vorrang.</p>

@@ -4,7 +4,7 @@ import { TRASH_RETENTION_MS } from "@/lib/trash-retention";
 import { access } from "node:fs/promises";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
-import { db, pool } from "@/lib/db";
+import { db, withConnection } from "@/lib/db";
 import { attachments, cards, cardActivity, trashEntries, users, type User } from "@/lib/db/schema";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
@@ -94,6 +94,9 @@ export async function boardAttachmentTrash(user: User, boardId: number) {
   return result;
 }
 
+/** Von Orlina erzeugte Dokumente: ein alter Stand könnte einer anderen Entscheidung widersprechen. */
+export const GENERATED_KINDS: ReadonlySet<string> = new Set(["decision", "previous_version"]);
+
 export async function restoreBoardAttachment(user: User, boardId: number, id: number, confirmation: unknown) {
   if (typeof confirmation !== "string" || confirmation.trim() !== "WIEDERHERSTELLEN") throw new TrashError("Bitte WIEDERHERSTELLEN genau so eingeben.");
   if (!Number.isSafeInteger(boardId) || boardId < 1 || !Number.isSafeInteger(id) || id < 1) throw new TrashError("Ungültiger Datei-Eintrag.");
@@ -104,9 +107,10 @@ export async function restoreBoardAttachment(user: User, boardId: number, id: nu
   const initial = attachmentTrashContext(candidate.context);
   const board = await getBoardById(boardId);
   if (initial.boardId !== boardId || !board || !await canAccessBoard(user, board, "write") || !isCardAttachmentVisible(initial.attachment, await getVisibleFieldKeys(boardId))) throw new TrashError("Kein Zugriff auf diese Datei.");
+  if (GENERATED_KINDS.has(initial.attachment.kind)) throw new TrashError("Ein früherer Antragsbescheid kann nicht wiederhergestellt werden. Bitte den Bescheid an der Karte neu erzeugen.");
   try { await access(absPath(initial.attachment.path)); if (initial.attachment.originalPath) await access(absPath(initial.attachment.originalPath)); } catch { throw new TrashError("Die gespeicherte Datei fehlt. Wiederherstellung nicht möglich."); }
   const hashes = await prehashStoredFiles([{ fileTable: "attachments", fileId: initial.attachment.id, path: initial.attachment.path }]);
-  const client = await pool.connect();
+  await withConnection(async (client) => {
   try {
     await client.query("BEGIN");
     const entry = (await client.query("select * from trash_entries where id=$1 and kind='attachment' for update", [id])).rows[0];
@@ -130,7 +134,7 @@ export async function restoreBoardAttachment(user: User, boardId: number, id: nu
     await client.query("update trash_entries set state='restored',finished_at=now(),finished_by=$2,last_error=null,context='{}',cleanup_paths='[]' where id=$1", [id, user.id]);
     await client.query("COMMIT");
   } catch (error) { await client.query("ROLLBACK"); throw error; }
-  finally { client.release(); }
+  });
 }
 
 /**

@@ -14,6 +14,7 @@ import { db } from "@/lib/db";
 import { financeTemplates, financeTemplateItems } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
 import { parseEuroToCents } from "@/lib/money";
+import { sanitizeSingleLine } from "@/lib/text";
 import { canCarryYearEndReserve, davonSum, davonSumWithinLimit, parseYearEndReserveInput } from "@/lib/finance-plan";
 
 export type State = { error?: string; success?: string };
@@ -197,10 +198,12 @@ export async function editFinanceTemplateItemAction(
   await requireTemplateManager();
   const tId = await templateOfItem(itemId);
   if (!tId) return { error: "Position nicht gefunden." };
-  const title = String(formData.get("title") ?? "").slice(0, 200);
+  // Der Editor sendet nur geänderte Felder: Ein fehlendes Feld bleibt, wie es (evtl. inzwischen von einer anderen Person) gespeichert ist.
+  const title = formData.has("title") ? String(formData.get("title")).slice(0, 200) : undefined;
   const rawAmount = String(formData.get("plannedAmount") ?? "").trim();
   const parsedAmount = parseEuroToCents(rawAmount);
   const invalidAmount = rawAmount !== "" && parsedAmount === null;
+  const plannedAmount = formData.has("plannedAmount") ? parsedAmount : undefined;
   try {
     await db.transaction(async (tx) => {
       const [item] = await tx
@@ -214,12 +217,13 @@ export async function editFinanceTemplateItemAction(
       if (item.parentId != null) {
         // davon-Position: keine eigene Titelnummer; eine bisherige bleibt unverändert.
         if (invalidAmount) throw new TemplateItemError("Betrag ungültig oder zu groß (max. 20.000.000,00 €).");
-        await tx.update(financeTemplateItems).set({ title, plannedAmount: parsedAmount }).where(eq(financeTemplateItems.id, itemId));
+        await tx.update(financeTemplateItems).set({ title, plannedAmount }).where(eq(financeTemplateItems.id, itemId));
         const error = await syncTemplateTitleAmount(tx, titleId);
         if (error) throw new TemplateItemError(error);
         return;
       }
-      const haushaltstitel = String(formData.get("haushaltstitel") ?? "").slice(0, 60);
+      // Ohne äußere Leerzeichen: Buchungen und Einplanungen speichern die Titelnummer ebenso.
+      const haushaltstitel = formData.has("haushaltstitel") ? sanitizeSingleLine(formData.get("haushaltstitel")).slice(0, 60).trim() : undefined;
       const sum = await templateDavonSum(tx, item.id);
       if (sum != null) {
         if (!davonSumWithinLimit(sum)) throw new TemplateItemError("Die Summe der davon-Positionen ist zu groß (max. 20.000.000,00 €).");
@@ -227,7 +231,7 @@ export async function editFinanceTemplateItemAction(
         return;
       }
       if (invalidAmount) throw new TemplateItemError("Betrag ungültig oder zu groß (max. 20.000.000,00 €).");
-      await tx.update(financeTemplateItems).set({ haushaltstitel, title, plannedAmount: parsedAmount }).where(eq(financeTemplateItems.id, itemId));
+      await tx.update(financeTemplateItems).set({ haushaltstitel, title, plannedAmount }).where(eq(financeTemplateItems.id, itemId));
     });
   } catch (error) {
     if (error instanceof TemplateItemError) return { error: error.message };

@@ -106,9 +106,12 @@ export async function createRoadmap(user: User, input: RoadmapInput & { preset?:
   });
 }
 
-export async function updateRoadmap(user: User, id: number, input: RoadmapInput): Promise<void> {
-  const values = { name: line(input.name, "Der Name", 120), description: text(input.description, "Die Beschreibung", 2000), ...period(input.startsOn, input.endsOn) };
+/** `previous` = Stand, auf dem die Eingabe beruht; weicht der gespeicherte davon ab, wird nichts überschrieben. */
+export async function updateRoadmap(user: User, id: number, input: RoadmapInput, previous?: RoadmapInput): Promise<void> {
+  const parse = (raw: RoadmapInput) => ({ name: line(raw.name, "Der Name", 120), description: text(raw.description, "Die Beschreibung", 2000), ...period(raw.startsOn, raw.endsOn) });
+  const values = parse(input), base = previous && parse(previous);
   await change(user, id, "manage", async (tx, { actor, roadmap }) => {
+    if (base && (roadmap.name !== base.name || roadmap.description !== base.description || roadmap.startsOn !== base.startsOn || roadmap.endsOn !== base.endsOn)) throw new RoadmapError("Das Vorhaben wurde zwischenzeitlich geändert. Bitte neu laden; deine Eingaben bleiben bis dahin im Formular stehen.");
     const changes = [
       roadmap.name !== values.name && `Name: „${roadmap.name}“ → „${values.name}“`,
       roadmap.description !== values.description && "Beschreibung geändert",

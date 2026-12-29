@@ -3,6 +3,7 @@
 
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { fontVariables } from "./fonts";
 import { AppLiveRefresh } from "@/components/AppLiveRefresh";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { Toaster } from "@/components/ui/Toaster";
@@ -79,7 +80,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="de">
+    <html lang="de" className={fontVariables}>
       <body>
         {children}
         <AppLiveRefresh />

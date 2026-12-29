@@ -15,9 +15,9 @@ export function GoalStatusPill({ status }: { status: GoalStatus }) {
 export function RoadmapProgressBar({ progress, className }: { progress: RoadmapProgress; className?: string }) {
   const shares = progressShares(progress);
   return (
-    <div role="img" aria-label={`Fortschritt ${progress.percent} %, ${progressText(progress)}`} className={clsx("flex h-2 overflow-hidden rounded-full bg-neutral-200", className)}>
-      <span className="h-full bg-success-600 transition-[width] duration-base" style={{ width: `${shares.done}%` }} />
-      <span className="h-full bg-brand-500 transition-[width] duration-base" style={{ width: `${shares.open}%` }} />
+    <div role="img" aria-label={`Fortschritt ${progress.percent} %, ${progressText(progress)}`} className={clsx("meter-track flex h-2 overflow-hidden rounded-full bg-neutral-200", className)}>
+      <span className="meter-fill h-full bg-success-600 transition-[width] duration-base" style={{ width: `${shares.done}%` }} />
+      <span className="meter-fill h-full bg-brand-500 transition-[width] duration-base" style={{ width: `${shares.open}%` }} />
     </div>
   );
 }
@@ -28,7 +28,7 @@ export function GoalPercent({ goal, className }: { goal: { status: GoalStatus; p
   const percent = goalPercent(goal);
   return (
     <span className={clsx("flex items-center gap-2", className)} title="Fortschritt">
-      <span aria-hidden className="h-1.5 min-w-6 flex-1 overflow-hidden rounded-full bg-neutral-200"><span className={clsx("block h-full rounded-full", percent === 100 ? "bg-success-600" : "bg-brand-500")} style={{ width: `${percent}%` }} /></span>
+      <span aria-hidden className="meter-track h-1.5 min-w-6 flex-1 overflow-hidden rounded-full bg-neutral-200"><span className={clsx("meter-fill block h-full rounded-full", percent === 100 ? "bg-success-600" : "bg-brand-500")} style={{ width: `${percent}%` }} /></span>
       <span className="w-9 shrink-0 text-right text-xs tabular-nums text-secondary"><span className="sr-only">Fortschritt </span>{percent} %</span>
     </span>
   );

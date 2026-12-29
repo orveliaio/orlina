@@ -3,7 +3,8 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
 import { SubmitButton } from "@/components/SubmitButton";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
@@ -19,7 +20,7 @@ export function PriorityRow({
 }: {
   priority: { id: number; label: string; color: string };
 }) {
-  const [state, action] = useActionState(
+  const [state, action, , formRef] = useFormAction(
     updatePriorityAction.bind(null, priority.id),
     {} as State,
   );
@@ -28,9 +29,9 @@ export function PriorityRow({
 
   return (
     <div className="card flex flex-wrap items-end gap-3 p-4">
-      <form action={action} className="flex flex-wrap items-end gap-3 max-sm:w-full">
+      <form ref={formRef} action={action} className="flex flex-wrap items-end gap-3 max-sm:w-full">
         <div className="w-20">
-          <label className="label">Vorschau</label>
+          <span className="label">Vorschau</span>
           <div className="flex h-9 items-center"><span
             className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${priorityBadgeClass(
               color,
@@ -40,17 +41,17 @@ export function PriorityRow({
           </span></div>
         </div>
         <div className="min-w-0 flex-1 sm:flex-none">
-          <label className="label">Bezeichnung</label>
+          <label className="block"><span className="label">Bezeichnung</span>
           <input
             name="label"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             className="input sm:w-48"
-          />
+          /></label>
         </div>
         <div className="w-full sm:w-40">
           <label className="label">Farbe</label>
-          <Select
+          <Select ariaLabel="Farbe"
             name="color"
             value={color}
             onChange={setColor}
@@ -78,7 +79,7 @@ export function PriorityRow({
           buttonLabel="Löschen"
           buttonClassName="btn-danger"
           title={`Priorität „${priority.label}" löschen`}
-          message="Die Priorität wird gelöscht. Karten mit dieser Priorität behalten ihre übrigen Daten, das Prioritätsfeld wird dort geleert."
+          message="Karten mit dieser Priorität behalten ihre übrigen Daten; das Prioritätsfeld erscheint dort danach leer."
         />
       </div>
     </div>

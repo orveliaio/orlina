@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { parseDbId } from "@/lib/ids";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import { canManageBoard } from "@/lib/authz";
 import { isResourceOwner } from "@/lib/board-ownership";
@@ -13,11 +14,7 @@ import { API_TOKEN_PREFIX, authenticateApiToken, type ApiContext } from "@/lib/a
 export type { ApiContext } from "@/lib/api-token";
 
 /** IDs use PostgreSQL integer columns; reject malformed/out-of-range input before querying. */
-export function parseApiId(value: string): number | null {
-  if (!/^\d+$/.test(value)) return null;
-  const id = Number(value);
-  return Number.isSafeInteger(id) && id > 0 && id <= 2147483647 ? id : null;
-}
+export const parseApiId: (value: string) => number | null = parseDbId;
 
 /** Einheitliche JSON-Fehlerantwort. */
 export function apiError(

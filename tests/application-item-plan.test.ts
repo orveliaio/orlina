@@ -5,7 +5,7 @@
 // Normalisierung der Einplanung (reine Funktionen, keine Datenbank).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { carryOverAllocations, matchCarriedItems, normalizeItemAllocations, plannedItemAmount, type PlanItem } from "../lib/application-portal/item-plan";
+import { carryOverAllocations, inheritDavonPositions, matchCarriedItems, normalizeItemAllocations, plannedItemAmount, type PlanItem } from "../lib/application-portal/item-plan";
 import { BudgetPlanError, parseBudgetPlan } from "../lib/card-budget-plan";
 import { decisionFingerprint } from "../lib/application-portal/versions";
 
@@ -70,6 +70,19 @@ test("API writes without item references inherit them from the stored plan", () 
   // Die Weboberfläche sendet Bezüge ausdrücklich: keine Vererbung.
   const explicit = normalizeItemAllocations([{ amount: 4000, budgetTitle: "1200", accountId: 1 }], items, before, true);
   assert.equal(explicit[0].itemId, undefined);
+});
+
+test("API writes keep the davon position of every row whose account and title stay the same", () => {
+  const row = (amount: number, budgetTitle: string, accountId = 1) => ({ amount, budgetTitle, accountId });
+  const before = [{ ...row(4000, "1200"), davonId: 7 }, { ...row(5000, "1200"), davonId: 8 }, { ...row(9000, "1300", 2), davonId: 9 }, row(100, "1400")];
+  const davon = (rows: ReturnType<typeof row>[]) => inheritDavonPositions(rows, before).map((entry) => entry.davonId ?? null);
+  assert.deepEqual(davon([row(4100, "1200"), row(5000, "1200"), row(9000, "1300", 2), row(100, "1400")]), [7, 8, 9, null], "changed amount");
+  assert.deepEqual(davon([row(9000, "1300", 2), row(5000, "1200"), row(4000, "1200"), row(100, "1400")]), [9, 8, 7, null], "reordered");
+  assert.deepEqual(davon([row(4000, "1200"), row(5000, "1200"), row(9500, "1300", 2), row(100, "1400"), row(1, "1500")]), [7, 8, 9, null, null], "added row");
+  assert.deepEqual(davon([row(5000, "1200"), row(100, "1400")]), [8, null], "removed rows");
+  assert.deepEqual(davon([row(4000, "1250"), row(5000, "1200"), row(9000, "1300", 3), row(100, "1400")]), [null, 8, null, null], "other title or account");
+  assert.deepEqual(davon([row(1, "1200")]), [null], "ambiguous rows are not guessed");
+  assert.deepEqual(before.map((entry) => "davonId" in entry ? entry.davonId : null), [7, 8, 9, null], "the stored plan is not modified");
 });
 
 test("decision fingerprint covers planned titles but stays unchanged without titles", () => {

@@ -21,7 +21,7 @@ import { stageAttachmentTrash } from "@/lib/attachment-trash";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, PUBLIC_ACTOR } from "@/lib/file-audit";
 import { applyTriggerAssignments } from "@/lib/trigger-assignments";
 import { amendmentStatusIds, applicationRoleIssues, loadRoleStatuses } from "@/lib/application-board-roles";
-import { DraftError, deleteDraft, requireDraft } from "@/lib/application-portal/drafts";
+import { DraftError, closeDraftTx, removeDraftStudentCard, requireDraft, submittedApplication } from "@/lib/application-portal/drafts";
 import { MAX_VERSIONS, blockingIssues, declarationParagraphs, normalizeDraft, sanitizeDraftForSubmission, totals, type DraftData } from "@/lib/application-portal/model";
 import { getApplicationSettings, listPortalLocations, type PortalLocation } from "@/lib/application-portal/settings";
 import { processApplicationPdf } from "@/lib/application-portal/jobs";
@@ -31,7 +31,7 @@ import { publicBaseUrl } from "@/lib/public-api";
 import { currentVersion, versionItems } from "@/lib/application-portal/versions";
 import { carryOverAllocations } from "@/lib/application-portal/item-plan";
 import { carryOverReceiptItemsTx } from "@/lib/application-portal/receipt-items";
-import { withdrawCardTx } from "@/lib/application-portal/withdrawal";
+import { isDeadlock, withdrawCardTx } from "@/lib/application-portal/withdrawal";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class SubmissionError extends Error {}
@@ -71,14 +71,19 @@ export async function previewDraftPdf(token: string): Promise<Uint8Array> {
   const state = await draftState(token);
   if (state.issues.length) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
   const settings = await getApplicationSettings();
-  const data = state.data, hasReceipts = data.items.some((item) => !item.invoice);
+  const data = sanitizeDraftForSubmission(state.data), hasReceipts = data.items.some((item) => !item.invoice);
+  // Eine Änderung trägt schon in der Vorschau Antragsnummer und Fassung des eingereichten PDFs.
+  const amended = state.draft.mode === "amendment" ? state.draft.sourceCardId : null;
+  const [card] = amended != null ? await db.select({ number: cards.number }).from(cards).where(eq(cards.id, amended)) : [];
+  const previous = amended != null ? await currentVersion(amended) : undefined;
   return renderApplicationPdf({
-    preview: true, number: null, version: 1, submittedAt: null, locationName: state.location?.name ?? "",
+    preview: true, number: card?.number ?? null, version: (previous?.version ?? 0) + 1, submittedAt: null, locationName: state.location?.name ?? "",
     applicant: data.applicant, event: data.event,
     items: pdfItems(data), payee: hasReceipts ? data.payee : null,
     declaration: declarationParagraphs(settings.declarationText, hasReceipts), declarationVersion: settings.declarationVersion,
     studentCard: state.draft.studentCardName && state.draft.studentCardSha256 ? { name: state.draft.studentCardName, sha256: state.draft.studentCardSha256 } : null,
-    sealFingerprint: null, verifyUrl: `${publicBaseUrl()}/antragssiegel`, supersedes: null,
+    sealFingerprint: null, verifyUrl: `${publicBaseUrl()}/antragssiegel`,
+    supersedes: previous ? { version: previous.version, submittedAt: previous.submittedAt, sha256: previous.pdfSha256 } : null,
     branding: await getReceiptBranding(state.location ? { kind: "location", id: state.location.id } : undefined),
   });
 }
@@ -132,7 +137,7 @@ async function lockedRoutingTx(tx: Tx, location: PortalLocation): Promise<{ boar
   const [route] = await tx.select({ boardId: locations.targetBoardId, statusId: locations.targetStatusId }).from(locations).where(and(activeRows.locations, eq(locations.id, location.id))).for("share");
   const [board] = route?.boardId ? await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, route.boardId))).for("share") : [];
   const current = (await listPortalLocations()).find((row) => row.id === location.id);
-  if (!route?.statusId || !board || !current || current.boardId !== board.id) throw new SubmissionError("Der gewählte Standort nimmt gerade keine Anträge an. Bitte wähle einen anderen Standort.");
+  if (!route?.statusId || !board || board.closedAt || !current || current.boardId !== board.id) throw new SubmissionError("Der gewählte Standort nimmt gerade keine Anträge an. Bitte wähle einen anderen Standort.");
   return { board, statusId: route.statusId };
 }
 
@@ -164,8 +169,19 @@ async function copyDraftStudentCard(draft: ApplicationDraft, cardId: number) {
 
 export type SubmitInput = { revision: number; dataHash: string; declarationVersion: number; accepted: boolean };
 
-/** Verbindliche Einreichung. Liefert den Status-Token des (neuen bzw. geänderten) Antrags. */
-export async function submitDraft(token: string, input: SubmitInput): Promise<{ statusToken: string; cardId: number }> {
+/** Folgearbeit nach dem Commit; ein Fehler darf die gespeicherte Einreichung nicht als gescheitert erscheinen lassen. */
+async function followUp(work: () => Promise<unknown>) {
+  try { await work(); } catch (error) { console.error("[application-portal] Folgearbeit fehlgeschlagen", error instanceof Error ? error.name : "Error"); }
+}
+
+/**
+ * Verbindliche Einreichung. Liefert den Status-Token des (neuen bzw. geänderten) Antrags,
+ * auch bei einer Wiederholung nach verlorener Antwort. `afterCommit` führt die Folgearbeit
+ * (PDF, Trigger, Aufräumen) aus: im Request erst nach der Antwort, sonst sofort.
+ */
+export async function submitDraft(token: string, input: SubmitInput, afterCommit: (work: () => Promise<void>) => void | Promise<void> = (work) => work()): Promise<{ statusToken: string; cardId: number }> {
+  const submitted = await submittedApplication(token);
+  if (submitted) return submitted;
   const state = await draftState(token);
   const { draft, location } = state;
   const data = sanitizeDraftForSubmission(state.data);
@@ -174,11 +190,21 @@ export async function submitDraft(token: string, input: SubmitInput): Promise<{ 
   if (state.issues.length || !location || !data.event.title || !data.applicant.name) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
   const settings = await getApplicationSettings();
   if (settings.declarationVersion !== input.declarationVersion) throw new SubmissionError("Der Erklärungstext wurde inzwischen aktualisiert. Bitte lies ihn erneut und bestätige ihn.");
-  const result = draft.mode === "amendment" ? await submitAmendment(draft, data, location, settings, state.hash) : await submitNew(draft, data, location, settings, state.hash);
-  await deleteDraft(draft);
-  await processApplicationPdf(result.versionId);
-  if (result.resubmitted) await applyTriggerAssignments(result.cardId, ["resubmit"]);
-  return { statusToken: result.statusToken, cardId: result.cardId };
+  let result: Awaited<ReturnType<typeof submitNew | typeof submitAmendment>>;
+  try { result = draft.mode === "amendment" ? await submitAmendment(draft, data, location, settings, state.hash) : await submitNew(draft, data, location, settings, state.hash); }
+  catch (error) {
+    // Eine gleichzeitige Einreichung desselben Entwurfs war schneller: gleicher Antrag, gleicher Status-Link.
+    const parallel = await submittedApplication(token);
+    if (parallel) return parallel;
+    throw error;
+  }
+  const { cardId, statusToken, versionId, resubmitted } = result;
+  await afterCommit(async () => {
+    await followUp(() => removeDraftStudentCard(draft));
+    if (resubmitted) await followUp(() => applyTriggerAssignments(cardId, ["resubmit"]));
+    await followUp(() => processApplicationPdf(versionId));
+  });
+  return { statusToken, cardId };
 }
 
 async function submitNew(draft: ApplicationDraft, data: DraftData, location: PortalLocation, settings: { declarationText: string; declarationVersion: number }, hash: string) {
@@ -199,6 +225,8 @@ async function submitNew(draft: ApplicationDraft, data: DraftData, location: Por
             if (!old) throw new SubmissionError("Der ursprüngliche Antrag ist nicht mehr verfügbar.");
             if (old.lockedAt) throw new SubmissionError("Dein ursprünglicher Antrag wurde inzwischen entschieden und kann nicht mehr zurückgezogen werden. Bitte wende dich an das Gremium. Dein Entwurf bleibt erhalten.");
             if (old.withdrawnAt) throw new SubmissionError("Dein ursprünglicher Antrag wurde bereits zurückgezogen. Dein Entwurf bleibt erhalten.");
+            const [oldBoard] = await tx.select({ closedAt: boards.closedAt }).from(boards).where(eq(boards.id, old.boardId));
+            if (oldBoard?.closedAt) throw new SubmissionError("Das Haushaltsjahr deines ursprünglichen Antrags ist abgeschlossen; er kann nicht mehr zurückgezogen werden. Bitte wende dich an das Gremium. Dein Entwurf bleibt erhalten.");
             replaced = old;
           }
           const routing = await lockedRoutingTx(tx, location);
@@ -207,12 +235,12 @@ async function submitNew(draft: ApplicationDraft, data: DraftData, location: Por
             await withdrawCardTx(tx, replaced, { reason: `Ersetzt durch Antrag ${number ?? `#${cardId}`}`, source: "replacement" });
             await tx.insert(applicationReplacements).values({ oldCardId: replaced.id, newCardId: cardId });
           }
-          await tx.delete(applicationDrafts).where(eq(applicationDrafts.id, draft.id));
+          await closeDraftTx(tx, draft.id, cardId);
           return { versionId, replacedCardId: replaced?.id ?? null };
         });
         return { statusToken, cardId, versionId: outcome.versionId, replacedCardId: outcome.replacedCardId, resubmitted: false };
       } catch (error) {
-        if (isTokenConflict(error) && attempt < 3) continue;
+        if ((isTokenConflict(error) || isDeadlock(error)) && attempt < 3) continue;
         throw error;
       }
     }
@@ -238,9 +266,12 @@ async function submitAmendment(draft: ApplicationDraft, data: DraftData, locatio
       const [fresh] = await tx.select({ id: applicationDrafts.id }).from(applicationDrafts).where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, draft.revision))).for("update");
       if (!fresh) throw new SubmissionError("Dieser Entwurf wurde inzwischen geändert oder bereits eingereicht.");
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${0x41504c}, ${cardId})`);
+      // Erst das Board, dann die Karte sperren, wie überall sonst.
+      const [identity] = await tx.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
+      const [board] = identity ? await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, identity.boardId))).for("share") : [];
       const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
-      if (!card) throw new SubmissionError("Der Antrag ist nicht mehr verfügbar.");
-      const [board] = await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, card.boardId))).for("share");
+      if (!card || !board) throw new SubmissionError("Der Antrag ist nicht mehr verfügbar.");
+      if (card.boardId !== board.id) throw new SubmissionError("Dein Antrag wird gerade bearbeitet. Bitte lade die Seite neu und versuche es erneut.");
       const gate = await amendmentGateTx(tx, card, board);
       if (!gate.allowed) throw new SubmissionError(gate.reason);
       if (location.boardId !== card.boardId) throw new SubmissionError("Eine neue Fassung bleibt beim bisherigen Gremium. Bitte wähle einen Standort dieses Gremiums.");
@@ -268,7 +299,7 @@ async function submitAmendment(draft: ApplicationDraft, data: DraftData, locatio
           details: { source: "portal", originalFilename: prepared.studentCard.filename, ...(before ? { before: { ...before, trashEntryId } } : {}) } });
       }
       await tx.insert(cardActivity).values({ cardId, userId: null, type: "amendment", detail: `Neue Fassung ${current.version + 1} über den Status-Link eingereicht` });
-      await tx.delete(applicationDrafts).where(eq(applicationDrafts.id, draft.id));
+      await closeDraftTx(tx, draft.id, cardId);
       return { versionId, statusToken: card.token, resubmitted: inResubmit };
     });
     return { ...outcome, cardId, replacedCardId: null as number | null };
@@ -281,6 +312,7 @@ async function submitAmendment(draft: ApplicationDraft, data: DraftData, locatio
 /** Darf für diese Karte eine neue Fassung eingereicht werden? */
 export async function amendmentGateTx(tx: Pick<typeof db, "select">, card: Pick<Card, "id" | "boardId" | "statusId" | "lockedAt" | "withdrawnAt" | "deletedAt">, board: Board | undefined): Promise<{ allowed: true } | { allowed: false; reason: string }> {
   if (!board || !board.isApplicationBoard) return { allowed: false, reason: "Für diesen Antrag ist keine Änderung möglich." };
+  if (board.closedAt) return { allowed: false, reason: "Das Haushaltsjahr deines Antrags ist abgeschlossen. Änderungen sind nicht mehr möglich." };
   if (card.lockedAt) return { allowed: false, reason: "Über deinen Antrag wurde bereits entschieden. Änderungen sind nicht mehr möglich." };
   if (card.withdrawnAt) return { allowed: false, reason: "Dein Antrag wurde zurückgezogen." };
   const statuses = await loadRoleStatuses(board.id, tx);

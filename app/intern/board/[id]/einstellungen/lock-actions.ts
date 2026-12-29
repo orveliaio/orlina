@@ -37,7 +37,7 @@ export async function saveLockColumnsAction(boardId: number, _previous: {
         if ([...ids, ...amendments, ...(receipts ? receiptSources : []), ...[completed, expired, rejected, withdrawn, resubmit, receipts ? receiptTo : null].filter((id): id is number => id != null)].some(id => !statuses.some(s => s.id === id)))
             return { error: "Bitte nur Spalten dieses Boards auswählen." };
         const proposed = statuses.map(status => ({ ...status, isLockColumn: ids.includes(status.id), allowsAmendment: amendments.includes(status.id), isReceiptTrigger: sources.includes(status.id) }));
-        const issues = applicationRoleIssues({ ...fresh, completedStatusId: completed, expiredStatusId: expired, rejectedStatusId: rejected, withdrawnStatusId: withdrawn, resubmitStatusId: resubmit, receiptToStatusId: target }, proposed);
+        const issues = applicationRoleIssues({ ...fresh, completedStatusId: completed, expiredStatusId: expired, rejectedStatusId: rejected, withdrawnStatusId: withdrawn, resubmitStatusId: resubmit, receiptToStatusId: target }, proposed, { settings: true });
         if (issues.length) return { error: issues.join(" ") };
         await tx.update(boardStatuses).set({ isLockColumn: false, allowsAmendment: false, isReceiptTrigger: false }).where(eq(boardStatuses.boardId, boardId));
         if (sources.length)

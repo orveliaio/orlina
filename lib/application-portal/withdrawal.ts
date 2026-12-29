@@ -41,6 +41,15 @@ export async function withdrawCardTx(tx: Tx, card: Card, input: { reason: string
   return { topics: topics.length };
 }
 
+/**
+ * Der Rückzug sperrt erst die Karte und dann die Sitzung, die Sitzungsplanung umgekehrt.
+ * PostgreSQL bricht dabei eine der beiden Transaktionen ab; ein neuer Versuch genügt.
+ */
+export function isDeadlock(error: unknown): boolean {
+  const err = error as { code?: string; cause?: { code?: string } } | null;
+  return (err?.code ?? err?.cause?.code) === "40P01";
+}
+
 export type WithdrawalGate = { allowed: true } | { allowed: false; reason: string };
 
 /** Darf über den Status-Link zurückgezogen werden? */
@@ -49,6 +58,7 @@ export async function withdrawalGate(card: Pick<Card, "boardId" | "lockedAt" | "
   if (card.lockedAt) return { allowed: false, reason: "Über deinen Antrag wurde bereits entschieden. Ein Rückzug ist nicht mehr möglich." };
   const [board] = await db.select().from(boards).where(and(activeRows.boards, eq(boards.id, card.boardId)));
   if (!board?.isApplicationBoard) return { allowed: false, reason: "Für diesen Antrag ist kein Rückzug über den Status-Link möglich." };
+  if (board.closedAt) return { allowed: false, reason: "Das Haushaltsjahr deines Antrags ist abgeschlossen. Ein Rückzug ist nicht mehr möglich." };
   if ((await boardRoleIssues(board)).length) return { allowed: false, reason: "Ein Rückzug ist für diesen Antrag derzeit nicht möglich. Bitte wende dich an das Gremium." };
   return { allowed: true };
 }
@@ -68,9 +78,15 @@ export async function withdrawApplication(statusToken: string, input: { reason: 
   if (!portalVersion) throw new WithdrawalError("Für diesen Antrag ist kein Rückzug über den Status-Link möglich.");
   const gate = await withdrawalGate(preview);
   if (!gate.allowed) throw new WithdrawalError(gate.reason);
-  await db.transaction(async (tx) => {
-    const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
-    if (!card) throw new WithdrawalError("Antrag nicht gefunden.");
-    await withdrawCardTx(tx, card, { reason, source: "applicant" });
-  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.transaction(async (tx) => {
+        const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
+        if (!card) throw new WithdrawalError("Antrag nicht gefunden.");
+        await withdrawCardTx(tx, card, { reason, source: "applicant" });
+      });
+    } catch (error) {
+      if (!isDeadlock(error) || attempt >= 3) throw error;
+    }
+  }
 }

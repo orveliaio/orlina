@@ -8,6 +8,7 @@ import { and, asc, count, desc, eq, inArray, isNull, or, sql, type SQL } from "d
 import { db } from "@/lib/db";
 import { resolutionRegisters, resolutions } from "@/lib/db/schema";
 import { todayInBerlin } from "@/lib/dates";
+import { sanitizeSingleLine } from "@/lib/text";
 
 export const RESOLUTION_PAGE_SIZE = 25;
 
@@ -69,7 +70,7 @@ export function parseResolutionFilters(params: Params, available: number[]): Res
   const visibility: VisibilityFilter = visibilityValue === "public" || visibilityValue === "internal" ? visibilityValue : "all";
   const chosen = all(params.r).map(Number).filter((id) => available.includes(id));
   const registerIds = first(params.rf) === "1" || chosen.length ? [...new Set(chosen)] : null;
-  return { q: first(params.q).trim().slice(0, 200), registerIds: registerIds && registerIds.length === available.length ? null : registerIds, status, sort, year, page, visibility };
+  return { q: sanitizeSingleLine(first(params.q)).slice(0, 200), registerIds: registerIds && registerIds.length === available.length ? null : registerIds, status, sort, year, page, visibility };
 }
 
 /** Gültigkeit eines Beschlusses zum heutigen Tag (Europe/Berlin), anhand der eingetragenen Daten. */

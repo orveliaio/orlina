@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { cards } from "@/lib/db/schema";
 import { publicBaseUrl } from "@/lib/public-api";
 import { buildConfirmationPdf } from "@/lib/pdf";
+import { isTokenShape } from "@/lib/ids";
 import { resolveApplicationCardId } from "@/lib/public-status";
 import { dbErrorWithoutParams } from "@/lib/db-errors";
 import { allowFormRequest } from "@/lib/rate-limit";
@@ -27,6 +28,7 @@ export async function GET(
     });
   }
   const { token } = await params;
+  if (!isTokenShape(token)) return new Response("Not found", { status: 404 });
   let antrag: typeof cards.$inferSelect | undefined;
   try {
     [antrag] = await db

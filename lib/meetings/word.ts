@@ -18,6 +18,7 @@ import {buildWordFromTemplate,inspectWordTemplate,validateWordConfiguration,type
 import type {MeetingWordConfiguration} from "./word-template-types";
 
 function checkRevision(value:number){if(!Number.isSafeInteger(value)||value<0)throw new MeetingError("Bitte die Vorlageneinstellungen neu laden.");}
+async function readTemplate(path:string){try{return await readFile(absPath(path));}catch{throw new MeetingError("Die Wordvorlage ist nicht lesbar. Bitte erneut hochladen.");}}
 export async function wordTemplateSettings(user:User,areaId:number){
   const area=await requireArea(user,areaId,"settings");
   if(!area.wordTemplatePath)return null;
@@ -45,7 +46,8 @@ export async function uploadWordTemplate(user:User,areaId:number,file:File,revis
 export async function saveWordConfiguration(user:User,areaId:number,configuration:MeetingWordConfiguration,revision:number){
   const area=await requireArea(user,areaId,"settings");checkRevision(revision);
   if(!area.wordTemplatePath)throw new MeetingError("Bitte zuerst eine Wordvorlage hochladen.");
-  try{validateWordConfiguration(await readFile(absPath(area.wordTemplatePath)),configuration);}catch(error){throw new MeetingError(error instanceof Error?error.message:"Ungültige Vorlageneinstellungen.");}
+  const template=await readTemplate(area.wordTemplatePath);
+  try{validateWordConfiguration(template,configuration);}catch(error){throw new MeetingError(error instanceof Error?error.message:"Ungültige Vorlageneinstellungen.");}
   await db.transaction(async tx=>{
     const current=await lockAreaSettings(tx,user,areaId);
     if(!current||current.wordTemplateRevision!==revision||current.wordTemplatePath!==area.wordTemplatePath)throw new MeetingError("Die Vorlage wurde zwischenzeitlich geändert. Bitte neu laden.");
@@ -69,7 +71,7 @@ export async function removeWordTemplate(user:User,areaId:number,revision:number
 export async function buildMeetingAgendaWord(user:User,id:number):Promise<Buffer>{
   const meeting=await requireMeeting(user,id,"manage"),area=await requireArea(user,meeting.areaId,"manage");
   if(!area.wordTemplatePath||!area.wordConfiguration)throw new MeetingError("Für diesen Sitzungsbereich ist keine Wordvorlage hinterlegt.");
-  const template=await readFile(absPath(area.wordTemplatePath));
+  const template=await readTemplate(area.wordTemplatePath);
   const topics=agendaTopics(await visibleTopics(user,id),meeting),items:WordExportTopic[]=[];
   for(const topic of topics){
     const status=[topic.state!=="scheduled"?topicStates[topic.state]:"",topic.transferred?"Weitergegeben":"",topic.confidential?"Vertraulich":""].filter(Boolean).join(" · ");

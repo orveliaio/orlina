@@ -20,7 +20,8 @@ export async function linkFinanceCashbookAction(id: number, _previous: State, da
       const { book, permission } = await requireCashbook(user, bookId);
       if (permission === "office") throw new Error("Zum Verknüpfen ist mindestens Lesezugriff erforderlich.");
       const [owner] = await db.select().from(users).where(eq(users.id, fb.ownerId));
-      if (!owner || !["manage", "read", "write"].includes(await cashbookPermission(owner, book) ?? "")) throw new Error("Der Eigentümer der Finanzübersicht benötigt Lesezugriff auf das Kassenbuch.");
+      // Übersichten eines Haushaltsjahres gehören dem System und lesen alle Quellen (lib/cashbook/finance.ts).
+      if (!owner || !owner.isSystem && !["manage", "read", "write"].includes(await cashbookPermission(owner, book) ?? "")) throw new Error("Der Eigentümer der Finanzübersicht benötigt Lesezugriff auf das Kassenbuch.");
       for (const source of sources) {
         const [board] = await db.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, source.boardId)));
         if (!board?.isApplicationBoard) throw new Error("Bitte ausschließlich Antragsboards als Quellen verwenden.");

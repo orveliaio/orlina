@@ -3,13 +3,15 @@
 
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { useState, type ReactNode } from "react";
+import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, LayoutDashboard, SlidersHorizontal } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
+import { useDebouncedSave } from "@/components/useDebouncedSave";
 import { saveTaskPrefsAction } from "@/app/intern/aufgaben/actions";
 import { HOME_SECTIONS, type HomePref, type HomeSectionKey } from "@/lib/home-dashboard";
 
@@ -46,19 +48,9 @@ export function HomeDashboard({
 }) {
   const [home, setHome] = useState<HomePref>(initial);
   const [showSettings, setShowSettings] = useState(false);
-  const first = useRef(true);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const sensors = useSortSensors();
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const t = setTimeout(() => {
-      saveTaskPrefsAction({ home }).catch(() => {});
-    }, 500);
-    return () => clearTimeout(t);
-  }, [home]);
+  useDebouncedSave(home, (value) => saveTaskPrefsAction({ home: value }), 500);
 
   const available = home.order.filter(key => key in sections);
   const noneVisible = available.every(key => !home[key]);
@@ -95,7 +87,7 @@ export function HomeDashboard({
           <p className="mb-3 text-small text-secondary">
             Wähle die sichtbaren Bereiche und lege ihre Reihenfolge fest.
           </p>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
+          <DndContext id="dnd-home-sections" accessibility={SORT_ACCESSIBILITY} sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
             <SortableContext items={available} strategy={verticalListSortingStrategy}>
               <div className="space-y-2">
                 {available.map(key => {

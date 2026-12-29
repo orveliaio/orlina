@@ -9,11 +9,15 @@ import { useRouter } from "next/navigation";
 import { clsx } from "clsx";
 import { CornerDownLeft, Search } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
+import { useDialog } from "@/components/ui/use-dialog";
 import type { PaletteEntry } from "./nav-items";
 
 function normalize(value: string) {
   return value.toLocaleLowerCase("de-DE").normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
+
+/** Erst im Browser bekannt; danach gemerkt, damit der Hinweis beim Bereichswechsel nicht umspringt. */
+let onMac = false;
 
 /** Opens the single palette instance from elsewhere (mobile header). */
 export const OPEN_SEARCH_EVENT = "orlina:open-search";
@@ -27,13 +31,13 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [mac, setMac] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [mac, setMac] = useState(onMac);
+  const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
-    setMac(/Mac|iPhone|iPad/.test(navigator.platform));
+    onMac = /Mac|iPhone|iPad/.test(navigator.platform);
+    setMac(onMac);
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -53,7 +57,6 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
     if (open) {
       setQuery("");
       setActive(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
 
@@ -69,10 +72,8 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  function close() {
-    setOpen(false);
-    triggerRef.current?.focus();
-  }
+  const close = () => setOpen(false);
+  useDialog(open, panelRef, close);
 
   function go(entry: PaletteEntry | undefined) {
     if (!entry) return;
@@ -101,7 +102,6 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
   return (
     <>
       <button
-        ref={triggerRef}
         type="button"
         onClick={() => setOpen(true)}
         className="flex h-9 w-full items-center gap-3 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.06] px-[11px] text-sm text-[#9FB3D4] transition-[background-color,border-color,color] duration-fast hover:border-white/20 hover:bg-white/[0.11] hover:text-white focus-visible:shadow-focus focus-visible:outline-none"
@@ -119,6 +119,7 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
           <div className="fixed inset-0 z-modal flex items-start justify-center px-4 pt-[11vh]" role="presentation">
             <div className="absolute inset-0 animate-fade-in bg-overlay backdrop-blur-[2px]" onClick={close} aria-hidden />
             <div
+              ref={panelRef}
               role="dialog"
               aria-modal="true"
               aria-label="Schnellsuche"
@@ -128,7 +129,7 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
               <div className="flex items-center gap-3 border-b border-subtle bg-surface-hover px-4">
                 <Icon icon={Search} size={18} className="text-brand-600" />
                 <input
-                  ref={inputRef}
+                  data-dialog-focus
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
@@ -160,6 +161,8 @@ export function CommandPalette({ entries }: { entries: PaletteEntry[] }) {
                         type="button"
                         id={`command-entry-${entry.id}`}
                         role="option"
+                        // Auswahl nur über die Pfeiltasten: Enter öffnet immer den hervorgehobenen Eintrag.
+                        tabIndex={-1}
                         aria-selected={index === active}
                         data-index={index}
                         onMouseMove={() => setActive(index)}

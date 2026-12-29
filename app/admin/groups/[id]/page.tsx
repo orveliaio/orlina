@@ -5,8 +5,9 @@ import { BackLink } from "@/components/ui/BackLink";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { parseDbId } from "@/lib/ids";
 import { groups, userGroups, users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { Avatar } from "@/components/Avatar";
@@ -23,7 +24,8 @@ export default async function GroupDetailPage({
 }) {
   await requireAdmin();
   const { id } = await params;
-  const groupId = Number(id);
+  const groupId = parseDbId(id);
+  if (groupId == null) notFound();
   const [group] = await db
     .select()
     .from(groups)
@@ -46,6 +48,7 @@ export default async function GroupDetailPage({
   const allUsers = await db
     .select({ id: users.id, username: users.username })
     .from(users)
+    .where(and(eq(users.isActive, true), eq(users.isSystem, false)))
     .orderBy(users.username);
   const candidates = allUsers.filter((u) => !memberIds.has(u.id));
 
@@ -73,6 +76,7 @@ export default async function GroupDetailPage({
         >
           <Select
             name="userId"
+            ariaLabel="Mitglied hinzufügen"
             className="w-64"
             placeholder="Nutzer auswählen…"
             searchable

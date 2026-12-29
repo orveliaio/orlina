@@ -41,6 +41,21 @@ test('Word upload rejects broken archives, CRC mismatches, macros and DTDs',()=>
  assert.throws(()=>inspectWordTemplate(zip(files.map(f=>f.name==='customXml/item1.xml'?{...f,data:Buffer.from('<!DOCTYPE x [<!ENTITY ex SYSTEM "file:///etc/passwd">]><x>&ex;</x>')}:f))),/XML/);
  assert.throws(()=>inspectWordTemplate(zip([...files,{name:'../evil',data:Buffer.from('bad')}])),/ZIP/);
 });
+test('templates with very many paragraphs are read quickly up to a clear limit',()=>{
+ const filled=(count:number)=>zip(unzipOffice(wordTemplateFixture()).map(file=>file.name==='word/document.xml'?{...file,data:Buffer.from(file.data.toString('utf8').replace('<w:body>',`<w:body>${'<w:p/>'.repeat(count)}`))}:file));
+ const started=performance.now(),info=inspectWordTemplate(filled(9_000));
+ assert.ok(performance.now()-started<5_000);
+ assert.deepEqual(info.blocks.map(block=>block.index),info.blocks.map((_,index)=>index));
+ assert.match(info.blocks[0].label,/^1: Leerer Absatz/);assert.match(info.blocks[9_000].label,/^9001: Keep this letterhead/);
+ assert.throws(()=>inspectWordTemplate(filled(200_000)),/zu viele Absätze/);
+});
+test('new numbering definitions keep the order Word requires',()=>{
+ const template=zip(unzipOffice(wordTemplateFixture({numbering:true})).map(file=>file.name==='word/numbering.xml'?{...file,data:Buffer.from(file.data.toString('utf8').replace('</w:numbering>','<w:numIdMacAtCleanup w:val="1"/></w:numbering>'))}:file));
+ const numbering=xml(buildWordFromTemplate(template,inspectWordTemplate(template).configuration,content),'word/numbering.xml');
+ const order=[...numbering.matchAll(/<w:(abstractNum|num|numIdMacAtCleanup) /g)].map(match=>match[1]);
+ assert.ok(order.filter(name=>name==='num').length>1);
+ assert.deepEqual(order,[...order].sort((a,b)=>['abstractNum','num','numIdMacAtCleanup'].indexOf(a)-['abstractNum','num','numIdMacAtCleanup'].indexOf(b)));
+});
 test('provided official DOTX replaces samples while preserving section geometry and every opaque part',{skip:!process.env.ORLINA_WORD_TEMPLATE_FIXTURE},async()=>{
  const template=await readFile(process.env.ORLINA_WORD_TEMPLATE_FIXTURE!),info=inspectWordTemplate(template);
  assert.equal(info.configuration.insertion,'replace');assert.equal(info.configuration.styles.publicTopic,'TOP1');assert.equal(info.configuration.styles.nonPublicSubtopic,'NTOP2');
@@ -170,4 +185,24 @@ test('the pattern range ends at an ORLINA_AGENDA_END bookmark; other bookmark na
  const unmarked=withBookmark('Other');
  assert.equal(withBookmark('ORLINA_AGENDA_END'),unmarked-1,'the marked paragraph and everything after it are kept');
  assert.equal(withBookmark('AGENDA_END'),unmarked);
+});
+
+test('crafted blanks, placeholders and field instructions are handled in linear time',()=>{
+ const make=(insert:string)=>zip(unzipOffice(wordTemplateFixture()).map(file=>file.name==='word/document.xml'?{...file,data:Buffer.from(file.data.toString('utf8').replace('<w:body>',()=>`<w:body>${insert}`))}:file));
+ const values={...content.values,DATUM:'01.01.2027',ISO_DATUM:'2027-01-01T10:00:00.000Z'};
+ const run=(file:Buffer)=>{const info=inspectWordTemplate(file);return xml(buildWordFromTemplate(file,info.configuration,{...content,values}));};
+ const blanks=make(`<w:sdt><w:sdtPr><w:alias w:val="Datum"/><w:date w:x="1"${' '.repeat(400_000)}/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>x</w:t></w:r></w:p></w:sdtContent></w:sdt>`);
+ const instructions=make(`<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve">${' '.repeat(200_000)}</w:instrText>${'<w:instrText>x</w:instrText><w:fldChar w:fldCharType="separate"/>'.repeat(10_000)}<w:fldChar w:fldCharType="end"/></w:r></w:p>`);
+ let started=performance.now();
+ assert.match(run(blanks),/<w:date w:fullDate="2027-01-01T10:00:00\.000Z" w:x="1"/);inspectWordTemplate(instructions);
+ assert.ok(performance.now()-started<5_000);
+ started=performance.now();
+ assert.throws(()=>run(make(`<w:p>${'<w:r><w:t>{{ORT}}</w:t></w:r>'.repeat(8_000)}</w:p>`)),/zu viele Platzhalter/);
+ assert.ok(performance.now()-started<5_000);
+});
+test('placeholders split over several runs keep the surrounding text of each run',()=>{
+ const run=(text:string)=>`<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+ const file=zip(unzipOffice(wordTemplateFixture()).map(entry=>entry.name==='word/document.xml'?{...entry,data:Buffer.from(entry.data.toString('utf8').replace('<w:body>',()=>`<w:body><w:p>${run('am {{DA')}${run('TUM')}${run('}} in {{ORT}}{{ORT')}${run('}}, {{BEGINN}} Uhr')}${run(' Ende')}</w:p>`))}:entry));
+ const info=inspectWordTemplate(file),document=xml(buildWordFromTemplate(file,info.configuration,{...content,values:{ORT:'Raum',DATUM:'01.01.2027',BEGINN:'10:00'}}));
+ assert.deepEqual([...document.matchAll(/<w:t xml:space="preserve">([^<]*)<\/w:t>/g)].slice(0,5).map(match=>match[1]),['am 01.01.2027','',' in RaumRaum',', 10:00 Uhr',' Ende']);
 });

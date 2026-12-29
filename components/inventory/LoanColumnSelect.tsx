@@ -3,45 +3,60 @@
 
 "use client";
 
-import { useState } from "react";
+import { startTransition, useState } from "react";
 import { useRouter } from "next/navigation";
+import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
-import { setCardStatusAction } from "@/app/intern/card/[id]/actions";
+import { setLoanColumnAction } from "@/app/intern/inventar/item/[itemId]/actions";
 
 /**
  * Spalte (Status) der verknüpften Kanban-Karte eines Leihvorgangs direkt per
  * Auswahl ändern — analog zum StatusSelect auf normalen Boards, nur dass hier
  * nach dem Speichern die Leihansicht neu geladen wird (Stufen-Badge/„Aktuelle
  * Spalte" leiten sich daraus ab). Der Spaltenwechsel triggert serverseitig den
- * Leih-Sync (ausgeliehen/zurückgegeben) über setCardStatusAction.
+ * Leih-Sync (ausgeliehen/zurückgegeben).
  */
 export function LoanColumnSelect({
-  cardId,
+  loanId,
   columns,
   current,
 }: {
-  cardId: number;
+  loanId: number;
   columns: { id: number; name: string }[];
   current: number;
 }) {
   const router = useRouter();
-  const [saving, setSaving] = useState(false);
+  // Gewählte Spalte nur bis zum neu geladenen Stand; sonst gilt immer der Serverstand.
+  const [saving, setSaving] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
   return (
-    <div className="flex items-center gap-2">
-      <Select
-        className="w-full sm:w-56"
-        defaultValue={String(current)}
-        disabled={saving}
-        options={columns.map((c) => ({ value: String(c.id), label: c.name }))}
-        onChange={async (v) => {
-          if (Number(v) === current) return;
-          setSaving(true);
-          await setCardStatusAction(cardId, Number(v));
-          router.refresh();
-          setSaving(false);
-        }}
-      />
-      {saving && <span className="text-xs text-muted">…</span>}
+    <div>
+      <div className="flex items-center gap-2">
+        <Select
+          ariaLabel="Status des Leihvorgangs"
+          className="w-full sm:w-56"
+          value={String(saving ?? current)}
+          disabled={saving != null}
+          options={columns.map((c) => ({ value: String(c.id), label: c.name }))}
+          onChange={async (v) => {
+            if (Number(v) === current) return;
+            setSaving(Number(v));
+            setError(null);
+            const result = await callAction(() => setLoanColumnAction(loanId, Number(v)));
+            if (result.error) {
+              setError(result.error);
+              setSaving(null);
+            } else {
+              startTransition(() => {
+                router.refresh();
+                setSaving(null);
+              });
+            }
+          }}
+        />
+        {saving != null && <span className="text-xs text-muted">…</span>}
+      </div>
+      {error && <p role="alert" className="mt-1 max-w-md text-xs text-danger-700">{error}</p>}
     </div>
   );
 }

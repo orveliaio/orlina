@@ -6,7 +6,7 @@ import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import {
@@ -32,9 +32,10 @@ import {
   logActivity,
 } from "@/lib/activity";
 import { setCardAssignees } from "@/lib/assignees";
-import { maybeArchive } from "@/lib/archive";
+import { archiveAfterCommit } from "@/lib/archive";
+import { CardMoveError, columnCards, lockColumnOrder, lockOpenBoard, writeColumnOrder } from "@/lib/card-move";
 import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
-import { syncLoanFromCard } from "@/lib/inventory-loans";
+import { LoanCapacityError, loanActivationError, syncLoanFromCard } from "@/lib/inventory-loans";
 import { assignCardNumber } from "@/lib/numbering";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
@@ -271,23 +272,11 @@ async function repositionCard(
   cardId: number,
   index?: number,
 ): Promise<void> {
-  const inCol = await tx
-    .select({ id: cards.id })
-    .from(cards)
-    .where(
-      trashAnd(activeRows.cards, and(
-        eq(cards.boardId, boardId),
-        eq(cards.statusId, statusId),
-        isNull(cards.archivedAt), // archivierte Karten nicht mit-renummerieren (wie moveCardAction)
-      )),
-    )
-    .orderBy(asc(cards.position), asc(cards.id));
-  const ids = inCol.map((r) => r.id).filter((id) => id !== cardId);
+  const current = await columnCards(tx, boardId, statusId);
+  const ids = current.map((r) => r.id).filter((id) => id !== cardId);
   const idx = index == null ? ids.length : Math.max(0, Math.min(index, ids.length));
   ids.splice(idx, 0, cardId);
-  for (let i = 0; i < ids.length; i++) {
-    await tx.update(cards).set({ position: i }).where(eq(cards.id, ids[i]));
-  }
+  await writeColumnOrder(tx, current, ids);
 }
 
 async function freshCard(cardId: number): Promise<Card> {
@@ -351,16 +340,17 @@ export async function createCardViaApi(
     statusId = first.id;
   }
 
-  const [maxRow] = await db
-    .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
-    .from(cards)
-    .where(trashAnd(activeRows.cards, and(eq(cards.boardId, board.id), eq(cards.statusId, statusId))));
-  const position = (maxRow?.m ?? -1) + 1;
-
   let newId: number | undefined;
   for (let attempt = 0; ; attempt++) {
     try {
       newId = await db.transaction(async (tx) => {
+        // Wie beim Verschieben: Spaltenordnung und offenes Board sperren, bevor eine Kartenzeile gehalten wird.
+        await lockColumnOrder(tx, board.id);
+        await lockOpenBoard(tx, board);
+        const [maxRow] = await tx
+          .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
+          .from(cards)
+          .where(trashAnd(activeRows.cards, and(eq(cards.boardId, board.id), eq(cards.statusId, statusId))));
         const [c] = await tx
           .insert(cards)
           .values({
@@ -372,7 +362,7 @@ export async function createCardViaApi(
             token: generateToken(),
             creatorUserId: v.creatorUserId ?? user.id,
             accountId: "accountId" in v ? v.accountId : board.defaultAccountId ?? null,
-            position,
+            position: (maxRow?.m ?? -1) + 1,
             doneSince: doneSinceForStatus(effectiveDoneStatusId(board), statusId, null),
           })
           .returning();
@@ -396,7 +386,8 @@ export async function createCardViaApi(
       });
       break;
     } catch (e) {
-    if (e instanceof BudgetValidationError) return fail(400, e.message);
+      if (e instanceof BudgetValidationError) return fail(400, e.message);
+      if (e instanceof CardMoveError) return fail(409, e.message);
       if (isTokenConflict(e) && attempt < 5) continue;
       throw e;
     }
@@ -406,7 +397,7 @@ export async function createCardViaApi(
   // Antragsnummer vergeben (falls Board-Nummerierung aktiv).
   await assignCardNumber(board.id, newId!);
   // Archive published trigger statuses; unconfirmed lock columns wait.
-  await maybeArchive(newId!);
+  await archiveAfterCommit(newId!);
   return { ok: true, value: await freshCard(newId!) };
 }
 
@@ -438,57 +429,57 @@ export async function updateCardViaApi(
   const { value: builtCols, assigneeUserIds } = built.value;
   const update: CardColumns = { ...builtCols };
 
-  // Statuswechsel erkennen (für Aktivität/Trigger).
-  let moveTo: { id: number; name: string } | null = null;
-  let oldStatusName = "?";
-  if (update.statusId != null && update.statusId !== card.statusId) {
-    const finalError = await bookedFinalStatusError(card.id, board, update.statusId);
+  // Zielspalte (bereits gegen das Board validiert). Ob es ein Wechsel ist,
+  // entscheidet erst die gesperrte Zeile in der Transaktion.
+  const requestedStatusId = update.statusId ?? null;
+  delete update.statusId;
+  const [target] = requestedStatusId == null ? [] : await db
+    .select({ id: boardStatuses.id, name: boardStatuses.name })
+    .from(boardStatuses)
+    .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, requestedStatusId)))
+    .limit(1);
+  if (requestedStatusId != null && !target) return fail(400, `statusId ${requestedStatusId} gehört nicht zu diesem Board.`);
+  if (target && target.id !== card.statusId) {
+    const finalError = await bookedFinalStatusError(card.id, board, target.id);
     if (finalError) return fail(409, finalError);
-    const newStatusId = update.statusId; // bereits gegen das Board validiert
-    const [target] = await db
-      .select({ id: boardStatuses.id, name: boardStatuses.name })
-      .from(boardStatuses)
-      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, newStatusId)))
-      .limit(1);
-    moveTo = target ?? null;
-    const [old] = await db
-      .select({ name: boardStatuses.name })
-      .from(boardStatuses)
-      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, card.statusId)))
-      .limit(1);
-    oldStatusName = old?.name ?? "?";
-    if (!card.lockedAt) update.resubmittedAt = null; // Statuswechsel hebt „Nachgereicht" auf
-    // newStatusId statt target.id: target kann (TOCTOU – Spalte zwischenzeitlich
-    // gelöscht) undefined sein; newStatusId ist garantiert gesetzt.
-    update.doneSince = doneSinceForStatus(
-      effectiveDoneStatusId(board),
-      newStatusId,
-      card.doneSince,
-    );
-  } else {
-    // Gleicher Status: statusId nicht erneut schreiben.
-    delete update.statusId;
   }
 
-  const wantsReposition = moveTo != null || "position" in input;
-  const targetStatusId = moveTo?.id ?? card.statusId;
-
-  if (Object.keys(update).length === 0 && !wantsReposition && !input.budgetPositions && assigneeUserIds === undefined) {
+  const mayReposition = "position" in input || (target != null && target.id !== card.statusId);
+  if (Object.keys(update).length === 0 && !mayReposition && !input.budgetPositions && assigneeUserIds === undefined) {
     return { ok: true, value: card }; // nichts zu tun
   }
 
   update.updatedAt = new Date();
   const visible = input.budgetPositions ? await getVisibleFieldKeys(board.id) : null;
+  let moved = false;
   try { await db.transaction(async (tx) => {
+    // Reihenfolge wie beim Verschieben im Board: erst die Spaltenordnung, dann die Karte.
+    if (target || "position" in input) {
+      await lockColumnOrder(tx, board.id);
+      await lockOpenBoard(tx, board);
+    }
+    const shortage = target && board.inventoryBoardId != null ? await loanActivationError(tx, card.id, target.id) : null;
     const fresh = await guardBudgetCardUpdate(tx, card.id, update);
+    // Übertrag ins Folgejahr während der Anfrage: Spalten und Felder gehörten sonst zum bisherigen Board.
+    if (fresh.boardId !== board.id) throw new CardMoveError("Die Karte wurde inzwischen auf ein anderes Board übertragen. Bitte neu laden.");
     if (fresh.lockedAt && Object.keys(input).some(key => !["statusId", "position"].includes(key))) throw new CardFrozenError();
     if (!fullWrite && (!(await canMoveBoardCard(user, board, fresh, input.statusId!, tx)) || fresh.statusId !== card.statusId)) throw new OfficeMoveDenied();
     if (input.budgetPositions) await writeBudgetPositions(tx, fresh, input.budgetPositions, input.budgetRevision!, visible!);
-    if (Object.keys(update).length > 0) {
-      await tx.update(cards).set(update).where(eq(cards.id, card.id));
+    moved = target != null && target.id !== fresh.statusId;
+    if (moved) {
+      if (shortage) throw new LoanCapacityError(shortage);
+      const [source] = await tx.select({ name: boardStatuses.name }).from(boardStatuses).where(eq(boardStatuses.id, fresh.statusId));
+      Object.assign(update, {
+        statusId: target.id,
+        doneSince: doneSinceForStatus(effectiveDoneStatusId(board), target.id, fresh.doneSince),
+        // Statuswechsel hebt „Nachgereicht" auf und holt weggeräumte Karten zurück.
+        ...(fresh.lockedAt ? {} : { resubmittedAt: null, archivedAt: null }),
+      });
+      await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "status", detail: `${source?.name ?? "?"} → ${target.name}` });
     }
-    if (wantsReposition) {
-      await repositionCard(tx, board.id, targetStatusId, card.id, input.position);
+    await tx.update(cards).set(update).where(eq(cards.id, card.id));
+    if (moved || "position" in input) {
+      await repositionCard(tx, board.id, moved ? target.id : fresh.statusId, card.id, input.position);
     }
     if (assigneeUserIds !== undefined) {
       const { added, removed } = await setCardAssignees(card.id, assigneeUserIds, tx);
@@ -497,26 +488,20 @@ export async function updateCardViaApi(
       if (detail) await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "assignee", detail });
     }
   }); } catch (e) {
-    if (e instanceof CardFrozenError) return fail(409, e.message);
+    if (e instanceof CardFrozenError || e instanceof LoanCapacityError || e instanceof CardMoveError) return fail(409, e.message);
     if (e instanceof OfficeMoveDenied) return fail(403, "Dieser Statuswechsel ist nicht mehr erlaubt. Bitte neu laden.");
     if (e instanceof BudgetValidationError) return fail(400, e.message);
     throw e;
   }
 
-  if (moveTo) {
-    await logActivity(
-      card.id,
-      user.id,
-      "status",
-      `${oldStatusName} → ${moveTo.name}`,
-    );
+  if (moved) {
     // Explicit assignments are committed with the move and take precedence.
-    if (assigneeUserIds === undefined) await applyStatusTriggerAssignments(card.id, moveTo.id);
+    if (assigneeUserIds === undefined) await applyStatusTriggerAssignments(card.id, target.id);
     // Nur auf System-/Leihboards den verknüpften Vorgang ableiten.
     if (board.inventoryBoardId != null) {
-      await syncLoanFromCard(card.id, moveTo.id);
+      await syncLoanFromCard(card.id, target.id);
     }
-    await maybeArchive(card.id);
+    await archiveAfterCommit(card.id);
   }
   if ("deadline" in update && (update.deadline ?? null) !== (card.deadline ?? null)) {
     await logActivity(

@@ -40,6 +40,7 @@ export default async function FinanceBoardPage({
   const columnsFor = (view:string) => exportColumns(buildFinanceTable(view,financeData));
   const {
     accountModel,
+    cashbookUnreadable,
     accountNames,
     expenseAccountNames,
     expenseAccountsOverridden,
@@ -180,9 +181,14 @@ export default async function FinanceBoardPage({
         </>}
       />
 
+      {!accountModel && cashbookUnreadable && (
+        <p className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
+          Das verknüpfte Kassenbuch liegt im Papierkorb oder der Eigentümer dieser Finanzübersicht hat keinen Lesezugriff mehr darauf. Buchungen werden deshalb nicht berücksichtigt.
+        </p>
+      )}
       {accountModel && !accountModel.cashbook && (
         <p className="rounded-lg border border-subtle bg-neutral-50 px-4 py-3 text-sm text-secondary">
-          {accountModel.cashbookUnreadable
+          {cashbookUnreadable
             ? "Der Eigentümer dieser Finanzübersicht hat keinen Lesezugriff auf das Kassenbuch dieses Kontos und Jahres. Buchungen werden deshalb nicht berücksichtigt."
             : `Für dieses Konto gibt es noch kein Kassenbuch ${accountModel.year}. Live-Ausgaben zeigen bis dahin nur die eingeplanten Beträge offener Anträge.`}
         </p>

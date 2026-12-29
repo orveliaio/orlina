@@ -13,11 +13,8 @@ import { OverviewExport } from "@/components/inventory/OverviewExport";
 import { OverviewTable } from "@/components/inventory/OverviewTable";
 import { formatEuro } from "@/components/inventory/table";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { SubmitButton } from "@/components/SubmitButton";
-import {
-  setOverviewMinPriceAction,
-  setBoardOverviewConfirmedAction,
-} from "./actions";
+import { OverviewMinPriceForm } from "@/components/admin/OverviewMinPriceForm";
+import { setBoardOverviewConfirmedAction } from "./actions";
 
 export const metadata = { title: "Inventar-Gesamtübersicht — Orlina" };
 
@@ -61,24 +58,7 @@ export default async function InventoryOverviewPage() {
 
       {/* Einstellungen */}
       <div className="card space-y-4 p-5">
-        <form
-          action={setOverviewMinPriceAction}
-          className="flex flex-wrap items-end gap-2"
-        >
-          <div>
-            <label htmlFor="minPrice" className="label">
-              Mindestpreis (€)
-            </label>
-            <input
-              id="minPrice"
-              name="minPrice"
-              inputMode="decimal"
-              className="input w-40"
-              defaultValue={(overview.minPrice / 100).toFixed(2).replace(".", ",")}
-            />
-          </div>
-          <SubmitButton className="btn-primary">Übernehmen</SubmitButton>
-        </form>
+        <OverviewMinPriceForm minPrice={overview.minPrice} />
 
         <div>
           <p className="label">Einbezogene Inventare</p>

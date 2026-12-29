@@ -3,6 +3,7 @@
 import {getCurrentUser,resolveSessionUser} from "@/lib/auth";
 import {getSession} from "@/lib/auth/session";
 import {appChangeSSE} from "@/lib/sse";
+export { HEAD } from "@/lib/sse";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
 export async function GET(request:Request){

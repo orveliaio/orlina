@@ -24,6 +24,7 @@ import type { Board, Card } from "@/lib/db/schema";
 import { serializeApiCardDetail } from "@/lib/api-card-response";
 import { TrashError } from "@/lib/trash-error";
 import { CardFrozenError } from "@/lib/card-freeze";
+import { withBodyCors } from "@/lib/cors";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -60,7 +61,7 @@ export async function GET(
   return detail ? NextResponse.json(detail) : apiError(404, "Karte nicht gefunden.");
 }
 
-export async function PATCH(
+export const PATCH = withBodyCors(async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -97,9 +98,9 @@ export async function PATCH(
   const visible = await getVisibleFieldKeys(r.board.id);
   const detail = await serializeApiCardDetail(result.value.id, visible);
   return detail ? NextResponse.json(detail) : apiError(404, "Karte nicht gefunden.");
-}
+});
 
-export async function DELETE(
+export const DELETE = withBodyCors(async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -125,4 +126,4 @@ export async function DELETE(
     throw error;
   }
   return NextResponse.json({ ok: true });
-}
+});

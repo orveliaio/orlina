@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { FileInput } from "@/components/FileInput";
@@ -77,19 +77,10 @@ function AttachmentKindSection({
   hasCert: boolean;
   canEdit: boolean;
 }) {
-  const [state, action] = useActionState(
+  const [state, action, , formRef] = useFormAction(
     uploadInventoryAttachmentAction,
     {} as AttachmentState,
   );
-  const formRef = useRef<HTMLFormElement>(null);
-  const [resetKey, setResetKey] = useState(0);
-
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
-    }
-  }, [state.ok]);
 
   const accept = kind === "receipt" ? ".pdf,.png,.jpg,.jpeg" : ".pdf";
 
@@ -132,7 +123,7 @@ function AttachmentKindSection({
       >
         <input type="hidden" name="itemId" value={itemId} />
         <input type="hidden" name="kind" value={kind} />
-        <FileInput key={resetKey} name="file" accept={accept} required />
+        <FileInput name="file" accept={accept} required />
         <SubmitButton className="btn-secondary shrink-0">
           Hochladen
         </SubmitButton>

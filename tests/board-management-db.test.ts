@@ -40,7 +40,7 @@ test("limited board managers need live write access, can change only delegated s
   const [owner, writer, groupWriter, reader, outsider, coowner, admin] = people;
   const [board, normal] = await db.insert(s.boards).values([{ name: "Application", ownerId: owner.id, isApplicationBoard: true }, { name: "Normal", ownerId: owner.id }]).returning();
   const [status] = await db.insert(s.boardStatuses).values({ boardId: board.id, name: "Incoming" }).returning();
-  const [rejectedColumn, withdrawnColumn, expiredColumn] = await db.insert(s.boardStatuses).values([{ boardId: board.id, name: "Rejected", position: 1 }, { boardId: board.id, name: "Withdrawn", position: 2 }, { boardId: board.id, name: "Expired", position: 3 }]).returning();
+  const [rejectedColumn, withdrawnColumn, expiredColumn, openColumn] = await db.insert(s.boardStatuses).values([{ boardId: board.id, name: "Rejected", position: 1 }, { boardId: board.id, name: "Withdrawn", position: 2 }, { boardId: board.id, name: "Expired", position: 3 }, { boardId: board.id, name: "Open", position: 4 }]).returning();
   const [group] = await db.insert(s.groups).values({ name: `manager-group-${randomUUID()}` }).returning();
   const [finance] = await db.insert(s.financeBoards).values({ ownerId: owner.id, name: "Manager test" }).returning();
   const [cashbook] = await db.insert(s.cashbooks).values({ ownerId: owner.id, name: "Manager test", config: defaultCashbookConfig }).returning();
@@ -86,9 +86,11 @@ test("limited board managers need live write access, can change only delegated s
     locks.append("receiptStatusId", String(status.id)); locks.set("receiptToStatusId", String(expiredColumn.id)); locks.set("resubmitStatusId", String(withdrawnColumn.id));
     assert.match((await api.locks.saveLockColumnsAction(board.id, {}, locks)).error ?? "", /Zurückgezogen/, "the withdrawn column can never be the resubmission column");
     locks.set("resubmitStatusId", String(rejectedColumn.id));
+    assert.match((await api.locks.saveLockColumnsAction(board.id, {}, locks)).error ?? "", /Nachreichungsspalten/, "a lock column can never be the resubmission column");
+    locks.set("resubmitStatusId", String(openColumn.id));
     assert.ok((await api.locks.saveLockColumnsAction(board.id, {}, locks)).success);
     const [roles] = await db.select().from(s.boards).where(eq(s.boards.id, board.id));
-    assert.deepEqual([roles.resubmitStatusId, roles.receiptToStatusId], [rejectedColumn.id, expiredColumn.id]);
+    assert.deepEqual([roles.resubmitStatusId, roles.receiptToStatusId], [openColumn.id, expiredColumn.id]);
     assert.deepEqual((await db.select().from(s.boardStatuses).where(and(eq(s.boardStatuses.boardId, board.id), eq(s.boardStatuses.isReceiptTrigger, true)))).map(row => row.id), [status.id]);
     assert.ok((await api.email.saveBoardEmailRuleAction(board.id, status.id, {}, form({ recipients: "synthetic@example.org", enabled: "on" }))).success);
     await api.settings.addAccessUserAction(board.id, form({ userId: String(outsider.id), accessLevel: "read" }));
@@ -97,6 +99,10 @@ test("limited board managers need live write access, can change only delegated s
     assert.ok((await api.settings.setCardFieldsAction(board.id, {}, form({ field_notes: "on", field_applicant: "on", field_submitter_email: "on", field_event_date: "on", field_requested_amount: "on" }))).success);
     assert.deepEqual((await db.select().from(s.boardCardFields).where(and(eq(s.boardCardFields.boardId, board.id), eq(s.boardCardFields.visible, true)))).map(row => row.fieldKey).filter(key => ["applicant", "submitter_email", "event_date", "requested_amount"].includes(key)).sort(), ["applicant", "event_date", "requested_amount", "submitter_email"]);
     assert.ok((await api.settings.setBoardNumberingAction(board.id, {}, form({ enabled: "on", prefix: "D", next: "7" }))).success);
+    // Nur Format geändert: Inzwischen vergebene Nummern dürfen nicht erneut vergeben werden.
+    await db.update(s.boardNumbering).set({ next: 9 }).where(eq(s.boardNumbering.boardId, board.id));
+    assert.ok((await api.settings.setBoardNumberingAction(board.id, {}, form({ enabled: "on", prefix: "E" }))).success);
+    assert.deepEqual((await db.select({ prefix: s.boardNumbering.prefix, next: s.boardNumbering.next }).from(s.boardNumbering).where(eq(s.boardNumbering.boardId, board.id)))[0], { prefix: "E", next: 9 });
     assert.ok((await api.settings.setDefaultAccountAction(board.id, {}, form())).success);
     assert.ok((await api.settings.setArchiveConfigAction(board.id, {}, form())).success);
     assert.match((await api.settings.testArchiveAction(board.id, {}, form())).error, /Verbindung speichern/);

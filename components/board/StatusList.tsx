@@ -6,10 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DndContext,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
@@ -17,6 +14,8 @@ import {
   arrayMove,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
+import { callAction } from "@/components/callAction";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import { StatusRow } from "./StatusRow";
 import { reorderStatusesAction } from "@/app/intern/board/[id]/einstellungen/actions";
 
@@ -31,9 +30,8 @@ export function StatusList({
 }) {
   const [items, setItems] = useState<StatusItem[]>(statuses);
   const dragging = useRef(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  const [error, setError] = useState("");
+  const sensors = useSortSensors();
 
   // Server-Daten übernehmen (Spalte hinzugefügt/gelöscht/umbenannt) — nicht im Drag.
   useEffect(() => {
@@ -50,15 +48,18 @@ export function StatusList({
     if (oldIndex < 0 || newIndex < 0) return;
     const next = arrayMove(items, oldIndex, newIndex);
     setItems(next);
-    void reorderStatusesAction(
-      boardId,
-      next.map((s) => s.id),
-    );
+    setError("");
+    void callAction(() => reorderStatusesAction(boardId, next.map((s) => s.id))).then((result) => {
+      if (!result?.error) return;
+      setItems(items);
+      setError(result.error);
+    });
   }
 
   return (
     <DndContext
       id="dnd-board-statuses"
+      accessibility={SORT_ACCESSIBILITY}
       sensors={sensors}
       collisionDetection={closestCenter}
       onDragStart={() => {
@@ -74,6 +75,7 @@ export function StatusList({
         strategy={verticalListSortingStrategy}
       >
         <div className="space-y-2">
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           {items.map((s) => (
             <StatusRow key={s.id} boardId={boardId} status={s} />
           ))}

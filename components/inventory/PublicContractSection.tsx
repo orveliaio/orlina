@@ -5,7 +5,7 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { CircleCheck, Send } from "lucide-react";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { SubmitButton } from "@/components/SubmitButton";
 import { FileInput } from "@/components/FileInput";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
@@ -26,33 +26,27 @@ const KIND_LABEL: Record<string, string> = {
 export function PublicContractSection({
   token,
   status,
+  canSubmit,
   provided,
   signed,
 }: {
   token: string;
   status: string;
+  /** Hochladen und Einsenden möglich: Vertrag bereitgestellt, noch nicht eingesendet. */
+  canSubmit: boolean;
   provided: Doc[];
   signed: Signed[];
 }) {
-  const [state, action] = useActionState(
+  const [state, action, , formRef] = useFormAction(
     uploadSignedContractAction.bind(null, token),
     {} as PublicContractState,
   );
-  const [submitState, submitAction] = useActionState(
+  const [submitState, submitAction, , submitRef] = useFormAction(
     submitContractAction.bind(null, token),
     {} as PublicContractState,
   );
-  const formRef = useRef<HTMLFormElement>(null);
-  const [resetKey, setResetKey] = useState(0);
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
-    }
-  }, [state.ok]);
-  // Phasen: hochladen/einsenden nur solange die Ausleihe noch nicht läuft; danach
-  // („in Ausleihe"/„zurückgegeben") bleibt der Bereich nur zum Ansehen sichtbar.
-  const canSubmit = status === "requested" || status === "contract_provided";
+  // Läuft die Ausleihe („in Ausleihe"/„zurückgegeben"), bleibt der Bereich nur
+  // zum Ansehen sichtbar.
   const submitted = status === "contract_signed";
   const isPast = status === "active" || status === "returned";
 
@@ -63,7 +57,9 @@ export function PublicContractSection({
         <p className="text-sm text-muted">
           {isPast
             ? "Hier findest du weiterhin die Vertragsunterlagen zu diesem Vorgang."
-            : "Lade den bereitgestellten Vertrag herunter, unterschreibe ihn handschriftlich und lade den Scan bzw. ein Foto wieder hoch."}
+            : canSubmit
+              ? "Lade den bereitgestellten Vertrag herunter, unterschreibe ihn handschriftlich und lade den Scan bzw. ein Foto wieder hoch."
+              : "Hier findest du die Vertragsunterlagen zu diesem Vorgang."}
         </p>
       </div>
 
@@ -90,17 +86,16 @@ export function PublicContractSection({
         : !isPast && (
             <p className="text-sm text-muted">
               Sobald ein Vertrag bereitgestellt wurde, erscheint er hier zum
-              Herunterladen.
+              Herunterladen. Danach kannst du ihn unterschrieben hochladen.
             </p>
           )}
 
-      {/* Hochladen nur während der Vertragsphase. */}
-      {!isPast && (
+      {/* Hochladen nur zwischen Bereitstellung und Einsenden. */}
+      {canSubmit && (
         <form ref={formRef} action={action} className="space-y-2">
           <p className="label">Unterschriebenen Vertrag hochladen (PDF/Foto)</p>
           <div className="flex flex-wrap items-center gap-2">
             <FileInput
-              key={resetKey}
               name="file"
               accept=".pdf,.png,.jpg,.jpeg"
               required
@@ -139,6 +134,7 @@ export function PublicContractSection({
       {/* „Vertrag einsenden" bestätigt die Abgabe → Status „Vertrag unterschrieben". */}
       {canSubmit && (
         <form
+          ref={submitRef}
           action={submitAction}
           className="space-y-2 border-t border-subtle pt-4"
         >

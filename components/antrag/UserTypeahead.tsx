@@ -28,11 +28,13 @@ function label(u: U): string {
 
 export function UserTypeahead({
   boardId,
+  ariaLabel,
   name,
   initial,
   onChange,
 }: {
   boardId: number;
+  ariaLabel?: string;
   name?: string;
   initial: U | null;
   onChange?: (user: U | null) => void;
@@ -82,7 +84,9 @@ export function UserTypeahead({
         e.preventDefault();
         pick(results[active]);
       }
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" && open) {
+      // Mit sichtbarer Trefferliste schließt Escape nur sie, nicht den Dialog darum.
+      if (results.length) e.preventDefault();
       setOpen(false);
     }
   }
@@ -131,7 +135,7 @@ export function UserTypeahead({
               choose(null);
               setOpen(true);
             }}
-            className="text-xs text-muted hover:text-secondary"
+            className="text-xs text-muted hover:text-secondary disabled:hidden"
           >
             ändern
           </button>
@@ -139,7 +143,8 @@ export function UserTypeahead({
       ) : (
         <>
           <input
-            className="input"
+            aria-label={ariaLabel}
+            className="input disabled:placeholder:text-transparent"
             placeholder="Tippen zum Suchen…"
             value={query}
             onChange={(e) => {

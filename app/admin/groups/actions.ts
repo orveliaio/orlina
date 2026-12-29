@@ -4,6 +4,11 @@
 "use server";
 
 import { moveToTrash } from "@/lib/trash";
+import { activeRows } from "@/lib/trash-visibility";
+import { and as trashAnd } from "drizzle-orm";
+import { isUniqueViolation } from "@/lib/db-errors";
+import { parseDbId } from "@/lib/ids";
+import { sanitizeSingleLine } from "@/lib/text";
 
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
@@ -14,9 +19,11 @@ import { requireAdmin } from "@/lib/auth";
 
 export type State = { error?: string; success?: string };
 
+const NAME_TAKEN = "Gruppenname bereits vergeben.";
+
 const groupSchema = z.object({
-  name: z.string().min(1, "Name erforderlich.").max(60),
-  description: z.string().max(300).optional(),
+  name: z.preprocess(sanitizeSingleLine, z.string().min(1, "Name erforderlich.").max(60, "Der Name darf höchstens 60 Zeichen haben.")),
+  description: z.preprocess(sanitizeSingleLine, z.string().max(300, "Die Beschreibung darf höchstens 300 Zeichen haben.")),
 });
 
 export async function createGroupAction(
@@ -26,7 +33,7 @@ export async function createGroupAction(
   await requireAdmin();
   const parsed = groupSchema.safeParse({
     name: formData.get("name"),
-    description: formData.get("description") || undefined,
+    description: formData.get("description"),
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
@@ -36,11 +43,16 @@ export async function createGroupAction(
     .from(groups)
     .where(eq(groups.name, parsed.data.name))
     .limit(1);
-  if (exists.length) return { error: "Gruppenname bereits vergeben." };
+  if (exists.length) return { error: NAME_TAKEN };
 
-  await db
-    .insert(groups)
-    .values({ name: parsed.data.name, description: parsed.data.description ?? null });
+  try {
+    await db
+      .insert(groups)
+      .values({ name: parsed.data.name, description: parsed.data.description || null });
+  } catch (e) {
+    if (isUniqueViolation(e)) return { error: NAME_TAKEN };
+    throw e;
+  }
   revalidatePath("/admin/groups");
   return { success: `Gruppe „${parsed.data.name}" angelegt.` };
 }
@@ -53,7 +65,7 @@ export async function renameGroupAction(
   await requireAdmin();
   const parsed = groupSchema.safeParse({
     name: formData.get("name"),
-    description: formData.get("description") || undefined,
+    description: formData.get("description"),
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
@@ -64,12 +76,19 @@ export async function renameGroupAction(
     .where(eq(groups.name, parsed.data.name))
     .limit(1);
   if (clash && clash.id !== groupId) {
-    return { error: "Gruppenname bereits vergeben." };
+    return { error: NAME_TAKEN };
   }
-  await db
-    .update(groups)
-    .set({ name: parsed.data.name, description: parsed.data.description ?? null })
-    .where(eq(groups.id, groupId));
+  try {
+    const updated = await db
+      .update(groups)
+      .set({ name: parsed.data.name, description: parsed.data.description || null })
+      .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
+      .returning({ id: groups.id });
+    if (!updated.length) return { error: "Gruppe nicht gefunden." };
+  } catch (e) {
+    if (isUniqueViolation(e)) return { error: NAME_TAKEN };
+    throw e;
+  }
   revalidatePath("/admin/groups");
   revalidatePath(`/admin/groups/${groupId}`);
   return { success: "Gespeichert." };
@@ -87,20 +106,23 @@ export async function addMemberAction(
   formData: FormData,
 ): Promise<void> {
   await requireAdmin();
-  const userId = Number(formData.get("userId"));
-  if (!Number.isInteger(userId)) return;
-  // Nutzer-Existenz prüfen → sauberer No-op statt FK-Fehler/500 bei
-  // manipuliertem FormData.
-  const [u] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!u) return;
-  await db
-    .insert(userGroups)
-    .values({ groupId, userId })
-    .onConflictDoNothing();
+  const userId = parseDbId(formData.get("userId"));
+  if (userId == null || parseDbId(groupId) == null) return;
+  await db.transaction(async (tx) => {
+    // Nur vorhandene Gruppen und wählbare Personen (wie die Auswahl der Seite);
+    // sonst sauberer No-op statt FK-Fehler/500 bei manipuliertem FormData.
+    const [group] = await tx.select({ id: groups.id }).from(groups).where(trashAnd(activeRows.groups, eq(groups.id, groupId))).for("share");
+    const [u] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.isActive, true), eq(users.isSystem, false)))
+      .limit(1);
+    if (!group || !u) return;
+    await tx
+      .insert(userGroups)
+      .values({ groupId, userId })
+      .onConflictDoNothing();
+  });
   revalidatePath(`/admin/groups/${groupId}`);
 }
 

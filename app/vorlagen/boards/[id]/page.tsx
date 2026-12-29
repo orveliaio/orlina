@@ -9,6 +9,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boardTemplates, boardTemplateStatuses } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
+import { parseDbId } from "@/lib/ids";
 import { SubmitButton } from "@/components/SubmitButton";
 import { RenameTemplateForm } from "@/components/admin/RenameTemplateForm";
 import { TemplateStatusList } from "@/components/admin/TemplateStatusList";
@@ -22,7 +23,8 @@ export default async function TemplateDetailPage({
 }) {
   await requireTemplateManager();
   const { id } = await params;
-  const templateId = Number(id);
+  const templateId = parseDbId(id);
+  if (templateId === null) notFound();
   const [tpl] = await db
     .select()
     .from(boardTemplates)
@@ -71,8 +73,8 @@ export default async function TemplateDetailPage({
           className="mt-3 flex items-end gap-2"
         >
           <div className="flex-1">
-            <label className="label">Neue Spalte</label>
-            <input name="name" className="input" placeholder="Spaltenname" />
+            <label className="block"><span className="label">Neue Spalte</span>
+            <input name="name" className="input" placeholder="Spaltenname" /></label>
           </div>
           <SubmitButton className="btn-primary">Hinzufügen</SubmitButton>
         </form>
@@ -82,7 +84,6 @@ export default async function TemplateDetailPage({
         <section className="card p-5">
           <h2 className="mb-1 text-lg font-semibold text-primary">Spaltenrollen für Antragsboards</h2>
           <TemplateRolesForm
-            key={statuses.map((s) => s.id).join("-")}
             templateId={templateId}
             columns={statuses.map((s) => ({ id: s.id, name: s.name, role: s.role, isLockColumn: s.isLockColumn, isReceiptTrigger: s.isReceiptTrigger, allowsAmendment: s.allowsAmendment }))}
           />

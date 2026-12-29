@@ -5,6 +5,7 @@
 import { deleteConfirmationError } from "@/lib/confirmation";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import {
@@ -26,52 +27,33 @@ import {
 import { addInventoryAttachment } from "@/lib/inventory-attachments";
 import { AUSWEIS_MIME } from "@/lib/constants";
 import { validateUpload } from "@/lib/attachments";
-import { parseEuroToCents as parseEuro } from "@/lib/money";
+import { formatCents, MAX_AMOUNT_CENTS, parseEuroToCents } from "@/lib/money";
+import { parseDbId } from "@/lib/ids";
+import { isCalendarDate } from "@/lib/inventory-input";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
-export type ItemActionState = { error?: string; ok?: boolean };
+/** `skipped`: beim Anlegen nicht gespeicherte Kaufbelege mit Grund. */
+export type ItemActionState = { error?: string; ok?: boolean; skipped?: string[] };
 
-/** Euro-String („12,50" / „12.5" / „12.50" / „1.234,56") → Cent, oder null. */
-function parseEuroToCents(raw: FormDataEntryValue | null): number | null {
-  return typeof raw === "string" ? parseEuro(raw) : null;
+const MAX_QUANTITY = 1_000_000;
+const MAX_RECEIPTS = 10;
+
+function parseText(raw: FormDataEntryValue | null, clean = sanitizeSingleLine): string | null {
+  return clean(raw).slice(0, 2000) || null;
 }
 
-function parseDate(raw: FormDataEntryValue | null): string | null {
-  if (typeof raw !== "string") return null;
-  const s = raw.trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
-}
-
-function parseOptionId(raw: FormDataEntryValue | null): number | null {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const n = Number.parseInt(raw, 10);
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-function parseText(raw: FormDataEntryValue | null): string | null {
-  if (typeof raw !== "string") return null;
-  const s = raw.trim();
-  return s ? s.slice(0, 2000) : null;
-}
-
-/** Stückzahl (ganze Zahl ≥ 1), Fallback 1; gedeckelt gegen Unsinn. */
-function parseQuantity(raw: FormDataEntryValue | null): number {
-  if (typeof raw !== "string") return 1;
-  const n = Number.parseInt(raw.trim(), 10);
-  return Number.isInteger(n) && n >= 1 ? Math.min(n, 1_000_000) : 1;
-}
-
-function parseCategoryIds(formData: FormData): number[] {
-  return formData
-    .getAll("categoryIds")
-    .map((v) => (typeof v === "string" ? Number.parseInt(v, 10) : NaN))
-    .filter((n) => Number.isInteger(n) && n > 0);
-}
-
-/** Aus dem Formular nur die am Board sichtbaren Felder übernehmen. */
-function readFields(formData: FormData, visible: Set<string>) {
+/**
+ * Aus dem Formular nur die am Board sichtbaren Felder übernehmen. Unlesbare
+ * Angaben ergeben einen Fehlertext: Still geleert gingen gespeicherte Werte verloren.
+ */
+function readFields(formData: FormData, visible: Set<string>): ItemPatch | { error: string } {
   const out: ItemPatch = {};
-  // Stückzahl ist immer verfügbar (nicht feld-gated), Standard 1.
-  out.quantity = parseQuantity(formData.get("quantity"));
+  const value = (key: string) => String(formData.get(key) ?? "").trim();
+  // Stückzahl ist immer verfügbar (nicht feld-gated).
+  if (formData.has("quantity")) {
+    out.quantity = /^\d{1,7}$/.test(value("quantity")) ? Number(value("quantity")) : 0;
+    if (out.quantity < 1 || out.quantity > MAX_QUANTITY) return { error: `Bitte eine Stückzahl von 1 bis ${MAX_QUANTITY.toLocaleString("de-DE")} angeben.` };
+  }
   if (visible.has("group"))
     out.groupName = parseText(formData.get("groupName"));
   if (visible.has("number")) out.number = parseText(formData.get("number"));
@@ -85,14 +67,20 @@ function readFields(formData: FormData, visible: Set<string>) {
     out.conditionNote = parseText(formData.get("conditionNote"));
   }
   if (visible.has("lendable")) out.lendable = formData.get("lendable") === "1";
-  if (visible.has("location"))
-    out.locationId = parseOptionId(formData.get("locationId"));
-  if (visible.has("price")) out.price = parseEuroToCents(formData.get("price"));
-  if (visible.has("purchase_date"))
-    out.purchaseDate = parseDate(formData.get("purchaseDate"));
+  // Ob Standort und Kategorien zu diesem Inventar gehören, prüft das Speichern.
+  if (visible.has("location")) out.locationId = parseDbId(formData.get("locationId"));
+  if (visible.has("price")) {
+    out.price = parseEuroToCents(value("price"));
+    if (out.price == null && value("price")) return { error: `Bitte einen gültigen Einzelpreis angeben, z. B. 49,99 (höchstens ${formatCents(MAX_AMOUNT_CENTS)}).` };
+  }
+  if (visible.has("purchase_date")) {
+    out.purchaseDate = value("purchaseDate") || null;
+    if (out.purchaseDate && !isCalendarDate(out.purchaseDate)) return { error: "Bitte ein gültiges Kaufdatum wählen." };
+  }
   if (visible.has("vendor")) out.vendor = parseText(formData.get("vendor"));
-  if (visible.has("notes")) out.notes = parseText(formData.get("notes"));
-  if (visible.has("category")) out.categoryIds = parseCategoryIds(formData);
+  if (visible.has("notes")) out.notes = parseText(formData.get("notes"), sanitizeMultiLine);
+  if (visible.has("category"))
+    out.categoryIds = formData.getAll("categoryIds").map(parseDbId).filter((id): id is number => id != null);
   return out;
 }
 
@@ -122,6 +110,7 @@ export async function createInventoryItemAction(
 
   const visible = await getVisibleInventoryFieldKeys(boardId);
   const fields = readFields(formData, visible);
+  if ("error" in fields) return { error: fields.error };
   const data: ItemInput = {
     name,
     groupName: fields.groupName ?? null,
@@ -140,22 +129,26 @@ export async function createInventoryItemAction(
   };
   const itemId = await createInventoryItem(boardId, user.id, data);
 
-  // Kaufbelege, die direkt beim Anlegen hochgeladen wurden (optional, max. 10).
+  // Kaufbelege, die direkt beim Anlegen hochgeladen wurden (optional). Der
+  // Gegenstand besteht bereits; ausgelassene Dateien werden deshalb gemeldet.
   const receipts = formData
     .getAll("receiptFiles")
-    .filter((f): f is File => f instanceof File && f.size > 0)
-    .slice(0, 10);
-  for (const file of receipts) {
-    if (validateUpload(file, AUSWEIS_MIME)) continue; // ungültige überspringen
-    try {
-      await addInventoryAttachment(itemId, "receipt", file, user.id);
-    } catch {
-      /* einzelnen fehlgeschlagenen Beleg ignorieren */
+    .filter((f): f is File => f instanceof File && f.size > 0);
+  const skipped: string[] = [];
+  for (const [index, file] of receipts.entries()) {
+    let reason = index >= MAX_RECEIPTS ? `Höchstens ${MAX_RECEIPTS} Dateien beim Anlegen.` : validateUpload(file, AUSWEIS_MIME);
+    if (!reason) {
+      try {
+        await addInventoryAttachment(itemId, "receipt", file, user.id);
+      } catch {
+        reason = "Upload fehlgeschlagen.";
+      }
     }
+    if (reason) skipped.push(`${sanitizeSingleLine(file.name).slice(0, 200)}: ${reason}`);
   }
 
   revalidatePath(`/intern/inventar/${boardId}`);
-  return { ok: true };
+  return skipped.length ? { ok: true, skipped } : { ok: true };
 }
 
 export async function updateInventoryItemAction(
@@ -176,8 +169,10 @@ export async function updateInventoryItemAction(
 
   const visible = await getVisibleInventoryFieldKeys(item.boardId);
   const patch = readFields(formData, visible);
+  if ("error" in patch) return { error: patch.error };
   patch.name = name;
-  await updateInventoryItem(itemId, patch);
+  const { error } = await updateInventoryItem(itemId, patch);
+  if (error) return { error };
   revalidatePath(`/intern/inventar/${item.boardId}`);
   return { ok: true };
 }
@@ -198,13 +193,15 @@ export async function deleteInventoryItemAction(
   }
   await deleteInventoryItem(itemId, actorId);
   revalidatePath(`/intern/inventar/${item.boardId}`);
+  // Die Seite des Gegenstands gibt es nicht mehr; ohne Weiterleitung erschiene „nicht gefunden“.
+  if (formData.has("leaveAfterDelete")) redirect(`/intern/inventar/${item.boardId}`);
   return { ok: true };
 }
 
 const optionSchema = z.object({
   boardId: z.coerce.number().int().positive(),
   kind: z.enum(OPTION_KINDS),
-  name: z.string().trim().min(1, "Name erforderlich.").max(80),
+  name: z.string().transform(sanitizeSingleLine).pipe(z.string().min(1, "Name erforderlich.").max(80, "Der Name darf höchstens 80 Zeichen haben.")),
 });
 
 /**
@@ -230,6 +227,7 @@ export async function addInventoryOptionAction(input: {
     parsed.data.kind,
     parsed.data.name,
   );
+  if (!opt) return { error: "Die Auswahl konnte nicht angelegt werden. Bitte versuche es erneut." };
   revalidatePath(`/intern/inventar/${parsed.data.boardId}`);
   return { id: opt.id, name: opt.name, kind: opt.kind as OptionKind };
 }

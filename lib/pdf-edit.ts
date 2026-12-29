@@ -8,6 +8,7 @@ import {
   PDFCheckBox,
   PDFDropdown,
   PDFField,
+  PDFForm,
   PDFName,
   PDFOptionList,
   PDFPage,
@@ -17,7 +18,8 @@ import {
   PDFTextField,
   StandardFonts,
 } from "pdf-lib";
-import { appendPdfRevision, documentHasSignatures } from "@/lib/pdf-incremental";
+import { assertPdfWithinLimits } from "@/lib/pdf-guard";
+import { appendPdfRevision, documentHasSignatures, EncryptedPdfError } from "@/lib/pdf-incremental";
 import { locatePdfWidgets, syncLegacyWidgetAppearances } from "@/lib/pdf-widget-compat";
 
 // Markierung an „unseren" Freitextfeldern im Feldwörterbuch, damit sie sich von
@@ -316,13 +318,14 @@ export async function applyPdfEdits(
   edits: PdfEdits,
 ): Promise<{ pdf: Buffer; failed: string[] }> {
   const doc = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+  if (doc.isEncrypted) throw new EncryptedPdfError();
   if (documentHasSignatures(doc)) {
     let failed: string[] = [];
     const result = await appendPdfRevision(pdf, async current => { failed = await applyPdfEditsToDocument(current, edits); });
     return {pdf: result, failed};
   }
   const failed = await applyPdfEditsToDocument(doc, edits);
-  return {pdf: Buffer.from(await doc.save()), failed};
+  return {pdf: Buffer.from(await doc.save({ updateFieldAppearances: false })), failed};
 }
 
 async function applyPdfEditsToDocument(doc: PDFDocument, edits: PdfEdits): Promise<string[]> {
@@ -493,11 +496,29 @@ async function applyPdfEditsToDocument(doc: PDFDocument, edits: PdfEdits): Promi
   }
 
   if ([...changedFields].some(field => widgetLocations.get(field.acroField.dict)?.some(w => w.widget.dict !== w.source.dict))) {
-    form.updateFieldAppearances();
+    refreshFieldAppearances(form);
     for (const field of changedFields) syncLegacyWidgetAppearances(field, widgetLocations.get(field.acroField.dict) ?? []);
   }
-  form.updateFieldAppearances();
+  refreshFieldAppearances(form);
   return failed;
+}
+
+/**
+ * Wie `form.updateFieldAppearances()`, aber je Feld abgesichert: Der Wert eines
+ * unberührten Feldes, den Helvetica nicht darstellen kann (z. B. „Łódź"), darf nicht
+ * jede andere Bearbeitung oder Unterschrift dieses PDFs verhindern. Anschließend mit
+ * `updateFieldAppearances: false` speichern, sonst wiederholt pdf-lib den Lauf.
+ */
+export function refreshFieldAppearances(form: PDFForm): void {
+  const font = form.getDefaultFont();
+  for (const field of form.getFields()) {
+    try {
+      if (field.needsAppearancesUpdate()) field.defaultUpdateAppearances(font);
+    } catch {
+      // Feldwerte können vertraulich sein: weder Wert noch Fehlertext protokollieren.
+      console.warn("[pdf-edit] Darstellung eines Formularfelds konnte nicht erneuert werden.");
+    }
+  }
 }
 
 export type FieldType =
@@ -541,10 +562,13 @@ export type FieldMeta = {
 export async function readPdfFields(pdf: Buffer): Promise<FieldMeta[]> {
   let doc: PDFDocument;
   try {
+    await assertPdfWithinLimits(pdf);
     doc = await PDFDocument.load(pdf, { ignoreEncryption: true });
   } catch {
     return [];
   }
+  // Namen und Werte wären ohne Entschlüsselung unlesbar; bearbeiten lässt sich die Datei ohnehin nicht.
+  if (doc.isEncrypted) return [];
   const pages = doc.getPages();
 
   let fields: PDFField[];

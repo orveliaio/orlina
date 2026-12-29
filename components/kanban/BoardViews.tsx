@@ -5,9 +5,9 @@
 
 import { officeCanMove, type OfficeMoveRules } from "@/lib/board-move-policy";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { SortableContext, arrayMove, horizontalListSortingStrategy, verticalListSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, horizontalListSortingStrategy, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Select } from "@/components/Select";
 import { CARD_FIELD_LABELS, type CardFieldKey } from "@/lib/constants";
@@ -18,8 +18,9 @@ import type { KanbanCard } from "./KanbanBoard";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, GripVertical } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { DensityToggle, useDensity } from "@/components/ui/Density";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
+import type { BoardView } from "./board-view-cookie";
 
-export type BoardView = "kanban" | "list" | "table" | "calendar";
 type Status = { id: number; name: string };
 const tableFields = new Set(["number", "applicant", "submitter_email", "assignee", "priority", "deadline", "meeting", "event_date", "budget_title", "account", "requested_amount", "approved_amount", "actual_amount", "instruction_date", "transfer_date", "decision_ref"]);
 const dateLabel = (date: string) => date.split("-").reverse().join(".");
@@ -54,7 +55,11 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
   const [dateField, setDateField] = useState("deadline");
   const [month, setMonth] = useState(() => todayInBerlin().slice(0, 7));
   const [agenda, setAgenda] = useState(false);
-  useEffect(() => {
+  // Gruppen, Spalten und Zeilenhöhe liegen nur im Browser. Bis sie gelesen sind,
+  // bleibt der Bereich unsichtbar, statt nach dem Laden umzuspringen.
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    setReady(true);
     setCollapsed([]); setHidden([]); setColumnOrder([]); setHiddenGroups([]);
     try {
       const saved = JSON.parse(preferenceKey ? localStorage.getItem(`${preferenceKey}:layout`) ?? "{}" : "{}");
@@ -90,10 +95,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
     const header = viewport?.querySelector<HTMLElement>('[data-column-key="title"]');
     if (viewport && header) viewport.scrollLeft += header.getBoundingClientRect().left - viewport.getBoundingClientRect().left - viewport.clientLeft;
   }, [resultFocusKey, view, tableColumnKey]);
-  const columnSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  const columnSensors = useSortSensors();
   function moveColumn({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return;
     const from = orderedColumns.indexOf(String(active.id));
@@ -172,7 +174,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
       {title(card)}<div className="mt-0.5 text-muted">{value(card, "status")}</div>
     </div>;
   }
-  return <div aria-busy={pending}>
+  return <div aria-busy={pending} className={ready ? undefined : "invisible"}>
     {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
     {view === "list" && <>
       <details className="mb-3 rounded-lg border border-subtle bg-surface px-3 py-2.5">
@@ -218,7 +220,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
     {view === "table" && <>
       <details className="mb-3 rounded-lg border border-subtle bg-surface px-3 py-2.5"><summary className="cursor-pointer text-sm font-medium text-primary">Tabellenspalten auswählen</summary>
         <p className="mt-2 text-xs text-muted">Ziehe Spalten am Griff in die gewünschte Reihenfolge – hier oder direkt in der Tabellenüberschrift. Die Reihenfolge wird für dich auf diesem Board gespeichert.</p>
-        <DndContext id="board-column-options" sensors={columnSensors} collisionDetection={closestCenter} onDragEnd={moveColumn}>
+        <DndContext id="board-column-options" accessibility={SORT_ACCESSIBILITY} sensors={columnSensors} collisionDetection={closestCenter} onDragEnd={moveColumn}>
           <SortableContext items={orderedColumns} strategy={verticalListSortingStrategy}>
         <ol className="mt-3 space-y-2">{orderedColumns.map(key => <SortableColumnOption key={key} columnKey={key} label={columnLabel(key)}>
           {key === "title" || key === "status" ? <span className="text-sm">{columnLabel(key)}</span> : <label className="flex min-w-0 items-center gap-2 text-sm">
@@ -230,9 +232,9 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
         <button type="button" className="btn-secondary btn-sm mt-3" onClick={() => saveLayout(collapsed, hidden, [])}>Reihenfolge zurücksetzen</button>
       </details>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted">{cards.length} Karten · Überschrift zum Sortieren anklicken, Griff zum Verschieben ziehen.</p><DensityToggle value={density} onChange={setDensity} /></div>
-      <DndContext id="board-table-columns" sensors={columnSensors} collisionDetection={closestCenter} onDragEnd={moveColumn}>
+      <DndContext id="board-table-columns" accessibility={SORT_ACCESSIBILITY} sensors={columnSensors} collisionDetection={closestCenter} onDragEnd={moveColumn}>
       <div ref={tableViewport} className="card overflow-x-auto"><table className="w-full text-left text-sm">
-        <thead className="border-b border-default bg-sunken/65"><tr><SortableContext items={tableColumns} strategy={horizontalListSortingStrategy}>
+        <thead className="border-b bg-sunken/65"><tr><SortableContext items={tableColumns} strategy={horizontalListSortingStrategy}>
           {tableColumns.map(key => <SortableColumnHeader key={key} columnKey={key} label={columnLabel(key)} sortDirection={effectiveSort === key ? descending ? "descending" : "ascending" : "none"}
             onSort={() => { setDescending(effectiveSort === key ? !descending : false); setSort(key); }} />)}
         </SortableContext></tr></thead>
@@ -242,7 +244,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
           if (bv == null || bv === "") return -1;
           return (typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv), "de", { numeric: true })) * (descending ? -1 : 1);
         }).map(card => <tr key={card.id} className={card.pendingLock?"bg-danger-50 outline outline-1 -outline-offset-1 outline-danger-200":"transition-colors duration-fast hover:bg-surface-hover"}>
-          {tableColumns.map(key => key === "title" ? <td key={key} className={`min-w-52 px-4 ${density === "compact" ? "py-1.5" : "py-3"}`}>{title(card)}</td> : key === "status" ? <td key={key} className={`min-w-56 px-4 ${density === "compact" ? "py-1" : "py-2"}`}>{statusSelect(card)}</td> : <td key={key} className={`whitespace-nowrap px-4 ${density === "compact" ? "py-1.5" : "py-3"} tabular-nums ${key === "deadline" && card.deadline && card.deadline < todayInBerlin() ? "font-medium text-danger-700" : "text-primary"}`}>{display(card, key)}</td>)}
+          {tableColumns.map(key => key === "title" ? <td key={key} className={`min-w-52 px-4 ${density === "compact" ? "py-1.5" : "py-3"}`}>{title(card)}</td> : key === "status" ? <td key={key} className={`min-w-56 px-4 ${density === "compact" ? "py-1" : "py-2"}`}>{statusSelect(card)}</td> : <td key={key} className={`whitespace-nowrap px-4 ${density === "compact" ? "py-1.5" : "py-3"} tabular-nums ${key === "deadline" && card.deadline && card.deadline < todayInBerlin() ? "font-medium text-danger-700" : "text-primary"}`}><div className="w-max max-w-xs whitespace-normal">{display(card, key)}</div></td>)}
         </tr>)}</tbody>
       </table>{cards.length === 0 && empty}</div>
       </DndContext>
@@ -275,7 +277,7 @@ export function BoardViews({ view, cards, statuses, visible, priorities, prefere
         </section>)}
         {!cards.some(c => cardDate(c)?.startsWith(month)) && <p className="p-4 text-sm text-muted">Keine Termine in diesem Monat.</p>}
       </div>
-      <section className="card mt-4 p-4"><h3 className="mb-3 text-sm font-semibold text-primary">Ohne {effectiveDateField === "meeting" ? "Sitzungsdatum" : "Frist"} · {cards.filter(c => !cardDate(c)).length}</h3>
+      <section className="card mt-4 p-4"><h3 className="mb-3 text-sm font-semibold text-primary">Ohne {effectiveDateField === "meeting" ? "Sitzungsdatum" : effectiveDateField === "event_date" ? "Veranstaltungsdatum" : "Frist"} · {cards.filter(c => !cardDate(c)).length}</h3>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{cards.filter(c => !cardDate(c)).map(calendarCard)}</div>
       </section>
     </>)}

@@ -5,12 +5,13 @@
 // admin-only, session-bound action; the database triggers enforce the closed and
 // archived states independently of these checks.
 import { boardRoleIssues, finalStatusIds } from "@/lib/application-board-roles";
+import { lockColumnOrder } from "@/lib/card-move";
 import { systemUserId } from "@/lib/system-user";
 import { activeRows } from "@/lib/trash-visibility";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
-  accounts, archiveAccess, boardAccounts, boardInstructionForms, boardOwners, boardStatuses, boards, cardActivity, cards, cashbookAccess, cashbookActivity,
+  accounts, applicationPdfJobs, applicationVersions, archiveAccess, boardAccounts, boardInstructionForms, boardOwners, boardStatuses, boards, cardActivity, cards, cashbookAccess, cashbookActivity,
   cashbookArchiveJobs, cashbookDocumentJobs, cashbookEntries, cashbooks, financeBoards, fiscalYearAccounts,
   financeBoardOwners, financePlanItems, fiscalYears, groups, nextcloudArchiveJobs, trashEntries, users, type Board, type User,
 } from "@/lib/db/schema";
@@ -234,6 +235,10 @@ async function emptyBoardBlockers(list: Board[], reader: Pick<typeof db, "select
     if (board.closedAt) problems.push(`Das Antragsboard „${board.name}“ ist gesperrt.`);
     const [card] = await reader.select({ id: cards.id }).from(cards).where(eq(cards.boardId, board.id)).limit(1);
     if (card) problems.push(`Auf dem Antragsboard „${board.name}“ gibt es bereits Karten (auch im Papierkorb).`);
+    // Übertragene Karten zeigen öffentlich noch die alte Spalte, bis ihre Sperre bestätigt ist.
+    const waiting = await reader.execute<{ title: string; board: string }>(sql`select c.title, b.name as board from cards c join boards b on b.id = c.board_id
+      where c.board_id <> ${board.id} and c.public_status_id in (select id from board_statuses where board_id = ${board.id}) order by c.id limit 3`);
+    if (waiting.rows.length) problems.push(`Übertragene Karten warten noch auf die Bestätigung ihrer Sperre: ${waiting.rows.map((row) => `„${row.title}“ auf „${row.board}“`).join(", ")}. Bitte dort sperren oder in eine andere Spalte verschieben.`);
     const [form] = await reader.select({ boardId: boardInstructionForms.boardId }).from(boardInstructionForms).where(eq(boardInstructionForms.boardId, board.id)).limit(1);
     if (form) problems.push(`Für das Antragsboard „${board.name}“ ist ein Anweisungsformular hinterlegt.`);
   }
@@ -370,7 +375,13 @@ export async function transferCards(user: User, cardIds: number[], targetBoardId
   const ids = [...new Set(cardIds)];
   if (!ids.length || ids.length > 500 || !ids.every(validId) || !validId(targetBoardId) || !validId(targetStatusId)) throw new FiscalYearError("Bitte Karten und Zielspalte auswählen.");
   return db.transaction(async tx => {
-    const [target] = await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, targetBoardId))).for("update");
+    // Dieselbe Reihenfolge wie beim Verschieben: Spaltenordnung, Boards, dann Karten, jeweils aufsteigend.
+    const sourceIds = (await tx.selectDistinct({ id: cards.boardId }).from(cards).where(and(activeRows.cards, inArray(cards.id, ids)))).map(row => row.id);
+    const boardIds = [...new Set([...sourceIds, targetBoardId])].sort((a, b) => a - b);
+    for (const boardId of boardIds) await lockColumnOrder(tx, boardId);
+    const involved = new Map((await tx.select().from(boards).where(and(activeRows.boards, inArray(boards.id, boardIds))).orderBy(asc(boards.id)).for("update")).map(board => [board.id, board]));
+    const lockedCards = new Map((await tx.select().from(cards).where(and(activeRows.cards, inArray(cards.id, ids))).orderBy(asc(cards.id)).for("update")).map(card => [card.id, card]));
+    const target = involved.get(targetBoardId);
     if (!target?.isApplicationBoard || target.fiscalYearId == null || target.closedAt) throw new FiscalYearError("Bitte ein offenes Antragsboard eines Haushaltsjahres als Ziel wählen.");
     const targetYear = await lockOpenYear(tx, target.fiscalYearId);
     const [status] = await tx.select().from(boardStatuses).where(and(activeRows.boardStatuses, eq(boardStatuses.id, targetStatusId), eq(boardStatuses.boardId, target.id)));
@@ -380,9 +391,9 @@ export async function transferCards(user: User, cardIds: number[], targetBoardId
     const [{ value: maxPosition }] = await tx.select({ value: max(cards.position) }).from(cards).where(and(eq(cards.boardId, target.id), eq(cards.statusId, status.id)));
     let position = (maxPosition ?? -1) + 1;
     for (const id of ids) {
-      const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, id))).for("update");
+      const card = lockedCards.get(id);
       if (!card) throw new FiscalYearError("Eine Karte ist nicht mehr verfügbar. Bitte neu laden.");
-      const [source] = await tx.select().from(boards).where(eq(boards.id, card.boardId)).for("update");
+      const source = involved.get(card.boardId);
       if (!source?.isApplicationBoard || source.fiscalYearId == null || source.closedAt || source.id === target.id) throw new FiscalYearError(`Karte ${card.number ?? card.id} liegt nicht auf einem offenen Antragsboard eines anderen Haushaltsjahres.`);
       const sourceYear = await lockOpenYear(tx, source.fiscalYearId);
       if (sourceYear.id === targetYear.id) throw new FiscalYearError("Bitte ein Antragsboard eines anderen Haushaltsjahres wählen.");
@@ -390,6 +401,8 @@ export async function transferCards(user: User, cardIds: number[], targetBoardId
       await tx.execute(sql`select set_config('orlina.year_transfer', ${String(card.id)}, true)`);
       await tx.update(cards).set({ boardId: target.id, statusId: status.id, position: position++, updatedAt: new Date() }).where(eq(cards.id, card.id));
       await tx.execute(sql`select set_config('orlina.year_transfer', '', true)`);
+      // Dateien im Papierkorb gehören zum Board der Karte: Sonst blieben sie dort unwiederbringlich liegen und verhinderten das Sperren.
+      await tx.execute(sql`update trash_entries set context = jsonb_set(context, '{boardId}', to_jsonb(${target.id}::integer)) where kind = 'attachment' and state in ('trashed', 'purging') and context->>'cardId' = ${String(card.id)}`);
       await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "status", detail: `In das Haushaltsjahr ${targetYear.year} übertragen: ${source.name} → ${target.name} (${status.name})` });
       const plan = await tx.execute<{ allocations: { accountId?: number | null }[] }>(sql`select allocations from card_budget_plans where card_id = ${card.id}`);
       const planned = (plan.rows[0]?.allocations ?? []).map(row => row.accountId).filter((value): value is number => value != null);
@@ -489,6 +502,11 @@ async function boardBlockers(tx: Tx, board: Board) {
   if (bin.length || trashedCards.length) problems.push("Im Papierkorb des Boards liegen noch Karten oder Dateien. Bitte wiederherstellen oder endgültig löschen.");
   const jobs = await tx.select({ id: nextcloudArchiveJobs.cardId }).from(nextcloudArchiveJobs).innerJoin(cards, eq(cards.id, nextcloudArchiveJobs.cardId)).where(eq(cards.boardId, board.id)).limit(1);
   if (jobs.length) problems.push("Für Karten dieses Boards laufen noch Nextcloud-Archivierungen.");
+  // Nach dem Sperren ließe sich ein noch ausstehendes Antrags-PDF nicht mehr an die Karte hängen.
+  const pdfs = await tx.select({ id: applicationPdfJobs.versionId }).from(applicationPdfJobs).innerJoin(applicationVersions, eq(applicationVersions.id, applicationPdfJobs.versionId)).innerJoin(cards, eq(cards.id, applicationVersions.cardId)).where(eq(cards.boardId, board.id)).limit(1);
+  if (pdfs.length) problems.push("Für Anträge dieses Boards werden noch Antrags-PDFs erzeugt. Bitte kurz warten.");
+  const routed = await tx.execute<{ name: string }>(sql`select name from locations where enabled and deleted_at is null and target_board_id = ${board.id} union all select name from feedback_areas where enabled and deleted_at is null and target_board_id = ${board.id}`);
+  if (routed.rows.length) problems.push(`Öffentliche Formulare leiten noch auf dieses Board: ${routed.rows.map(row => row.name).join(", ")}. Bitte dort zuerst ein anderes Ziel wählen oder den Eintrag deaktivieren.`);
   return problems;
 }
 
@@ -575,6 +593,7 @@ export async function closeFinanceBoard(user: User, financeBoardId: number, conf
     const openBooks = accountIds.length ? await tx.select({ name: cashbooks.name }).from(cashbooks).where(and(activeRows.cashbooks, inArray(cashbooks.accountId, accountIds), eq(cashbooks.year, year.year), isNull(cashbooks.closedAt))) : [];
     const problems: string[] = [];
     if (openBooks.length) problems.push(`Zuerst alle Kassenbücher des Jahres sperren: ${openBooks.map(row => row.name).join(", ")}.`);
+    if (data.cashbookUnreadable) problems.push("Das zugehörige Kassenbuch liegt im Papierkorb oder ist für den Eigentümer der Finanzübersicht nicht lesbar. Ohne seine Buchungen wären die Summen falsch.");
     if (differences.length) problems.push(`Live- und tatsächliche Ausgaben weichen noch ab, es gibt also offene Einplanungen oder Fehler:\n${differences.map(row => `HT ${row.title}: live ${formatCents(row.live)}, tatsächlich ${formatCents(row.actual)}`).join("\n")}`);
     if (problems.length) throw new FiscalYearError(`Die Finanzübersicht kann noch nicht gesperrt werden:\n${problems.join("\n")}`);
     await tx.update(financeBoards).set({ closedAt: new Date(), closedBy: user.id }).where(eq(financeBoards.id, fb.id));

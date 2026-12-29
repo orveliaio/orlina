@@ -9,19 +9,23 @@ import {
   setOverviewMinPrice,
 } from "@/lib/inventory-overview";
 import { setConfirmedInventoryFlag } from "@/lib/inventory-visibility";
-import { parseEuroToCents as parseEuro } from "@/lib/money";
+import { parseEuroToCents } from "@/lib/money";
 
-/** Mindestpreis-Eingabe → Cent (0 = kein Minimum). */
-function parseEuroToCents(raw: FormDataEntryValue | null): number {
-  return typeof raw === "string" ? (parseEuro(raw) ?? 0) : 0;
-}
+export type MinPriceState = { error?: string; success?: string };
 
+/** Mindestpreis setzen; ein leeres Feld bedeutet „kein Minimum". */
 export async function setOverviewMinPriceAction(
+  _prev: MinPriceState,
   formData: FormData,
-): Promise<void> {
+): Promise<MinPriceState> {
   await requireAdmin();
-  await setOverviewMinPrice(parseEuroToCents(formData.get("minPrice")));
+  const raw = String(formData.get("minPrice") ?? "").trim();
+  const minPrice = raw === "" ? 0 : parseEuroToCents(raw);
+  if (minPrice == null) return { error: "Bitte einen gültigen Betrag angeben, z. B. 250,00." };
+  await setOverviewMinPrice(minPrice);
   revalidatePath("/admin/inventar/gesamt");
+  revalidatePath("/intern/inventar/gesamt");
+  return { success: "Mindestpreis gespeichert." };
 }
 
 export async function toggleBoardOverviewAction(formData:FormData){

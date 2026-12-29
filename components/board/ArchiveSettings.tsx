@@ -8,10 +8,7 @@ import { GripVertical } from "lucide-react";
 import { useActionState, useState, useTransition } from "react";
 import {
   DndContext,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
@@ -21,6 +18,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { callAction } from "@/components/callAction";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import {
   setArchiveConfigAction,
   testArchiveAction,
@@ -64,7 +63,7 @@ export function ArchiveSettings({
 
   // „Verbindung testen" hat keine Eingaben → harmlos als eigenes Action-Formular.
   const [testState, testAction, testing] = useActionState(
-    testArchiveAction.bind(null, boardId),
+    (previous: State, form: FormData): Promise<State> => callAction(() => testArchiveAction(boardId, previous, form)),
     {} as State,
   );
 
@@ -81,9 +80,7 @@ export function ArchiveSettings({
     config.folderSeparator === " " ? "" : config.folderSeparator,
   );
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  const sensors = useSortSensors();
   const onDragEnd = (e: DragEndEvent) => {
     const { active, over } = e;
     if (!over || active.id === over.id) return;
@@ -96,6 +93,8 @@ export function ArchiveSettings({
 
   const enabledOrdered = order.filter((k) => enabled.has(k));
   const folderFieldsValue = enabledOrdered.join(",");
+  const values = JSON.stringify([archiveEnabled, ncUrl, ncUsername, ncPassword, targetFolder, folderFieldsValue, sep]);
+  const [saved, setSaved] = useState(values);
   const effSep = sep === "" ? " " : sep;
   const preview =
     enabledOrdered.map((k) => FIELD_EXAMPLE.get(k)).join(effSep) ||
@@ -111,12 +110,14 @@ export function ArchiveSettings({
     fd.set("folderFields", folderFieldsValue);
     fd.set("folderSeparator", sep);
     startTransition(async () => {
-      setMsg(await setArchiveConfigAction(boardId, {} as State, fd));
+      const res = await callAction(() => setArchiveConfigAction(boardId, {} as State, fd));
+      setMsg(res);
+      if (!res.error) setSaved(values);
     });
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-live-refresh-managed data-live-refresh-dirty={values !== saved || pending}>
       <p className="text-sm text-slate-500">
         Erreicht ein Antrag die oben gewählte Trigger-Spalte und ist die
         Archivierung aktiv, werden alle Anhänge automatisch in einen Unterordner
@@ -135,27 +136,27 @@ export function ArchiveSettings({
           Archivierung für dieses Board aktiv
         </label>
         <div>
-          <label className="label">WebDAV-URL</label>
+          <label className="block"><span className="label">WebDAV-URL</span>
           <input
             value={ncUrl}
             onChange={(e) => setNcUrl(e.target.value)}
             className="input"
             placeholder="https://cloud.example.org/remote.php/dav/files/USER/"
-          />
+          /></label>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="label">Benutzername</label>
+            <label className="block"><span className="label">Benutzername</span>
             <input
               value={ncUsername}
               onChange={(e) => setNcUsername(e.target.value)}
               className="input"
-            />
+            /></label>
           </div>
           <div>
-            <label className="label">
+            <label className="block"><span className="label">
               Passwort {config.hasPassword && "(gesetzt — leer lassen zum Behalten)"}
-            </label>
+            </span>
             <input
               type="password"
               value={ncPassword}
@@ -163,21 +164,21 @@ export function ArchiveSettings({
               className="input"
               placeholder={config.hasPassword ? "••••••••" : ""}
               autoComplete="new-password"
-            />
+            /></label>
           </div>
         </div>
         <div>
-          <label className="label">Zielordner</label>
+          <label className="block"><span className="label">Zielordner</span>
           <input
             value={targetFolder}
             onChange={(e) => setTargetFolder(e.target.value)}
             className="input"
             placeholder="/Archiv"
-          />
+          /></label>
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
-          <label className="label">Ordnername je Antrag</label>
+          <span className="label">Ordnername je Antrag</span>
           <p className="text-xs text-slate-500">
             Hake die Felder an, aus denen der Unterordner-Name gebaut wird, und
             ziehe sie am Griff in die gewünschte
@@ -186,6 +187,7 @@ export function ArchiveSettings({
 
           <DndContext
             id="dnd-archive-folder"
+            accessibility={SORT_ACCESSIBILITY}
             sensors={sensors}
             collisionDetection={closestCenter}
             onDragEnd={onDragEnd}
@@ -297,7 +299,7 @@ function SortableField({
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        className="cursor-grab select-none text-muted active:cursor-grabbing"
+        className="cursor-grab touch-none select-none text-muted active:cursor-grabbing"
         title="Ziehen zum Sortieren"
         aria-label="Sortieren"
       >
@@ -307,6 +309,7 @@ function SortableField({
         type="checkbox"
         checked={checked}
         onChange={(e) => onToggle(e.target.checked)}
+        aria-label={label}
         className="h-4 w-4"
       />
       <span className={checked ? "" : "text-slate-400"}>{label}</span>

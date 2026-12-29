@@ -66,18 +66,23 @@ test("live person/group access: highest grant wins, readers cannot mutate or ele
     const [target] = await db.insert(schema.boardStatuses).values({ boardId: board.id, name: "Closed" }).returning();
     const [card] = await db.insert(schema.cards).values({ boardId: board.id, statusId: status.id, title: "Original", applicant: "Test", token: randomUUID() }).returning();
     const [item] = await db.insert(schema.inventoryItems).values({ boardId: inventory.id, name: "Original" }).returning();
+    // Abgelehnte Verschiebungen kommen als Meldung zurück; die Karte muss dabei stehen bleiben.
+    const moveDenied = async (move: Promise<{ error?: string } | void>, cardId: number, stays: number) => {
+      assert.match((await move)?.error ?? "", /nicht erlaubt/);
+      assert.equal((await db.select().from(schema.cards).where(eq(schema.cards.id, cardId)))[0].statusId, stays);
+    };
     context.__accessTestUser = reader;
     await assert.rejects(api.card.saveCardAction(card.id, { title: "Denied" }), /not-found/);
-    await assert.rejects(api.card.setCardStatusAction(card.id, target.id), /nicht erlaubt/);
+    await moveDenied(api.card.setCardStatusAction(card.id, target.id), card.id, status.id);
     await assert.rejects(api.card.addCommentAction(card.id, {}, form({ body: "Denied" })), /not-found/);
     await assert.rejects(api.card.saveBudgetPositionsAction(card.id, [], 0), /not-found/);
     await assert.rejects(api.card.deleteCardAction(card.id), /not-found/);
     await assert.rejects(api.folders.createAttachmentFolderAction(card.id, {}, form({ name: "Denied" })), /not-found/);
-    await assert.rejects(api.board.moveCardAction(card.id, target.id, [card.id]), /nicht erlaubt/);
+    await moveDenied(api.board.moveCardAction(card.id, target.id, [card.id]), card.id, status.id);
     assert.ok((await api.board.createBlankCardAction(board.id)).error);
     await assert.rejects(api.financeActions.addPlanItemAction(fb.id, null), /not-found/);
     assert.ok((await api.inventoryItems.createInventoryItemAction({}, form({ boardId: String(inventory.id), name: "Denied" }))).error);
-    await assert.rejects(api.loans.createLoanAction(form({ itemId: String(item.id), borrower: "Denied" })), /Kein Zugriff/);
+    await assert.rejects(api.loans.createLoanAction({}, form({ itemId: String(item.id), borrower: "Denied" })), /Kein Zugriff/);
     for (const [action, id] of [[api.shares.addAccessUserAction, board.id], [api.financeActions.addFinanceAccessUserAction, fb.id], [api.inventoryShares.addInventoryAccessUserAction, inventory.id]]) {
       await assert.rejects(action(id, form({ userId: String(outsider.id), accessLevel: "write" })), /not-found/);
     }
@@ -119,7 +124,7 @@ test("live person/group access: highest grant wins, readers cannot mutate or ele
     assert.equal((await api.apiCard.PATCH(jsonPatch({ statusId: status.id }), { params: Promise.resolve({ id: String(card.id) }) })).status, 403);
     const stale = await api.apiCards.updateCardViaApi(reader, board, card, { statusId: target.id });
     assert.equal(stale.status, 403, "fresh locked source prevents stale-source permission bypass");
-    await assert.rejects(api.card.setCardStatusAction(card.id, status.id), /nicht erlaubt/);
+    await moveDenied(api.card.setCardStatusAction(card.id, status.id), card.id, target.id);
     await db.update(schema.cards).set({ statusId: status.id }).where(eq(schema.cards.id, card.id));
     await api.card.setCardStatusAction(card.id, target.id);
     assert.equal((await db.select().from(schema.cards).where(eq(schema.cards.id, card.id)))[0].statusId, target.id);

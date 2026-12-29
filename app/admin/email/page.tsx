@@ -26,12 +26,12 @@ export default async function EmailAdminPage() {
       {([{kind:"application",title:"Finanzanträge",rows:publicApplications},{kind:"feedback",title:"Feedback",rows:publicFeedback},{kind:"inventory",title:"Inventaranfragen",rows:publicInventories}] as const).map(group => <div key={group.kind} className="space-y-2"><h3 className="font-semibold">{group.title}</h3>
         {!group.rows.length && <p className="text-sm text-slate-500">Keine öffentlichen Boards eingerichtet.</p>}
         {group.rows.map(resource => { const setting=settings.find(value=>value.kind===group.kind && (group.kind==="inventory"?value.inventoryBoardId===resource.id:value.boardId===resource.id));return <form key={resource.id} action={saveEmailConfirmationAction.bind(null,group.kind,resource.id)} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 border-subtle">
-          <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked={setting?.enabled ?? false} />{resource.name}</label><SubmitButton className="btn-secondary btn-sm">Speichern</SubmitButton>
+          <label className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]"><input className="shrink-0" name="enabled" type="checkbox" defaultChecked={setting?.enabled ?? false} />{resource.name}</label><SubmitButton className="btn-secondary btn-sm">Speichern</SubmitButton>
         </form>;})}
       </div>)}
     </section>
     <section className="card space-y-3 p-5"><h2 className="text-lg font-semibold">Versandwarteschlange</h2><p className="text-sm">{counts.map(value=>`${({pending:"Ausstehend",sending:"In Bearbeitung",sent:"Gesendet",failed:"Fehlgeschlagen"})[value.state]}: ${value.count}`).join(" · ") || "Keine Nachrichten vorhanden."}</p>
-      <form action={retryFailedEmailsAction}><SubmitButton className="btn-secondary">Fehlgeschlagene Nachrichten erneut versuchen</SubmitButton></form>
+      <form action={retryFailedEmailsAction}><SubmitButton className="btn-secondary btn-wrap">Fehlgeschlagene Nachrichten erneut versuchen</SubmitButton></form>
     </section>
   </div>;
 }

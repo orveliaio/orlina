@@ -23,6 +23,8 @@ import {
 } from "@/lib/inventory-condition";
 import type { InventoryAttachmentKind } from "@/lib/inventory-attachment-kinds";
 import { SubmitButton } from "@/components/SubmitButton";
+import { useFormAction } from "@/components/useFormAction";
+import { LOAN_TEXT_LIMITS } from "@/lib/inventory-input";
 import { AvailabilityBadge, QuantityAvailabilityBadge } from "./AvailabilityBadge";
 import { ItemAttachments } from "./ItemAttachments";
 import { formatEuro } from "./table";
@@ -36,6 +38,7 @@ import {
   createLoanAction,
   deleteDefectAction,
   toggleDefectAction,
+  type LoanActionState,
 } from "@/app/intern/inventar/item/[itemId]/actions";
 
 type OptionKind = keyof GroupedOpts;
@@ -66,6 +69,70 @@ function period(start: string | null, end: string | null): string {
   if (s) return `ab ${s}`;
   if (e) return `bis ${e}`;
   return "ohne Zeitraum";
+}
+
+function CreateLoanForm({ item }: { item: InventoryItemView }) {
+  const [state, action, , formRef] = useFormAction(createLoanAction, {} as LoanActionState);
+  // Datum und Uhrzeit liegen im Zustand der Felder; nach einem Erfolg neu aufbauen.
+  const [dates, setDates] = useState({ state, key: 0 });
+  if (dates.state !== state) setDates({ state, key: state.ok ? dates.key + 1 : dates.key });
+  const unavailable = !item.lendable || item.condition !== "active"
+    ? "Dieser Gegenstand ist nicht entleihbar."
+    : item.availableQuantity <= 0
+      ? item.quantity > 1 ? "Aktuell sind alle Stücke verliehen." : "Dieser Gegenstand ist aktuell verliehen."
+      : null;
+  return (
+    <form
+      ref={formRef}
+      action={action}
+      className="mt-4 space-y-3 rounded-xl border border-subtle bg-sunken/40 p-4"
+    >
+      <input type="hidden" name="itemId" value={item.id} />
+      <p className="text-sm font-semibold text-primary">Manueller Entleihvorgang</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label className="block"><span className="label">Entleiher</span>
+          <input
+            name="borrower"
+            className="input"
+            required
+            maxLength={LOAN_TEXT_LIMITS.borrower}
+            placeholder="Name"
+          /></label>
+        </div>
+        <div>
+          <label className="block"><span className="label">Verwendungsort / Zweck</span>
+          <input name="purpose" maxLength={LOAN_TEXT_LIMITS.purpose} className="input" /></label>
+        </div>
+        <DateTimeField key={`start-${dates.key}`} name="startDate" label="Von (Datum + Uhrzeit)" />
+        <DateTimeField key={`end-${dates.key}`} name="endDate" label="Bis (Datum + Uhrzeit)" />
+        {item.quantity > 1 && (
+          <div>
+            <label className="block"><span className="label">Stückzahl</span>
+            <input
+              name="quantity"
+              type="number"
+              min={1}
+              max={item.availableQuantity}
+              defaultValue={1}
+              className="input tabular-nums"
+            /></label>
+            <p className="mt-1.5 text-xs text-muted">
+              {item.availableQuantity} von {item.quantity} verfügbar.
+            </p>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {state.error
+          ? <p role="alert" className="text-sm text-danger-700">{state.error}</p>
+          : unavailable && <p className="text-sm text-muted">{unavailable}</p>}
+        <SubmitButton className="btn-primary" disabled={unavailable != null}>
+          Entleihen
+        </SubmitButton>
+      </div>
+    </form>
+  );
 }
 
 export function ItemDetail({
@@ -138,7 +205,7 @@ export function ItemDetail({
           {item.categoryNames.map((n) => (
             <span
               key={n}
-              className="inline-flex h-6 items-center rounded-md bg-neutral-100 px-2 text-xs text-secondary"
+              className="inline-flex min-h-6 max-w-full items-center rounded-md bg-neutral-100 px-2 text-xs text-secondary [overflow-wrap:anywhere]"
             >
               {n}
             </span>
@@ -186,11 +253,11 @@ export function ItemDetail({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <Breadcrumbs className="mb-2" items={[{ label: "Inventar", href: "/intern/inventar" }, { label: boardName, href: `/intern/inventar/${item.boardId}` }, { label: item.name || "Gegenstand" }]} />
-          <h1 className="flex flex-wrap items-center gap-2.5 text-2xl font-bold text-primary">
+          <h1 className="flex flex-wrap items-center gap-2.5 text-2xl font-bold text-primary [overflow-wrap:anywhere]">
             {item.name || "(ohne Bezeichnung)"}
             {openDefects.length > 0 && (
               <span className="inline-flex h-6 items-center gap-1 rounded-md bg-warning-50 px-2 text-xs font-medium text-warning-800 ring-1 ring-inset ring-warning-200">
-                <Icon icon={TriangleAlert} size={14} /> {openDefects.length} Mangel
+                <Icon icon={TriangleAlert} size={14} /> {openDefects.length} {openDefects.length === 1 ? "Mangel" : "Mängel"}
               </span>
             )}
           </h1>
@@ -208,7 +275,7 @@ export function ItemDetail({
         </button>}
       </div>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
       {/* Stammdaten — Seitenleiste ab lg, mobil oben */}
       {stamm.length > 0 && (
         <aside className="card p-5 lg:sticky lg:top-6 lg:order-2">
@@ -243,13 +310,13 @@ export function ItemDetail({
         {canEdit && <form action={createDefectAction} className="mb-4 flex flex-wrap items-end gap-2">
           <input type="hidden" name="itemId" value={item.id} />
           <div className="min-w-[12rem] flex-1">
-            <label className="label">Mangel melden</label>
+            <label className="block"><span className="label">Mangel melden</span>
             <input
               name="description"
               className="input"
               required
               placeholder="z. B. Bein wackelt"
-            />
+            /></label>
           </div>
           <SubmitButton className="btn-primary">Melden</SubmitButton>
         </form>}
@@ -344,54 +411,7 @@ export function ItemDetail({
           <p className="text-sm text-muted">Noch keine Vorgänge.</p>
         )}
 
-        {canEdit && <form
-          action={createLoanAction}
-          className="mt-4 space-y-3 rounded-xl border border-subtle bg-sunken/40 p-4"
-        >
-          <input type="hidden" name="itemId" value={item.id} />
-          <p className="text-sm font-semibold text-primary">Manueller Entleihvorgang</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="label">Entleiher</label>
-              <input
-                name="borrower"
-                className="input"
-                required
-                placeholder="Name"
-              />
-            </div>
-            <div>
-              <label className="label">Verwendungsort / Zweck</label>
-              <input name="purpose" className="input" />
-            </div>
-            <DateTimeField name="startDate" label="Von (Datum + Uhrzeit)" />
-            <DateTimeField name="endDate" label="Bis (Datum + Uhrzeit)" />
-            {item.quantity > 1 && (
-              <div>
-                <label className="label">Stückzahl</label>
-                <input
-                  name="quantity"
-                  type="number"
-                  min={1}
-                  max={item.availableQuantity}
-                  defaultValue={1}
-                  className="input tabular-nums"
-                />
-                <p className="mt-1.5 text-xs text-muted">
-                  {item.availableQuantity} von {item.quantity} verfügbar.
-                </p>
-              </div>
-            )}
-          </div>
-          <div className="flex justify-end">
-            <SubmitButton
-              className="btn-primary"
-              disabled={item.quantity > 1 && item.availableQuantity <= 0}
-            >
-              Entleihen
-            </SubmitButton>
-          </div>
-        </form>}
+        {canEdit && <CreateLoanForm item={item} />}
       </section>
 
       {/* Kaufbelege */}
@@ -418,6 +438,7 @@ export function ItemDetail({
             router.refresh();
           }}
           onOptionAdded={onOptionAdded}
+          leaveAfterDelete
         />
       )}
     </div>

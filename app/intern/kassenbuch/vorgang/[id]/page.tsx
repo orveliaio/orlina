@@ -56,7 +56,7 @@ export default async function CashbookEntryPage({ params }: {
         access = await requireCashbookEntry(user, Number((await params).id));
     }
     catch {
-        return <section className="card p-5">Sie haben nicht die nötigen Rechte für diesen Kassenbuchvorgang.</section>;
+        return <div className="card space-y-2 p-5"><h1 className="text-base font-semibold text-primary">Kein Zugriff</h1><p className="text-sm text-secondary">Sie haben nicht die nötigen Rechte für diesen Kassenbuchvorgang.</p></div>;
     }
     const { book, permission } = access;
     const entry = await entryWithDocuments(access.entry);

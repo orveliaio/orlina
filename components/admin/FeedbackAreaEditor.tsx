@@ -3,7 +3,8 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -50,7 +51,7 @@ export function FeedbackAreaEditor({
     area.targetStatusId ? String(area.targetStatusId) : "",
   );
 
-  const [targetState, targetAction, targetPending] = useActionState(
+  const [targetState, targetAction, targetPending, targetRef] = useFormAction(
     setFeedbackAreaTargetAction.bind(null, area.id),
     {} as State,
   );
@@ -88,10 +89,10 @@ export function FeedbackAreaEditor({
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
-        <form action={targetAction} className="flex flex-wrap items-end gap-2 max-sm:w-full">
+        <form ref={targetRef} action={targetAction} className="flex flex-wrap items-end gap-2 max-sm:w-full">
           <div className="w-full sm:w-56">
             <label className="label">Ziel-Board</label>
-            <Select
+            <Select ariaLabel="Ziel-Board"
               name="boardId"
               value={boardId}
               onChange={(v) => {
@@ -107,7 +108,7 @@ export function FeedbackAreaEditor({
           </div>
           <div className="w-full sm:w-56">
             <label className="label">Ziel-Spalte</label>
-            <Select
+            <Select ariaLabel="Ziel-Spalte"
               name="statusId"
               value={statusId}
               onChange={setStatusId}

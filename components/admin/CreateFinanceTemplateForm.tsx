@@ -3,30 +3,31 @@
 
 "use client";
 
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import {
   createFinanceTemplateAction,
   type State,
 } from "@/app/vorlagen/finanzen/actions";
 
 export function CreateFinanceTemplateForm() {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     createFinanceTemplateAction,
     {} as State,
   );
   return (
     <form
+      ref={formRef}
       action={action}
       noValidate
       className="card grid gap-3 p-4 sm:grid-cols-[1fr_2fr_auto] sm:items-end"
     >
       <div>
-        <label className="label">Template-Name</label>
-        <input name="name" className="input" required />
+        <label className="block"><span className="label">Template-Name</span>
+        <input name="name" className="input" required /></label>
       </div>
       <div>
-        <label className="label">Beschreibung (optional)</label>
-        <input name="description" className="input" />
+        <label className="block"><span className="label">Beschreibung (optional)</span>
+        <input name="description" className="input" /></label>
       </div>
       <button type="submit" disabled={pending} className="btn-primary">
         Anlegen

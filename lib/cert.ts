@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { createHash, hash } from "node:crypto";
 import forge from "node-forge";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 
@@ -37,6 +38,107 @@ function pickLeaf(certs: forge.pki.Certificate[]): forge.pki.Certificate {
 }
 
 /**
+ * node-forge leitet den Schlüssel synchron ab, und die Zahl der Iterationen steht in
+ * der hochgeladenen Datei: Ein absurd hoher Wert hielte den ganzen Server an. Übliche
+ * Dateien liegen je Ableitung bei 2.000 bis 100.000 (Java-Keystores); Firefox und
+ * Thunderbird verwenden 600.000 für Schlüssel, Zertifikat und Prüfsumme, ältere Fassungen
+ * davon mit 3DES und damit sieben Durchläufen. Nativ gerechnet bleibt auch das im
+ * Bereich von ein bis zwei Sekunden statt rund 14 s.
+ */
+const MAX_KDF_ITERATIONS = 9_000_000;
+/** Die PKCS#12-Ableitung ruft je Runde eine eigene Hashfunktion auf und ist etwa doppelt so teuer wie PBKDF2. */
+const PKCS12_ROUND_COST = 2;
+const NATIVE_HASHES = new Set(["sha1", "sha256", "sha384", "sha512"]);
+
+/**
+ * Zustand am gemeinsamen node-forge statt in diesem Modul: Next.js bündelt lib/cert.ts mehrfach, der Zähler
+ * wird aber nur einmal eingebaut und muss das Budget jeder Kopie sehen.
+ */
+type KdfState = { budget: number | null; installed: boolean };
+const kdf = ((forge as unknown as { __orlinaKdf?: KdfState }).__orlinaKdf ??= { budget: null, installed: false });
+
+function spendIterations(count: unknown, length: unknown, digestLength: number, cost: number) {
+  if (kdf.budget === null) return;
+  // Je angefangenem Hashblock des Schlüssels laufen alle Iterationen erneut.
+  const blocks = Math.max(1, Math.ceil(Number(length) / digestLength) || 1);
+  kdf.budget -= typeof count === "number" && count > 0 ? count * blocks * cost : 0;
+  if (kdf.budget < 0) {
+    throw new CertError(
+      "Das Zertifikat ist mit ungewöhnlich vielen Schlüssel-Iterationen geschützt und kann nicht verarbeitet werden. Bitte exportiere es mit Standardeinstellungen neu.",
+    );
+  }
+}
+
+type Digest = { algorithm?: string; digestLength: number; blockLength: number };
+
+/** Schlüsselableitung nach RFC 7292, Anhang B.2, mit den Hashfunktionen von Node. */
+function pkcs12Key(password: string | null | undefined, salt: Buffer, id: number, iterations: number, length: number, { algorithm, digestLength: u, blockLength: v }: Digest): Buffer {
+  const secret = password == null ? Buffer.alloc(0) : Buffer.from(`${password}\0`, "utf16le").swap16();
+  const fill = (bytes: Buffer) => bytes.length ? Buffer.alloc(v * Math.ceil(bytes.length / v), bytes) : bytes;
+  const block = Buffer.concat([fill(salt), fill(secret)]);
+  const parts: Buffer[] = [];
+  for (let size = 0; size < length; size += u) {
+    let a = createHash(algorithm!).update(Buffer.alloc(v, id)).update(block).digest();
+    for (let round = 1; round < iterations; round++) a = hash(algorithm!, a, "buffer");
+    parts.push(a);
+    // Jeder Block von I wird um B + 1 erhöht (modulo 2^(8v)).
+    for (let start = 0; start < block.length; start += v) {
+      let carry = 1;
+      for (let i = v - 1; i >= 0; i--) {
+        carry += block[start + i] + a[i % u];
+        block[start + i] = carry & 0xff;
+        carry >>= 8;
+      }
+    }
+  }
+  return Buffer.concat(parts).subarray(0, length);
+}
+
+type KdfHost = {
+  pbe: { generatePkcs12Key: (...args: unknown[]) => unknown };
+  pkcs12: { generateKey: (...args: unknown[]) => unknown };
+  pkcs5: { pbkdf2: (...args: unknown[]) => unknown };
+};
+if (!kdf.installed) {
+  kdf.installed = true;
+  const host = forge as unknown as KdfHost;
+  const { generatePkcs12Key } = host.pbe, { pbkdf2 } = host.pkcs5;
+  host.pbe.generatePkcs12Key = host.pkcs12.generateKey = (password, salt, id, iterations, length, md) => {
+    const digest = (md ?? forge.md.sha1.create()) as Digest;
+    spendIterations(iterations, length, digest.digestLength, PKCS12_ROUND_COST);
+    // Ungewöhnliche Hashfunktionen und ungültige Werte behandelt node-forge selbst.
+    if (!NATIVE_HASHES.has(digest.algorithm ?? "") || !(Number(iterations) >= 1)) return generatePkcs12Key(password, salt, id, iterations, length, digest);
+    const key = pkcs12Key(password as string | null, Buffer.from((salt as forge.util.ByteStringBuffer).bytes(), "latin1"), Number(id), Number(iterations), Number(length), digest);
+    return forge.util.createBuffer(key.toString("latin1"));
+  };
+  // node-forge rechnet nur dann nativ, wenn die Hashfunktion als Name statt als Objekt übergeben wird.
+  host.pkcs5.pbkdf2 = (password, salt, iterations, length, md, ...rest) => {
+    const digest = md && typeof md === "object" ? (md as Digest) : null;
+    spendIterations(iterations, length, digest?.digestLength ?? 20, 1);
+    // OpenSSL und Firefox leiten aus UTF-8 ab; node-forge schnitte Umlaute sonst auf ein Byte zurück.
+    const secret = typeof password === "string" ? Buffer.from(password, "utf8").toString("latin1") : password;
+    return pbkdf2(secret, salt, iterations, length, digest && NATIVE_HASHES.has(digest.algorithm ?? "") ? digest.algorithm : md, ...rest);
+  };
+}
+
+/** Öffnet eine .p12 aus fremder Hand mit begrenztem Rechenaufwand. */
+export function openP12(p12Der: Buffer, passphrase: string): forge.pkcs12.Pkcs12Pfx {
+  kdf.budget = MAX_KDF_ITERATIONS;
+  try {
+    const asn1 = forge.asn1.fromDer(
+      forge.util.createBuffer(p12Der.toString("binary")),
+    );
+    return forge.pkcs12.pkcs12FromAsn1(asn1, false, passphrase);
+  } catch (error) {
+    // Der Zähler kann aus einer anderen Kopie dieses Moduls stammen, mit einer eigenen CertError-Klasse.
+    if (error instanceof Error && error.name === "CertError" && !(error instanceof CertError)) throw new CertError(error.message);
+    throw error;
+  } finally {
+    kdf.budget = null;
+  }
+}
+
+/**
  * Öffnet eine .p12 mit der Passphrase und liest Inhaber/Gültigkeit des
  * Signatur-Zertifikats. Wirft CertError bei falscher Passphrase, fehlendem
  * (kompatiblem) Schlüssel oder fehlendem Zertifikat — zur Validierung beim
@@ -45,11 +147,9 @@ function pickLeaf(certs: forge.pki.Certificate[]): forge.pki.Certificate {
 export function inspectP12(p12Der: Buffer, passphrase: string): CertInfo {
   let p12: forge.pkcs12.Pkcs12Pfx;
   try {
-    const asn1 = forge.asn1.fromDer(
-      forge.util.createBuffer(p12Der.toString("binary")),
-    );
-    p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, passphrase);
-  } catch {
+    p12 = openP12(p12Der, passphrase);
+  } catch (error) {
+    if (error instanceof CertError) throw error;
     throw new CertError(
       "Zertifikat oder Passwort ungültig — die Datei ließ sich nicht öffnen.",
     );

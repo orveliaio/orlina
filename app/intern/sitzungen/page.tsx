@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import Link from "next/link";
 import { MeetingDialog } from "@/components/meetings/Dialog";
 import { requireUser } from "@/lib/auth";
-import { accessibleAreas, accessibleMeetings, meetingAccessLevel, personalTopics } from "@/lib/meetings/access";
+import { accessibleAreas, accessibleMeetings, openMeetings, personalTopics } from "@/lib/meetings/access";
 import { readableCard } from "@/lib/meetings/service";
 import { MeetingActionForm } from "@/components/meetings/ActionForm";
 import { TopicFields } from "@/components/meetings/Fields";
@@ -26,7 +26,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
   let cardId: number | null = null;
   if (query.card != null) { cardId = parseApiId(query.card); if (!cardId) notFound(); try { await readableCard(user,cardId); } catch { notFound(); } }
   const targets:{value:string;label:string}[] = [];
-  for(const meeting of rows){const level=await meetingAccessLevel(user,meeting);if(meeting.state!=="closed"&&(level==="write"||!meeting.submissionDeadline||meeting.submissionDeadline.getTime()>=Date.now()))targets.push({value:String(meeting.id),label:meeting.title});}
+  for(const meeting of await openMeetings(user,rows)){if(meeting.accessLevel==="write"||!meeting.submissionDeadline||meeting.submissionDeadline.getTime()>=Date.now())targets.push({value:String(meeting.id),label:meeting.title});}
   const history:Record<number,Awaited<ReturnType<typeof personalTopicHistory>>>={};
   for(const topic of [...backlog,...past])history[topic.id]=await personalTopicHistory(user,topic.id);
     const topicItem=(topic:typeof backlog[number],past:boolean)=>{const withdrawn=history[topic.id].at(-1)?.state==="withdrawn";return <article key={topic.id} data-personal-topic={topic.id} className="py-1"><details className="group/topic"><summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2 py-2 hover:bg-surface-hover [&::-webkit-details-marker]:hidden"><Icon icon={ChevronRight} size={16} className="mt-0.5 shrink-0 text-muted transition-transform duration-fast group-open/topic:rotate-90"/><span className="min-w-0 flex-1 break-words text-sm font-medium text-primary">{topic.title}</span>{past?<span className="inline-flex h-6 shrink-0 items-center rounded-md bg-success-50 px-2 text-xs font-medium text-success-800 ring-1 ring-inset ring-success-200">{topic.resolvedAt?"Erledigt":"Behandelt"}</span>:withdrawn&&<span className="inline-flex h-6 shrink-0 items-center rounded-md bg-danger-50 px-2 text-xs font-medium text-danger-800 ring-1 ring-inset ring-danger-200">Zurückgezogen</span>}</summary><div className="space-y-3 pb-3 pl-8 pr-2 pt-1"><Link href={`/intern/sitzungen/top/${topic.id}`} aria-label={topic.title} className="inline-flex items-center gap-1 text-sm font-medium text-link hover:underline">Thema öffnen <Icon icon={ArrowRight} size={14}/></Link><TopicTrail entries={history[topic.id]} personal/>{!past&&<div className="flex flex-col gap-2 [&>button]:w-full [&>form>button]:flex-1 [&>form>fieldset]:hidden [&>form>p]:basis-full"><TopicTransferControl id={topic.id} targets={targets} personal/>{withdrawn&&<MeetingActionForm action={resolvePersonalTopicAction.bind(null,topic.id)} compact submit="Als erledigt markieren">{null}</MeetingActionForm>}</div>}</div></details></article>;};

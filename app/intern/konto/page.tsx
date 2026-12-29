@@ -37,6 +37,7 @@ export default async function KontoPage() {
       name: apiTokens.name,
       prefix: apiTokens.prefix,
       scope: apiTokens.scope,
+      restricted: apiTokens.restricted,
       createdAt: apiTokens.createdAt,
       lastUsedAt: apiTokens.lastUsedAt,
     })
@@ -67,6 +68,7 @@ export default async function KontoPage() {
     scope: t.scope,
     createdAt: t.createdAt.toISOString(),
     lastUsedAt: t.lastUsedAt ? t.lastUsedAt.toISOString() : null,
+    restricted: t.restricted,
     boards: boardsByToken.get(t.id) ?? [],
   }));
   const baseUrl = env.APP_BASE_URL.replace(/\/$/, "");

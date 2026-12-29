@@ -18,11 +18,10 @@ export function receiptsActive(board: Pick<Board, "attachmentFields">): boolean 
   return board.attachmentFields == null || board.attachmentFields.includes("receipts");
 }
 
-/** Spalten, in denen Antragstellende eine neue Fassung einreichen dürfen (inkl. Nachreichungsspalte). */
-export function amendmentStatusIds(board: Pick<Board, "resubmitStatusId">, statuses: Pick<RoleStatus, "id" | "allowsAmendment">[]): number[] {
-  const ids = statuses.filter(status => status.allowsAmendment).map(status => status.id);
-  if (board.resubmitStatusId != null && statuses.some(status => status.id === board.resubmitStatusId) && !ids.includes(board.resubmitStatusId)) ids.push(board.resubmitStatusId);
-  return ids;
+/** Spalten, in denen Antragstellende eine neue Fassung einreichen dürfen (inkl. Nachreichungsspalte), nie Sperr- oder Abschlussspalten. */
+export function amendmentStatusIds(board: Pick<Board, "resubmitStatusId" | "completedStatusId" | "expiredStatusId" | "rejectedStatusId" | "withdrawnStatusId">, statuses: Pick<RoleStatus, "id" | "allowsAmendment" | "isLockColumn">[]): number[] {
+  const finals = finalStatusIds(board);
+  return statuses.filter(status => (status.allowsAmendment || status.id === board.resubmitStatusId) && !status.isLockColumn && !finals.includes(status.id)).map(status => status.id);
 }
 
 /** Abschlussspalten: Karten dort gelten als erledigt (Jahresabschluss, Übertrag, Live-Ausgaben). */
@@ -38,8 +37,10 @@ export function noForecastStatusIds(board: Pick<Board, "completedStatusId" | "ex
 /**
  * Fehlende bzw. ungültige Pflichtrollen als lesbare Meldungen. Leer = vollständig.
  * Gilt nur für Antragsboards; andere Boards liefern immer eine leere Liste.
+ * `settings` prüft zusätzlich die Nachreichungsspalte: Eine früher erlaubte Auswahl muss beim nächsten
+ * Speichern korrigiert werden, legt aber weder Formular noch Rückzug eines bestehenden Boards still.
  */
-export function applicationRoleIssues(board: RoleBoard, statuses: RoleStatus[], options: { skipReceipts?: boolean } = {}): string[] {
+export function applicationRoleIssues(board: RoleBoard, statuses: RoleStatus[], options: { skipReceipts?: boolean; settings?: boolean } = {}): string[] {
   if (!board.isApplicationBoard) return [];
   const issues: string[] = [];
   const byId = new Map(statuses.map(status => [status.id, status]));
@@ -62,8 +63,8 @@ export function applicationRoleIssues(board: RoleBoard, statuses: RoleStatus[], 
     if (!statuses.some(status => status.isReceiptTrigger)) issues.push("Es ist keine Spalte festgelegt, in der Quittungen eingereicht werden können.");
     if (!has(board.receiptToStatusId)) issues.push("Die Quittungs-Zielspalte fehlt.");
   }
-  const blockedAmendments = statuses.filter(status => status.allowsAmendment && (status.isLockColumn || finals.includes(status.id)));
-  if (blockedAmendments.length) issues.push(`Änderungsspalten dürfen keine Sperr- oder Abschlussspalten sein: ${blockedAmendments.map(status => status.name).join(", ")}.`);
+  const blockedAmendments = statuses.filter(status => (status.allowsAmendment || options.settings && status.id === board.resubmitStatusId && status.id !== board.withdrawnStatusId) && (status.isLockColumn || finals.includes(status.id)));
+  if (blockedAmendments.length) issues.push(`Änderungs- und Nachreichungsspalten dürfen keine Sperr- oder Abschlussspalten sein: ${blockedAmendments.map(status => status.name).join(", ")}.`);
   return issues;
 }
 

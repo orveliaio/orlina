@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
   const codeChallenge = pkceChallenge(verifier);
 
   const session = await getSession();
-  session.oauth = { state, nonce, verifier, redirectUri, next };
+  session.oauth = { state, nonce, verifier, redirectUri, next, startedAt: Date.now() };
   await saveSession(session);
 
   return NextResponse.redirect(

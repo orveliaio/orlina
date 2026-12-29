@@ -3,21 +3,17 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { createGroupAction, type State } from "@/app/admin/groups/actions";
 
 const initial: State = {};
 
 export function CreateGroupForm() {
-  const [state, action, pending] = useActionState(createGroupAction, initial);
-  const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (state.success) ref.current?.reset();
-  }, [state.success]);
+  const [state, action, pending, formRef] = useFormAction(createGroupAction, initial);
 
   return (
     <form
-      ref={ref}
+      ref={formRef}
       action={action}
       noValidate
       className="card grid gap-3 p-4 sm:grid-cols-[1fr_2fr_auto] sm:items-end"

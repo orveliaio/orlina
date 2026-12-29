@@ -41,7 +41,9 @@ export type AntragRow = {
 
 export type FinanceData = {
   /** Set for account-based finance overviews (one account and year, Migration 0118). */
-  accountModel?: { accountName: string; year: number; cashbook: { id: number; name: string } | null; cashbookUnreadable: boolean };
+  accountModel?: { accountName: string; year: number; cashbook: { id: number; name: string } | null };
+  /** Kassenbuch vorhanden, aber im Papierkorb oder für den Eigentümer der Übersicht nicht lesbar: Buchungen fehlen. */
+  cashbookUnreadable: boolean;
   accountNames: string[];
   // Effektiv für die Ausgaben-Berechnung (Live & Tatsächlich) genutzte Konten.
   expenseAccountNames: string[];
@@ -116,7 +118,8 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
   if (!fb.legacySources) {
     const projection = await accountFinanceProjection(fb);
     return {
-      accountModel: { accountName: projection.accountName, year: fb.year!, cashbook: projection.cashbook, cashbookUnreadable: projection.cashbookUnreadable },
+      accountModel: { accountName: projection.accountName, year: fb.year!, cashbook: projection.cashbook },
+      cashbookUnreadable: projection.cashbookUnreadable,
       accountNames: [projection.accountName],
       expenseAccountNames: [projection.accountName],
       expenseAccountsOverridden: false,
@@ -158,7 +161,7 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
 
   const { accessible, inaccessible } = await resolveSourceBoards(fb);
   const accessibleIds = accessible.map((s) => s.id);
-  const expiredStatuses = new Map(accessible.map((s) => [s.id, s.expiredStatusId]));
+  const excludedStatuses = new Map(accessible.map((s) => [s.id, s.excludedStatusIds]));
 
   const sourceCards =
     accessibleIds.length && accountIds.length
@@ -200,16 +203,16 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
   const liveByTitle = new Map<string, number>();
   const actualByTitle = new Map<string, number>();
   const expenseRows = sourceCards.flatMap((c) => {
-    const expired = expiredStatuses.get(c.boardId) === c.statusId;
+    const excluded = !!excludedStatuses.get(c.boardId)?.includes(c.statusId);
     const rows = c.budgetMode === "positions" ? byCard.get(c.id) ?? [] : [c];
-    return rows.map((row) => ({ ...row, expired }));
+    return rows.map((row) => ({ ...row, excluded }));
   });
   for (const c of expenseRows) {
     const t = c.budgetTitle ?? "";
     if (!t) continue;
     // Ausgaben-Berechnung nur für die (ggf. eingeschränkten) Ausgaben-Konten.
     if (c.accountId == null || !expenseSet.has(c.accountId)) continue;
-    if (!c.expired) {
+    if (!c.excluded) {
       const live = c.actualAmount ?? c.approvedAmount ?? 0;
       liveByTitle.set(t, (liveByTitle.get(t) ?? 0) + live);
     }
@@ -220,6 +223,7 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
 
   const ledgerProjection = fb.cashbookId ? await cashbookFinanceProjection(fb,accessibleIds,accountIds) : null;
   return {
+    cashbookUnreadable: !!ledgerProjection?.cashbookUnreadable,
     accountNames: accountRows.map((a) => a.name),
     expenseAccountNames: expenseAccountsOverridden
       ? validOverride.map((a) => a.name)

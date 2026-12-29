@@ -18,6 +18,7 @@ import {
 } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { getUserGroupIds } from "@/lib/authz";
+import { parseDbId } from "@/lib/ids";
 import { INVENTORY_FIELD_KEYS } from "@/lib/inventory-fields";
 
 // Zugriffsmodell der Inventar-Boards = identisch zu den Kanban-Boards:
@@ -116,7 +117,7 @@ export async function getAccessibleInventoryBoards(
 export async function getInventoryBoardById(
   boardId: number,
 ): Promise<InventoryBoard | undefined> {
-  if (!Number.isInteger(boardId)) return undefined;
+  if (parseDbId(boardId) == null) return undefined;
   const rows = await db
     .select()
     .from(inventoryBoards)

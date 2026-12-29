@@ -74,7 +74,7 @@ export default async function GroupsPage() {
                 buttonLabel="Löschen"
                 buttonClassName="btn-danger"
                 title={`Gruppe „${g.name}" löschen`}
-                message="Die Gruppe wird gelöscht; Mitgliedschaften und Board-/Finanzboard-Freigaben an diese Gruppe entfallen."
+                message="Mitgliedschaften in dieser Gruppe und alle Freigaben an sie wirken danach nicht mehr."
               />
             </div>
           </div>

@@ -1009,6 +1009,27 @@
       "when": 1797519600000,
       "tag": "0143_meeting_document_links",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1797606000000,
+      "tag": "0144_purge_closed_references",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1797692400000,
+      "tag": "0145_booking_number_gaps",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1797778800000,
+      "tag": "0146_lookup_indexes",
+      "breakpoints": true
     }
   ]
 }

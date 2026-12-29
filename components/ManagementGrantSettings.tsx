@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useActionState, useId } from "react";
+import { useId } from "react";
 import { Select } from "@/components/Select";
 import { SubmitButton } from "@/components/SubmitButton";
+import { useFormAction } from "@/components/useFormAction";
 
 export type ManagementPerson = { id: number; username: string; name: string | null };
 export type ManagementState = { error?: string; success?: string };
@@ -13,14 +14,14 @@ export function ManagementGrantSettings({ action: save, description, candidates,
   description: string; candidates: ManagementPerson[]; managers: (ManagementPerson & { active: boolean })[];
   protectedDescription?: string;
 }) {
-  const [state, action] = useActionState(save, {});
+  const [state, action, , formRef] = useFormAction(save, {});
   const selectorId = useId();
   const available = candidates.filter(person => !managers.some(manager => manager.id === person.id));
   const label = (person: ManagementPerson) => person.name ? `${person.name} (${person.username})` : person.username;
   return <div className="space-y-4">
     <p className="text-sm text-slate-600">{description}</p>
     <p className="text-sm text-slate-500">Auswählbar sind Personen mit schreibendem Zugriff, auch über Gruppen. Ohne aktuellen Schreibzugriff ruhen die Verwaltungsrechte; bei erneutem Schreibzugriff gelten sie wieder. {protectedDescription}</p>
-    <form action={action} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+    <form ref={formRef} action={action} className="flex flex-col gap-3 sm:flex-row sm:items-end">
       <input type="hidden" name="operation" value="add" />
       <div className="min-w-0 flex-1"><label className="label" htmlFor={selectorId}>Person mit Schreibzugriff</label>
         <Select key={available.map(person => person.id).join(",")} id={selectorId} name="userId" searchable searchPlaceholder="Person suchen…" placeholder="Person auswählen…" options={available.map(person => ({ value: String(person.id), label: label(person) }))} disabled={!available.length} />

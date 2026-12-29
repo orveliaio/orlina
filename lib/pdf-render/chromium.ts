@@ -24,6 +24,7 @@
  * bisherigen pdf-lib-Generatoren zurück.
  */
 import type { Browser } from "playwright-core";
+import { processState } from "@/lib/process-state";
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFString } from "pdf-lib";
 
 export class PdfRendererUnavailable extends Error {
@@ -32,6 +33,8 @@ export class PdfRendererUnavailable extends Error {
     this.name = "PdfRendererUnavailable";
   }
 }
+/** Über den Namen: Der geteilte Browserstart kann aus einer anderen Kopie dieses Moduls stammen. */
+export const isRendererUnavailable = (error: unknown): error is PdfRendererUnavailable => error instanceof Error && error.name === "PdfRendererUnavailable";
 
 export type PdfFormat = "A4" | "A3";
 
@@ -53,10 +56,12 @@ const IDLE_MS = Number(process.env.PDF_CHROMIUM_IDLE_MS) || (process.env.NODE_TE
 const MAX_PARALLEL = 2;
 const RENDER_TIMEOUT_MS = 60_000;
 
-let browserPromise: Promise<Browser> | null = null;
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
-let active = 0;
-const waiting: (() => void)[] = [];
+const shared = processState("pdf-chromium", () => ({
+  browser: null as Promise<Browser> | null,
+  idleTimer: null as ReturnType<typeof setTimeout> | null,
+  active: 0,
+  waiting: [] as (() => void)[],
+}));
 
 async function launch(): Promise<Browser> {
   try {
@@ -73,40 +78,48 @@ async function launch(): Promise<Browser> {
         ...(process.env.PDF_CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
       ],
     });
-    browser.on("disconnected", () => {
-      browserPromise = null;
-    });
     return browser;
   } catch (error) {
-    browserPromise = null;
     throw new PdfRendererUnavailable(error);
   }
 }
 
 function getBrowser(): Promise<Browser> {
-  if (!browserPromise) browserPromise = launch();
-  return browserPromise;
+  if (shared.browser) return shared.browser;
+  const current = launch();
+  shared.browser = current;
+  // Nach einem Absturz startet der nächste Aufruf neu. Nur den eigenen Eintrag verwerfen: Es kann längst ein neuer Browser laufen.
+  const forget = () => {
+    if (shared.browser === current) shared.browser = null;
+  };
+  current.then((browser) => {
+    browser.on("disconnected", forget);
+    if (!browser.isConnected()) forget();
+  }, forget);
+  return current;
 }
 
 async function acquire() {
-  if (idleTimer) {
-    clearTimeout(idleTimer);
-    idleTimer = null;
+  if (shared.idleTimer) {
+    clearTimeout(shared.idleTimer);
+    shared.idleTimer = null;
   }
-  if (active >= MAX_PARALLEL) await new Promise<void>((resolve) => waiting.push(resolve));
-  active++;
+  if (shared.active >= MAX_PARALLEL) await new Promise<void>((resolve) => shared.waiting.push(resolve));
+  else shared.active++;
 }
 
 function release() {
-  active--;
-  waiting.shift()?.();
-  if (active === 0 && waiting.length === 0) {
-    idleTimer = setTimeout(() => {
-      const current = browserPromise;
-      browserPromise = null;
+  // Ein frei werdender Platz geht direkt an den nächsten Wartenden über (der Zähler bleibt dann gleich).
+  const next = shared.waiting.shift();
+  if (next) return next();
+  shared.active--;
+  if (shared.active === 0) {
+    shared.idleTimer = setTimeout(() => {
+      const current = shared.browser;
+      shared.browser = null;
       void current?.then((browser) => browser.close()).catch(() => undefined);
     }, IDLE_MS);
-    idleTimer.unref?.();
+    shared.idleTimer.unref?.();
   }
 }
 
@@ -259,12 +272,6 @@ export async function renderPdfWithBoxes(
     } finally {
       await context.close().catch(() => undefined);
     }
-  } catch (error) {
-    if (error instanceof PdfRendererUnavailable) throw error;
-    if (error instanceof Error && /Target (page, context or browser )?closed|Browser has been closed|has been disconnected/i.test(error.message)) {
-      browserPromise = null;
-    }
-    throw error;
   } finally {
     release();
   }
@@ -304,13 +311,6 @@ export async function renderPdf(html: string, options: RenderOptions = {}): Prom
     } finally {
       await context.close().catch(() => undefined);
     }
-  } catch (error) {
-    if (error instanceof PdfRendererUnavailable) throw error;
-    // Abgestürzter Browser: beim nächsten Aufruf neu starten.
-    if (error instanceof Error && /Target (page, context or browser )?closed|Browser has been closed|has been disconnected/i.test(error.message)) {
-      browserPromise = null;
-    }
-    throw error;
   } finally {
     release();
   }
@@ -326,7 +326,7 @@ export async function withPdfFallback<T>(primary: () => Promise<T>, fallback: ()
   try {
     return await primary();
   } catch (error) {
-    if (!(error instanceof PdfRendererUnavailable)) throw error;
+    if (!isRendererUnavailable(error)) throw error;
     console.warn(`[pdf] ${label}: ${error.message} — verwende pdf-lib-Fallback.`);
     return fallback();
   }

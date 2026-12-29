@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
 
 test("catalog-source upgrade preserves accounts, cashbooks, frozen plans and posted bookings", { skip: !process.env.TEST_BUDGET_CATALOG_MIGRATION_DATABASE_URL }, async () => {
@@ -30,9 +31,10 @@ test("catalog-source upgrade preserves accounts, cashbooks, frozen plans and pos
     await pool.query("insert into cashbook_entries(cashbook_id,creator_id,state,role,authorized_at,data) values ($1,$2,'posted','speaker',now(),$3)",[book,owner,JSON.stringify({cardId:card,business:false,number:"Original number",receiptIds:[],amount:12345,budgetTitle:"Historical title",holder:"Original holder",iban:"DE89370400440532013000",bank:"Original bank",purpose:"Original purpose",place:"",date:""})]);
     const tables=["accounts","cashbooks","cards","card_budget_plans","cashbook_entries"];
     const snapshot=async()=>Promise.all(tables.map(async table=>[table,(await pool.query(`select * from ${table} order by ${table==="card_budget_plans"?"card_id":"id"}`)).rows] as const));
-    const before=await snapshot();await migrate(drizzle(pool),{migrationsFolder:"drizzle"});
-    const after=await snapshot();for(const [table,rows] of after){if(["accounts","cashbooks"].includes(table))for(const row of rows){assert.equal(row.deleted_at,null);delete row.deleted_at;}if(table==="accounts"||table==="cashbooks")for(const row of rows){assert.equal(row.finance_board_id,null);delete row.finance_board_id;}}
+    const before=await snapshot();await migrateThrough(pool, 105);
+    const after=await snapshot();for(const [table,rows] of after){if(table==="accounts"||table==="cashbooks")for(const row of rows){assert.equal(row.finance_board_id,null);delete row.finance_board_id;}}
     assert.deepEqual(after,before,"no stored allocation, lock, booking, balance or settings value is rewritten");
-    const migrated=await snapshot();await migrate(drizzle(pool),{migrationsFolder:"drizzle"});assert.deepEqual(await snapshot(),migrated);
+    const migrated=await snapshot();await migrateThrough(pool, 105);assert.deepEqual(await snapshot(),migrated);
+    await migrateToLatest(pool);
   }finally{await pool.end();await rm(temporary,{recursive:true,force:true});}
 });

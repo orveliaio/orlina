@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { buildRows, canCarryYearEndReserve, davonLabel, davonSum, davonSumWithinLimit, effectivePlannedAmount, freeAmount, isSumOfDavon, parseYearEndReserveInput, reserveShortfall, reserveTitles, summarizeExpenses, type PlanItem } from "../lib/finance-plan";
 import type { FinanceData } from "../lib/finance-data";
 import { buildFinanceTable } from "../lib/finance-export";
+import { parseEuroToCents } from "../lib/money";
 
 const item = (id: number, parentId: number | null, haushaltstitel: string, title: string, plannedAmount: number | null, yearEndReserve: number | null = null): PlanItem =>
   ({ id, financeBoardId: 1, parentId, kind: "expense", haushaltstitel, title, plannedAmount, position: id, yearEndReserve });
@@ -37,6 +38,18 @@ test("spending stays on the title number; legacy numbers of davon items keep cou
   assert.equal(bildung.planned, 400, "without davon items the entered Ansatz applies");
   assert.equal(view.spentTotal, 500);
   assert.deepEqual(view.unmatched, [{ title: "9999", spent: 50 }]);
+});
+
+test("title numbers are compared without surrounding spaces", () => {
+  const view = buildRows([item(1, null, "1200 ", "Kultur", 1000)], () => [item(2, 1, " 1220", "Erstiwoche", 500)], new Map([["1200", 300], ["1220 ", 50]]));
+  assert.equal(view.rows[0].spent, 350);
+  assert.equal(view.spentTotal, 350);
+  assert.deepEqual(view.unmatched, []);
+});
+
+test("amounts with a decimal comma accept dots only as thousands separators", () => {
+  assert.deepEqual(["1.234,56", "1234,56", "1.234.567,8", "0,5"].map(parseEuroToCents), [123456, 123456, 123456780, 50]);
+  for (const invalid of ["12.5,00", "1.2.3,45", ".123,00", "1234.567,00"]) assert.equal(parseEuroToCents(invalid), null, invalid);
 });
 
 test("exports list davon items as indented sub rows without own title numbers", () => {

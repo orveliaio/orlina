@@ -47,16 +47,18 @@ const add = (map: Map<string, number>, key: string, value: number) => map.set(ke
 
 /** Wirksamer Ansatz je Titelnummer (nur Ausgaben); Altbestände mit eigener Nummer am Unterpunkt nur ohne Haupttitel. */
 async function titleBudgets(financeBoardId: number) {
-  const items = await db.select().from(financePlanItems).where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, financeBoardId)));
+  // Bestand kann Leerzeichen um die Titelnummer enthalten; Einplanungen verwenden sie ohne.
+  const items = (await db.select().from(financePlanItems).where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, financeBoardId))))
+    .map(item => ({ ...item, haushaltstitel: item.haushaltstitel.trim() }));
   const result = new Map<string, { planned: number; name: string; reserve: number }>();
-  const tops = items.filter(item => item.parentId == null && item.kind === "expense" && item.haushaltstitel.trim());
+  const tops = items.filter(item => item.parentId == null && item.kind === "expense" && item.haushaltstitel);
   for (const top of tops) {
     const planned = effectivePlannedAmount(top, items.filter(item => item.parentId === top.id));
     if (planned == null) continue;
     const entry = result.get(top.haushaltstitel);
     result.set(top.haushaltstitel, { planned: (entry?.planned ?? 0) + planned, name: entry?.name ?? top.title, reserve: (entry?.reserve ?? 0) + (top.yearEndReserve ?? 0) });
   }
-  for (const child of items.filter(item => item.parentId != null && item.kind === "expense" && item.haushaltstitel.trim() && item.plannedAmount != null)) {
+  for (const child of items.filter(item => item.parentId != null && item.kind === "expense" && item.haushaltstitel && item.plannedAmount != null)) {
     if (!tops.some(top => top.haushaltstitel === child.haushaltstitel) && !result.has(child.haushaltstitel)) result.set(child.haushaltstitel, { planned: child.plannedAmount!, name: child.title, reserve: 0 });
   }
   return result;

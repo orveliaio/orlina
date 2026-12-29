@@ -31,13 +31,17 @@ export const appOriginSchema = z.string().url().superRefine((value, ctx) => {
   }
 });
 
+/** Optionale URL; ein leerer Wert gilt wie ein fehlender (siehe .env.example). */
+const optionalUrl = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
+
 const schema = z.object({
   APP_BASE_URL: appOriginSchema.default("http://localhost:3000"),
   // Kanonische Basis für alle öffentlichen Status-, PDF- und Download-Links.
   // Ohne eigenen Wert bleibt das bisherige Verhalten über APP_BASE_URL erhalten.
-  PUBLIC_BASE_URL: appOriginSchema.optional(),
+  PUBLIC_BASE_URL: optionalUrl(appOriginSchema),
   // Optionale eigene Domain des öffentlichen Beschlussregisters (lib/resolutions/hosts.ts).
-  RESOLUTIONS_BASE_URL: appOriginSchema.optional(),
+  RESOLUTIONS_BASE_URL: optionalUrl(appOriginSchema),
   AUTH_SECRET: z.string().min(32, "AUTH_SECRET muss mindestens 32 Zeichen lang sein"),
   ENCRYPTION_KEY: z
     .string()
@@ -47,7 +51,7 @@ const schema = z.object({
   // Öffentlicher Issuer (Browser nutzt authorize/logout); auch iss-Validierung.
   OIDC_ISSUER: z.string().url(),
   // Server-seitiger Issuer aus dem Container (token/jwks/userinfo); default = OIDC_ISSUER.
-  OIDC_INTERNAL_ISSUER: z.string().url().optional(),
+  OIDC_INTERNAL_ISSUER: optionalUrl(z.string().url()),
   OIDC_CLIENT_ID: z.string().min(1),
   OIDC_CLIENT_SECRET: z.string().min(1),
   DATABASE_URL: z

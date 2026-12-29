@@ -3,20 +3,20 @@
 
 "use client";
 
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import {
   createInventoryBoardAction,
   type State,
 } from "@/app/intern/inventar/actions";
 
 export function CreateInventoryBoardForm() {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     createInventoryBoardAction,
     {} as State,
   );
 
   return (
-    <form action={action} noValidate className="card max-w-lg space-y-4 p-6">
+    <form ref={formRef} action={action} noValidate className="card max-w-lg space-y-4 p-6">
       <div>
         <label htmlFor="inv-name" className="label">
           Name des Inventars

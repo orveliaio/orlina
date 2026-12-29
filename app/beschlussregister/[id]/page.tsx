@@ -33,7 +33,7 @@ export default async function PublicResolutionPage({ params }: { params: Promise
           <span className="min-w-0 break-words">{row.resolution.title}</span>
           <ResolutionStatePill state={resolutionState(row.resolution)} row={row.resolution} />
         </h1>
-        <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-small text-muted">
+        <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-small text-muted [overflow-wrap:anywhere]">
           <span className="font-semibold tabular-nums text-brand-700">{row.resolution.number}</span>
           <span>{row.registerName}</span>
           {decided && <span className="tabular-nums">beschlossen am {decided}</span>}

@@ -3,33 +3,34 @@
 
 "use client";
 
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { createTemplateAction, type State } from "@/app/vorlagen/boards/actions";
 
 export function CreateTemplateForm() {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     createTemplateAction,
     {} as State,
   );
   return (
     <form
+      ref={formRef}
       action={action}
       noValidate
       className="card grid gap-3 p-4 sm:grid-cols-[1fr_2fr_auto] sm:items-end"
     >
       <div>
-        <label className="label">Template-Name</label>
-        <input name="name" className="input" required />
+        <label className="block"><span className="label">Template-Name</span>
+        <input name="name" className="input" required /></label>
       </div>
       <div>
-        <label className="label">Beschreibung (optional)</label>
-        <input name="description" className="input" />
+        <label className="block"><span className="label">Beschreibung (optional)</span>
+        <input name="description" className="input" /></label>
       </div>
       <button type="submit" disabled={pending} className="btn-primary">
         {"Anlegen"}
       </button>
       {state.error && (
-        <p className="text-sm text-red-600 sm:col-span-3">{state.error}</p>
+        <p role="alert" className="text-sm text-red-600 sm:col-span-3">{state.error}</p>
       )}
     </form>
   );

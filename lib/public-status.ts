@@ -11,6 +11,7 @@ import {
   PUBLIC_ATTACHMENT_KINDS,
 } from "@/lib/constants";
 import { dbErrorWithoutParams } from "@/lib/db-errors";
+import { isTokenShape } from "@/lib/ids";
 import { isFeedbackToken } from "@/lib/public-feedback-submission";
 import { isArchiveTriggerEnabled } from "@/lib/board-trigger-policy";
 import { publicGates } from "@/lib/public-workflow";
@@ -55,7 +56,6 @@ const NAMED_PUBLIC_KINDS = (
  * `maybeCreateTrackingCard` („wird nicht veröffentlicht") gar nicht geben soll.
  */
 async function isLoanTrackingToken(token: string): Promise<boolean> {
-  if (!token) return false;
   try {
     const [row] = await db
       .select({ inventoryBoardId: boards.inventoryBoardId })
@@ -88,7 +88,7 @@ async function isLoanTrackingToken(token: string): Promise<boolean> {
 export async function resolveApplicationCardId(
   token: string,
 ): Promise<number | null> {
-  if (!token) return null;
+  if (!isTokenShape(token)) return null;
   let row: { id: number; inventoryBoardId: number | null } | undefined;
   try {
     // `cards.board_id` ist NOT NULL mit FK auf boards — der INNER JOIN verliert
@@ -120,7 +120,7 @@ export async function resolveApplicationCardId(
  * öffentliche Kartenseite mehr, ein Änderungs-Ticker wäre nur ein Restsignal.
  */
 export async function isPublicCardStreamToken(token: string): Promise<boolean> {
-  return !(await isLoanTrackingToken(token));
+  return isTokenShape(token) && !(await isLoanTrackingToken(token));
 }
 
 export type PublicDocument = {
@@ -171,7 +171,7 @@ export type PublicApplicationStatus = {
 export async function getApplicationStatusByToken(
   token: string,
 ): Promise<PublicApplicationStatus | undefined> {
-  if (!token) return undefined;
+  if (!isTokenShape(token)) return undefined;
 
   let row;
   try {

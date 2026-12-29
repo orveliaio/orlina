@@ -3,7 +3,8 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useRef } from "react";
+import { callAction } from "@/components/callAction";
 import { FileInput } from "@/components/FileInput";
 import {
   uploadFormDocumentAction,
@@ -11,16 +12,14 @@ import {
 } from "@/app/admin/formular/actions";
 
 export function FormDocUpload() {
+  // Die Auswahl sendet sofort ab. Das Feld wird deshalb auch nach einem Fehler
+  // geleert, sonst ließe sich dieselbe Datei nicht erneut auswählen.
   const [state, action, pending] = useActionState(
-    uploadFormDocumentAction,
+    async (previous: State, form: FormData): Promise<State> =>
+      callAction(() => uploadFormDocumentAction(previous, form)),
     {} as State,
   );
   const formRef = useRef<HTMLFormElement>(null);
-  const [resetKey, setResetKey] = useState(0);
-
-  useEffect(() => {
-    if (state.success) setResetKey((k) => k + 1);
-  }, [state]);
 
   return (
     <form
@@ -30,7 +29,6 @@ export function FormDocUpload() {
       className="flex flex-wrap items-center gap-3"
     >
       <FileInput
-        key={resetKey}
         name="file"
         accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.txt,.csv"
         label="Datei hinzufügen"

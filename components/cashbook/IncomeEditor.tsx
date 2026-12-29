@@ -43,11 +43,11 @@ export function IncomeEditor({ bookId, year, titles, maxDocuments }: { bookId: n
             form.set("amount", amount); form.set("budgetTitle", budgetTitle); form.set("holder", holder); form.set("purpose", purpose); form.set("bookingDate", bookingDate); form.set("confirmation", confirmation);
             for (const file of files) form.append("files", file);
             const result = await postIncomeAction(bookId, {}, form);
-            if (result.error) { setError(result.error); return; }
+            if (result.error) { setError(result.error); setPending(false); return; }
+            // Bis der Vorgang offen ist, bleibt alles gesperrt: Ein zweiter Klick buchte die Einnahme doppelt.
             router.push(result.id ? `/intern/kassenbuch/vorgang/${result.id}` : `/intern/kassenbuch/${bookId}`);
             router.refresh();
-        } catch { setError("Die Einnahme konnte nicht gebucht werden. Bitte erneut versuchen."); }
-        finally { setPending(false); }
+        } catch { setError("Die Einnahme konnte nicht gebucht werden. Bitte erneut versuchen."); setPending(false); }
     }
     return <section data-live-refresh-managed data-live-refresh-dirty={dirty} data-live-refresh-block={dirty || pending || review} className="card space-y-5 p-5">
         <p className="rounded-lg bg-success-50 px-4 py-3 text-sm text-success-900">Einnahmen sind bereits auf dem Konto eingegangen. Sie werden ohne Anweisung und Unterschriften direkt verbindlich gebucht und sind danach nur noch über eine Korrekturbuchung änderbar.</p>

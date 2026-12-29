@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LiveRefreshGuard } from "@/lib/live-refresh-guard";
 import { registerRefreshCoordinator } from "@/lib/live-refresh-client";
@@ -25,7 +25,16 @@ export function AppLiveRefresh() {
   const [waiting, setWaiting] = useState(false);
   const request = useRef<(announce?: boolean) => void>(() => {});
   const guard = useRef<LiveRefreshGuard | null>(null);
+  const redirected = useRef(false);
   const protectedPage = /^\/(intern|admin|finanzen|vorlagen)(\/|$)/.test(pathname);
+
+  // Next.js behält nach redirect() aus einer Server Action die Scrollposition der
+  // alten Seite: Wer unten eine Karte löschte, landete am Ende des Boards.
+  useLayoutEffect(() => {
+    if (!redirected.current) return;
+    redirected.current = false;
+    if (!window.location.hash) window.scrollTo(0, 0);
+  }, [pathname]);
 
   useEffect(() => {
     guard.current = new LiveRefreshGuard();
@@ -33,7 +42,7 @@ export function AppLiveRefresh() {
     let announceChange = false;
     let draftSince = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let resetTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetTimers = new Set<ReturnType<typeof setTimeout>>();
     let lastRefresh = 0;
     let lastInput = 0;
     let inFlightMutations = 0;
@@ -77,7 +86,11 @@ export function AppLiveRefresh() {
             inFlightMutations = Math.max(0, inFlightMutations - 1);
             markSelfMutation();
           };
-          Promise.resolve(result).then(settle, settle);
+          Promise.resolve(result).then((response) => {
+            settle();
+            const target = response?.headers?.get("x-action-redirect")?.split(";")[0];
+            if (target) redirected.current = new URL(target, window.location.href).pathname !== window.location.pathname;
+          }, settle);
           return result;
         }) as typeof window.fetch;
         patchedFetch = true;
@@ -148,8 +161,11 @@ export function AppLiveRefresh() {
     const reset = (e: Event) => {
       if (e.target instanceof HTMLFormElement) {
         const form = e.target;
-        if (resetTimer) clearTimeout(resetTimer);
-        resetTimer = setTimeout(() => guard.current!.reset(form), 0);
+        const resetTimer = setTimeout(() => {
+          resetTimers.delete(resetTimer);
+          guard.current!.reset(form);
+        }, 0);
+        resetTimers.add(resetTimer);
       }
     };
     const visible = () => {
@@ -172,7 +188,7 @@ export function AppLiveRefresh() {
     return () => {
       unregister();
       if (timer) clearTimeout(timer);
-      if (resetTimer) clearTimeout(resetTimer);
+      resetTimers.forEach(clearTimeout);
       if (patchedFetch && originalFetch) {
         try {
           window.fetch = originalFetch;

@@ -13,7 +13,8 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 export class EInvoiceError extends Error {}
 
 export const MAX_INVOICE_XML_BYTES = 10 * 1024 * 1024;
-const MAX_ELEMENTS = 200_000;
+// Eine Rechnung mit 2.000 Positionen hat rund 120.000 Marken (Element-Anfang/-Ende, Attribute, Entitäten).
+const MAX_MARKS = 250_000, MAX_TAG = 64 * 1024, MAX_INSTRUCTIONS = 16 * 1024;
 const DAMAGED = "Die XML-Datei ist beschädigt oder unvollständig und kann nicht gelesen werden.";
 
 export type XmlNode = { name: string; attrs: Record<string, string>; children: XmlNode[]; text: string };
@@ -72,13 +73,44 @@ function convert(raw: Raw): XmlNode | null {
   return { name: local(name), attrs, children, text: children.length ? "" : clean(text).trim() };
 }
 
+/**
+ * Umfang prüfen, bevor der Parser im Serverprozess läuft: Er braucht je Element, Attribut und Entität Zeit
+ * und stünde bei einer präparierten Datei sekundenlang allen anderen im Weg. Reiner Text, auch
+ * eingebettete Dokumente (Base64), kostet kaum etwas und zählt nur zur Dateigröße.
+ */
+function checkExtent(xml: string): void {
+  const reject = () => { throw new EInvoiceError("Die XML-Datei ist zu umfangreich."); };
+  let marks = 0, instructions = 0;
+  for (let at = xml.indexOf("&"); at >= 0; at = xml.indexOf("&", at + 1)) if (++marks > MAX_MARKS) reject();
+  for (let at = xml.indexOf("<"); at >= 0;) {
+    if (++marks > MAX_MARKS) reject();
+    const closing = xml.startsWith("<!--", at) ? "-->" : xml.startsWith("<![CDATA[", at) ? "]]>" : xml.startsWith("<?", at) ? "?>" : null;
+    let end: number;
+    if (closing) {
+      end = xml.indexOf(closing, at);
+      if (end < 0) return; // beschädigt: meldet der Parser
+      if (closing === "?>" && (instructions += end - at) > MAX_INSTRUCTIONS) reject();
+    } else {
+      let quote = "";
+      for (end = at + 1; end < xml.length; end++) {
+        const char = xml[end];
+        if (quote) { if (char === quote) quote = ""; }
+        else if (char === ">") break;
+        else if (char === '"' || char === "'") quote = char;
+        else if (char === "=" && ++marks > MAX_MARKS) reject();
+        if (end - at > MAX_TAG) reject();
+      }
+    }
+    at = xml.indexOf("<", end);
+  }
+}
+
 export function readXml(bytes: Uint8Array): XmlRoot {
   if (!bytes.length) throw new EInvoiceError("Die XML-Datei ist leer.");
   if (bytes.length > MAX_INVOICE_XML_BYTES) throw new EInvoiceError("Die XML-Datei ist größer als 10 MB.");
   const xml = decodeXml(bytes).replace(/^\uFEFF/, "");
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new EInvoiceError("Die XML-Datei enthält nicht erlaubte Bestandteile (DTD) und wurde deshalb abgelehnt.");
-  let elements = 0;
-  for (let at = xml.indexOf("<"); at >= 0; at = xml.indexOf("<", at + 1)) if (++elements > MAX_ELEMENTS * 2) throw new EInvoiceError("Die XML-Datei ist zu umfangreich.");
+  checkExtent(xml);
   try {
     if (XMLValidator.validate(xml) !== true) throw new Error("invalid");
     const parsed = new XMLParser({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: "", parseTagValue: false, parseAttributeValue: false, trimValues: false, processEntities: false, cdataPropName: "#cdata", maxNestedTags: 100 }).parse(xml) as Raw[];

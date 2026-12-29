@@ -4,6 +4,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { callAction } from "@/components/callAction";
 import {
   setBoardNumberingAction,
   type State,
@@ -18,6 +19,18 @@ type FormCfg = {
   padding: string;
   next: string;
 };
+
+function toForm(config: Omit<FormCfg, "padding" | "next"> & { padding: number; next: number }): FormCfg {
+  return {
+    enabled: config.enabled,
+    prefix: config.prefix,
+    year: config.year,
+    code: config.code,
+    separator: config.separator,
+    padding: String(config.padding),
+    next: String(config.next),
+  };
+}
 
 function preview(c: FormCfg): string {
   const n = parseInt(c.next, 10);
@@ -46,15 +59,22 @@ export function BoardNumberingForm({
     next: number;
   };
 }) {
-  const [c, setC] = useState<FormCfg>({
-    enabled: config.enabled,
-    prefix: config.prefix,
-    year: config.year,
-    code: config.code,
-    separator: config.separator,
-    padding: String(config.padding),
-    next: String(config.next),
-  });
+  const incoming = JSON.stringify(toForm(config));
+  const [c, setC] = useState<FormCfg>(() => toForm(config));
+  const [saved, setSaved] = useState(incoming);
+  const [seen, setSeen] = useState(incoming);
+  const dirty = JSON.stringify(c) !== saved;
+  // Der Zähler läuft mit jeder neuen Karte weiter: Alles, was hier nicht selbst
+  // geändert wurde, folgt dem neuen Stand. Sonst setzte das Speichern ihn zurück.
+  if (incoming !== seen) {
+    const before = JSON.parse(saved) as FormCfg, now = toForm(config);
+    setSeen(incoming);
+    setSaved(incoming);
+    setC((current) => Object.fromEntries(Object.entries(now).map(([key, value]) => {
+      const own = current[key as keyof FormCfg];
+      return [key, own === before[key as keyof FormCfg] ? value : own];
+    })) as FormCfg);
+  }
   const set = (patch: Partial<FormCfg>) => setC((p) => ({ ...p, ...patch }));
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<State>({});
@@ -67,15 +87,18 @@ export function BoardNumberingForm({
     fd.set("code", c.code);
     fd.set("separator", c.separator);
     fd.set("padding", c.padding);
-    fd.set("next", c.next);
+    // Nur ein selbst geänderter Zähler wird geschrieben; sonst läuft der aktuelle Stand auf dem Server weiter.
+    if (c.next !== (JSON.parse(saved) as FormCfg).next) fd.set("next", c.next);
     startTransition(async () => {
-      const res = await setBoardNumberingAction(boardId, {} as State, fd);
+      const res = await callAction(() => setBoardNumberingAction(boardId, {} as State, fd));
       setMsg(res);
+      // Ist der neue Stand schon eingetroffen, gilt er.
+      if (!res.error) setSaved((current) => (current === saved ? JSON.stringify(c) : current));
     });
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-live-refresh-managed data-live-refresh-dirty={dirty || pending}>
       <label className="flex items-center gap-3 text-sm font-medium">
         <input
           type="checkbox"
@@ -88,43 +111,43 @@ export function BoardNumberingForm({
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div>
-          <label className="label">Präfix</label>
+          <label className="block"><span className="label">Präfix</span>
           <input
             value={c.prefix}
             onChange={(e) => set({ prefix: e.target.value })}
             className="input"
             placeholder="A"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Jahr</label>
+          <label className="block"><span className="label">Jahr</span>
           <input
             value={c.year}
             onChange={(e) => set({ year: e.target.value })}
             className="input"
             placeholder="2026"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Kürzel</label>
+          <label className="block"><span className="label">Kürzel</span>
           <input
             value={c.code}
             onChange={(e) => set({ code: e.target.value })}
             className="input"
             placeholder="KÖT"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Trennzeichen</label>
+          <label className="block"><span className="label">Trennzeichen</span>
           <input
             value={c.separator}
             onChange={(e) => set({ separator: e.target.value })}
             className="input"
             placeholder="_"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Stellen (Padding)</label>
+          <label className="block"><span className="label">Stellen (Padding)</span>
           <input
             value={c.padding}
             onChange={(e) =>
@@ -133,10 +156,10 @@ export function BoardNumberingForm({
             inputMode="numeric"
             className="input"
             placeholder="0"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Nächste Nummer</label>
+          <label className="block"><span className="label">Nächste Nummer</span>
           <input
             value={c.next}
             onChange={(e) =>
@@ -145,7 +168,7 @@ export function BoardNumberingForm({
             inputMode="numeric"
             className="input"
             placeholder="1"
-          />
+          /></label>
         </div>
       </div>
 

@@ -35,15 +35,20 @@ export async function uploadFormDocumentAction(
   }
 
   const saved = await saveNamedFile("form-documents", file);
-  const [row] = await db.select({ m: max(formDocuments.position) }).from(formDocuments);
-  await db.insert(formDocuments).values({
-    filename: saved.filename,
-    path: saved.relPath,
-    // MIME aus der (whitelisted) Endung — NICHT dem Browser-Typ vertrauen.
-    mime: formDocMime(saved.filename),
-    size: saved.size,
-    position: (row?.m ?? -1) + 1,
-  });
+  try {
+    const [row] = await db.select({ m: max(formDocuments.position) }).from(formDocuments);
+    await db.insert(formDocuments).values({
+      filename: saved.filename,
+      path: saved.relPath,
+      // MIME aus der (whitelisted) Endung — NICHT dem Browser-Typ vertrauen.
+      mime: formDocMime(saved.filename),
+      size: saved.size,
+      position: (row?.m ?? -1) + 1,
+    });
+  } catch (error) {
+    await deleteStoredFile(saved.relPath);
+    throw error;
+  }
   revalidatePath("/admin/formular");
   revalidatePath("/");
   return { success: `„${saved.filename}" hinzugefügt.` };

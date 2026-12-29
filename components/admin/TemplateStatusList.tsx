@@ -6,10 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DndContext,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
@@ -17,6 +14,8 @@ import {
   arrayMove,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
+import { ACTION_FAILED } from "@/components/callAction";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import { TemplateStatusRow } from "./TemplateStatusRow";
 import { reorderTemplateStatusesAction } from "@/app/vorlagen/boards/actions";
 
@@ -30,17 +29,16 @@ export function TemplateStatusList({
   statuses: StatusItem[];
 }) {
   const [items, setItems] = useState<StatusItem[]>(statuses);
+  const [error, setError] = useState("");
   const dragging = useRef(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  const sensors = useSortSensors();
 
   useEffect(() => {
     if (dragging.current) return;
     setItems(statuses);
   }, [statuses]);
 
-  function onDragEnd(e: DragEndEvent) {
+  async function onDragEnd(e: DragEndEvent) {
     dragging.current = false;
     const { active, over } = e;
     if (!over || active.id === over.id) return;
@@ -49,16 +47,23 @@ export function TemplateStatusList({
     if (oldIndex < 0 || newIndex < 0) return;
     const next = arrayMove(items, oldIndex, newIndex);
     setItems(next);
-    void reorderTemplateStatusesAction(
-      templateId,
-      next.map((s) => s.id),
-    );
+    setError("");
+    try {
+      await reorderTemplateStatusesAction(
+        templateId,
+        next.map((s) => s.id),
+      );
+    } catch {
+      setItems(items);
+      setError(ACTION_FAILED);
+    }
   }
 
   return (
     <DndContext
       id="dnd-template-statuses"
       sensors={sensors}
+      accessibility={SORT_ACCESSIBILITY}
       collisionDetection={closestCenter}
       onDragStart={() => {
         dragging.current = true;
@@ -76,6 +81,7 @@ export function TemplateStatusList({
           {items.map((s) => (
             <TemplateStatusRow key={s.id} templateId={templateId} status={s} />
           ))}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         </div>
       </SortableContext>
     </DndContext>

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Search, X } from "lucide-react";
 import { Select } from "@/components/Select";
 import { Icon } from "@/components/ui/Icon";
@@ -17,7 +17,18 @@ type Option = { value: string; label: string };
  * Zeile (mobil: Sortierung und Sichtbarkeit in voller Breite) · Unterregister als
  * Chips darunter.
  */
-export function ResolutionFilterForm({
+export function ResolutionFilterForm(props: ComponentProps<typeof FilterForm>) {
+  // „Zurück" zeigt die Seite aus dem Browserspeicher mit der zuletzt angeklickten Auswahl: neu aus der URL aufbauen.
+  const [restored, setRestored] = useState(0);
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) setRestored((count) => count + 1); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
+  return <FilterForm key={restored} {...props} />;
+}
+
+function FilterForm({
   action, q, status, statuses, sort, sorts, year, years, registers, selectedRegisters, visibility, showVisibility,
 }: {
   action: string;
@@ -39,7 +50,7 @@ export function ResolutionFilterForm({
   const selected = new Set(selectedRegisters ?? registers.map((r) => r.id));
   const filtered = q !== "" || year !== "" || status !== "active" || selectedRegisters !== null || (visibility ?? "all") !== "all" || sort !== "decided_desc";
   return (
-    <form ref={form} action={action} method="get" role="search" aria-label="Beschlüsse durchsuchen" className="card divide-y divide-subtle">
+    <form ref={form} action={action} method="get" autoComplete="off" role="search" aria-label="Beschlüsse durchsuchen" className="card divide-y divide-subtle">
       <div className="space-y-3 p-3 sm:p-4">
         <div className="flex gap-2">
           <label className="relative block min-w-0 flex-1">

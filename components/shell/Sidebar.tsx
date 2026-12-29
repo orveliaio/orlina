@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
@@ -16,6 +16,12 @@ import { isNavActive, navGroups, type NavContext } from "./nav-items";
 import { SIDEBAR_COOKIE, type SidebarMode } from "./sidebar-mode";
 
 const WIDE = "(min-width: 1280px)";
+
+/**
+ * Scrollstand der Navigation; jeder Bereich hat ein eigenes Layout und baut die Leiste neu auf. Vor dem ersten
+ * Bereichswechsel gilt der Stand, den der Browser über `scroll-initial-target` selbst gewählt hat.
+ */
+let navScroll: number | null = null;
 
 type Tip = { text: string; top: number; left: number };
 
@@ -46,7 +52,25 @@ export function Sidebar({
 
   useEffect(() => setTip(null), [pathname]);
 
-  function toggle() {
+  // Auf niedrigen Bildschirmen scrollt die Navigation: Stand beibehalten und den
+  // offenen Bereich zeigen, statt bei jedem Bereichswechsel nach oben zu springen.
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const list = nav.current;
+    if (!list) return;
+    if (navScroll != null) list.scrollTop = navScroll;
+    const active = list.querySelector<HTMLElement>('[aria-current="page"]')?.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (active && active.bottom > box.bottom) list.scrollTop += active.bottom - box.bottom + 16;
+    else if (active && active.top < box.top) list.scrollTop -= box.top - active.top + 16;
+  }, [pathname]);
+
+  // Direkt nach dem Umschalten liegt der Zeiger noch auf dem Knopf, während die Leiste
+  // schrumpft: Der Hinweis erschiene kurz an der falschen Stelle.
+  const suppressed = useRef<Element | null>(null);
+
+  function toggle(event: MouseEvent<HTMLButtonElement>) {
+    suppressed.current = event.currentTarget;
     const next = collapsedNow() ? "expanded" : "collapsed";
     setMode(next);
     setTip(null);
@@ -55,6 +79,8 @@ export function Sidebar({
 
   function showTip(target: EventTarget | null, keyboard = false) {
     const element = target instanceof Element ? target.closest<HTMLElement>("[data-sidebar-tip]") : null;
+    if (element && element === suppressed.current) return setTip(null);
+    suppressed.current = null;
     if (!element || !collapsedNow() || element.getAttribute("aria-expanded") === "true" || (keyboard && !element.matches(":focus-visible"))) return setTip(null);
     const rect = element.getBoundingClientRect();
     const rail = element.closest("aside")?.getBoundingClientRect();
@@ -66,7 +92,7 @@ export function Sidebar({
       data-sidebar={mode}
       className="app-sidebar bg-executive-navy z-sidebar hidden shrink-0 flex-col overflow-hidden text-chrome-text md:flex"
       onPointerOver={(event) => showTip(event.target)}
-      onPointerLeave={() => setTip(null)}
+      onPointerLeave={() => { suppressed.current = null; setTip(null); }}
       onPointerDown={() => setTip(null)}
       onFocus={(event) => showTip(event.target, true)}
       onBlur={() => setTip(null)}
@@ -86,7 +112,7 @@ export function Sidebar({
 
       <div className="shrink-0 px-2.5 pb-3">{search}</div>
 
-      <nav aria-label="Hauptnavigation" className="scrollbar-none min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-4">
+      <nav ref={nav} onScroll={(event) => { navScroll = event.currentTarget.scrollTop; }} aria-label="Hauptnavigation" className="scrollbar-none min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-4">
         {navGroups(context).map((group, index) => (
           <div key={group.label ?? "start"} className={index ? "mt-4" : undefined}>
             {group.label && (
@@ -101,7 +127,7 @@ export function Sidebar({
               {group.items.map((item) => {
                 const active = isNavActive(item.key, pathname);
                 return (
-                  <li key={item.key}>
+                  <li key={item.key} className={active ? "scroll-my-24 [scroll-initial-target:nearest]" : undefined}>
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
@@ -245,6 +271,8 @@ function AccountMenu({
         <div
           ref={menuRef}
           role="menu"
+          // Auch der Link zur gerade offenen Seite schließt das Menü: Der Pfad ändert sich dabei nicht.
+          onClick={(event) => { if ((event.target as Element).closest("a")) setPosition(null); }}
           className="fixed z-popover w-56 animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-primary shadow-xl"
           style={{ left: position.left, bottom: position.bottom }}
         >

@@ -240,6 +240,8 @@ always`). Eine bestimmte Version pinnt `ORLINA_TAG`, z. B.
 lokalen Quellstand bauen will, ergänzt einen `build:`-Abschnitt in einer
 `docker-compose.override.yml`.
 
+- `init: true` am App-Dienst räumt beendete Chromium-Prozesse der PDF-Erzeugung ab. Wer eine
+  eigene oder ältere `docker-compose.yml` verwendet, ergänzt die Zeile (mit `docker run`: `--init`).
 - Beim Start laufen automatisch **nur die Migrationen** (Instrumentation-Hook) —
   **kein** Auto-Seed. Startbestand bei Bedarf einmalig mit `npm run db:seed`.
 - **Bestehende Gremio-Installation?** Vor dem ersten Start
@@ -250,7 +252,8 @@ lokalen Quellstand bauen will, ergänzt einen `build:`-Abschnitt in einer
 - nginx-Beispiel: [`deploy/nginx.conf.example`](deploy/nginx.conf.example) — weist
   fremde Host-Header ab (`default_server` → 444), reicht
   `X-Forwarded-Proto`/`-For` + `Host` weiter und setzt `client_max_body_size 105m`
-  (4 Dateien × 25 MB + Overhead).
+  (4 Dateien × 25 MB + Overhead). `proxy_buffer_size 16k`/`proxy_buffers 8 16k` lassen Platz für
+  ein großes Sitzungs-Cookie; mit dem Standard von 4 KB kann die Anmeldung mit 502 enden.
 
 ```
 Browser ──HTTPS──> nginx (SSL) ──HTTP──> App-Container (Next.js, Node) ──> PostgreSQL-Container

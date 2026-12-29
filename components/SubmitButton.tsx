@@ -7,6 +7,7 @@ import { useFormStatus } from "react-dom";
 import { clsx } from "clsx";
 import { Loader2 } from "lucide-react";
 import { Icon } from "./ui/Icon";
+import { useDialogBusy } from "./ui/dialog-busy";
 
 export function SubmitButton({
   children,
@@ -18,6 +19,7 @@ export function SubmitButton({
   disabled?: boolean;
 }) {
   const { pending } = useFormStatus();
+  useDialogBusy(pending);
   return (
     <button
       type="submit"

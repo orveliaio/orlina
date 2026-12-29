@@ -64,7 +64,7 @@ export function ResolutionList({
     <div className="space-y-3">
       <p className="text-small text-muted" aria-live="polite">{total === 1 ? "1 Beschluss" : `${total} Beschlüsse`}{pages > 1 ? ` · Seite ${page} von ${pages}` : ""}</p>
 
-      <div className="card hidden overflow-hidden md:block">
+      <div className="card hidden overflow-x-auto md:block">
         <table className="w-full text-sm">
           <thead className="border-b border-default bg-sunken/65 text-left text-xs font-semibold text-secondary">
             <tr>
@@ -109,7 +109,7 @@ export function ResolutionList({
               <span className="block break-words font-semibold text-primary">{row.title}</span>
               <span className="line-clamp-2 text-small text-secondary">{excerpt(row.body, 160)}</span>
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-xs text-muted">
-                <span className="tabular-nums">{[de(row.decidedOn), showRegister ? row.registerName : null].filter(Boolean).join(" · ")}</span>
+                <span className="tabular-nums [overflow-wrap:anywhere]">{[de(row.decidedOn), showRegister ? row.registerName : null].filter(Boolean).join(" · ")}</span>
                 {showVisibility && !row.isPublic && <Badge tone="locked" icon={EyeOff}>Nicht öffentlich</Badge>}
               </span>
             </Link>

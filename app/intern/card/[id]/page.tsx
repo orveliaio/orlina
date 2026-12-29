@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { parseDbId } from "@/lib/ids";
 import { ClosedNotice } from "@/components/ui/ClosedNotice";
 import { isFiscalYearArchived } from "@/lib/archive-access";
 import { MeetingLinkSelect } from "@/components/meetings/MeetingLinkSelect";
@@ -79,8 +80,8 @@ export default async function AntragDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const cardId = Number(id);
-  if (!Number.isInteger(cardId)) notFound();
+  const cardId = parseDbId(id);
+  if (cardId == null) notFound();
   const user = await requireUser();
   let [card] = await db.select(internalCardColumns).from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).limit(1);
   if (!card) notFound();

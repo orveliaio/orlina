@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Download, ExternalLink, FileUp, Info, Link2 } from "lucide-react";
 import { FileInput } from "@/components/FileInput";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
+import { useFormAction } from "@/components/useFormAction";
 import { Badge, CountPill } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { UPLOAD_ROW } from "@/components/ui/action-row";
@@ -25,12 +26,8 @@ const date = (iso: string) => new Date(iso).toLocaleString("de-DE", { day: "2-di
  */
 export function WorkingFiles({ entryId, files, canAdd }: { entryId: number; files: WorkingFile[]; canAdd: boolean }) {
   const [mode, setMode] = useState<"file" | "link">("file");
-  const [fileState, fileAction, filePending] = useActionState(addWorkingFileAction.bind(null, entryId), {} as CashbookActionState);
-  const [linkState, linkAction, linkPending] = useActionState(addWorkingLinkAction.bind(null, entryId), {} as CashbookActionState);
-  const fileForm = useRef<HTMLFormElement>(null);
-  const linkForm = useRef<HTMLFormElement>(null);
-  useEffect(() => { if (fileState.success) fileForm.current?.reset(); }, [fileState]);
-  useEffect(() => { if (linkState.success) linkForm.current?.reset(); }, [linkState]);
+  const [fileState, fileAction, filePending, fileForm] = useFormAction(addWorkingFileAction.bind(null, entryId), {} as CashbookActionState);
+  const [linkState, linkAction, linkPending, linkForm] = useFormAction(addWorkingLinkAction.bind(null, entryId), {} as CashbookActionState);
   const state = mode === "file" ? fileState : linkState;
   if (!canAdd && files.length === 0) return null;
   return <section className="card space-y-4 border-dashed p-5" aria-labelledby="working-files-title">

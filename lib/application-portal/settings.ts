@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { applicationFormModules, applicationSettings, boards, locations, type User } from "@/lib/db/schema";
 import { listPublicLocations } from "@/lib/public-application-submission";
 import { boardRoleIssues } from "@/lib/application-board-roles";
+import { acceptsApplications } from "@/lib/location-board-fields";
 import { activeRows } from "@/lib/trash-visibility";
 import { sanitizeMultiLine } from "@/lib/text";
 
@@ -56,8 +57,7 @@ export async function listPortalLocations(): Promise<PortalLocation[]> {
   for (const row of routed) {
     const match = rows.find((candidate) => candidate.id === row.id);
     if (!match) continue;
-    const fields = match.board.attachmentFields;
-    if (fields != null && !(fields.includes("finance_request") && fields.includes("student_card"))) continue;
+    if (!acceptsApplications(match.board)) continue;
     if ((await boardRoleIssues(match.board)).length) continue;
     result.push({ id: match.id, name: match.name, thresholdCents: match.thresholdCents, boardId: match.boardId });
   }

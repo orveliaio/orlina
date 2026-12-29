@@ -88,7 +88,7 @@ export default async function BoardSettingsPage({
     .from(boardStatuses)
     .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
     .orderBy(asc(boardStatuses.position));
-  const roleIssues = applicationRoleIssues(board, statuses);
+  const roleIssues = applicationRoleIssues(board, statuses, { settings: true });
   const people = await getBoardMemberUsers(board);
   const [officeRole] = await db.select().from(boardOfficeRoles).where(eq(boardOfficeRoles.boardId, boardId));
   const officeStatuses = await db.select().from(boardOfficeStatuses).where(eq(boardOfficeStatuses.boardId, boardId));
@@ -267,7 +267,7 @@ export default async function BoardSettingsPage({
           >
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <label className="label">Nutzer freigeben</label>
-              <Select
+              <Select ariaLabel="Nutzer freigeben"
                 name="userId"
                 placeholder="Nutzer…"
                 searchable
@@ -291,7 +291,7 @@ export default async function BoardSettingsPage({
           >
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <label className="label">Gruppe freigeben</label>
-              <Select
+              <Select ariaLabel="Gruppe freigeben"
                 name="groupId"
                 placeholder="Gruppe…"
                 searchable
@@ -367,8 +367,8 @@ export default async function BoardSettingsPage({
           className="mt-3 flex items-end gap-2"
         >
           <div className="flex-1">
-            <label className="label">Neue Spalte</label>
-            <input name="name" className="input" placeholder="Spaltenname" />
+            <label className="block"><span className="label">Neue Spalte</span>
+            <input name="name" className="input" placeholder="Spaltenname" /></label>
           </div>
           <SubmitButton className="btn-primary">Hinzufügen</SubmitButton>
         </form>
@@ -557,7 +557,7 @@ export default async function BoardSettingsPage({
           confirmName={board.name}
           buttonLabel="Board löschen"
           title={`Board „${board.name}" löschen`}
-          message="Das Board wird inkl. aller Anträge, Karten und Anhänge unwiderruflich gelöscht."
+          message="Das Board wird inkl. aller Anträge, Karten und Anhänge gelöscht."
         />
         </>}
       </CollapsibleSection>}

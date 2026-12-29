@@ -8,10 +8,7 @@ import Link from "next/link";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
@@ -24,7 +21,9 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { clsx } from "clsx";
 import { ArrowRightLeft, BookOpenText, ChartPie, Columns3, GripVertical, Package, type LucideIcon } from "lucide-react";
+import { callAction } from "./callAction";
 import { Icon } from "./ui/Icon";
+import { SORT_ACCESSIBILITY, useSortSensors } from "./ui/sortable";
 
 /** Resource kind derived from the link target (DESIGN.md §6.10). */
 function kindIcon(hrefBase: string, item: { isSystemBoard?: boolean }): { icon: LucideIcon; boxClass: string } {
@@ -140,9 +139,8 @@ export function SortableBoardGrid({
   const [items, setItems] = useState<BoardCard[]>(boards);
   const [activeId, setActiveId] = useState<number | null>(null);
   const dragging = useRef(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  const [error, setError] = useState("");
+  const sensors = useSortSensors();
 
   // Server-Daten übernehmen (neues/entferntes Board) — nicht während eines Drags.
   useEffect(() => {
@@ -164,7 +162,12 @@ export function SortableBoardGrid({
     if (oldIndex < 0 || newIndex < 0) return;
     const next = arrayMove(items, oldIndex, newIndex);
     setItems(next);
-    void action(next.map((i) => i.id));
+    setError("");
+    void callAction(() => action(next.map((i) => i.id))).then((result) => {
+      if (!result?.error) return;
+      setItems(items);
+      setError(result.error);
+    });
   }
 
   const activeItem =
@@ -174,6 +177,7 @@ export function SortableBoardGrid({
     <DndContext
       id={`dnd-board-grid-${hrefBase.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`}
       sensors={sensors}
+      accessibility={SORT_ACCESSIBILITY}
       collisionDetection={closestCenter}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -182,11 +186,12 @@ export function SortableBoardGrid({
         setActiveId(null);
       }}
     >
+      {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
       <SortableContext
         items={items.map((i) => i.id)}
         strategy={rectSortingStrategy}
       >
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {items.map((i) => (
             <SortableCard key={i.id} item={i} hrefBase={hrefBase} />
           ))}
@@ -195,8 +200,12 @@ export function SortableBoardGrid({
 
       <DragOverlay dropAnimation={null}>
         {activeItem ? (
-          <div className="card group relative flex h-full rotate-1 cursor-grabbing flex-col p-4 shadow-md ring-2 ring-brand-400">
-            <CardContent item={activeItem} hrefBase={hrefBase} />
+          // dnd-kit misst das äußere, nicht gedrehte Element: Mit den Maßen der gedrehten
+          // Karte spränge „Pfeil rechts“ in die nächste Zeile.
+          <div className="h-full">
+            <div className="card group relative flex h-full rotate-1 cursor-grabbing flex-col p-4 shadow-md ring-2 ring-brand-400">
+              <CardContent item={activeItem} hrefBase={hrefBase} />
+            </div>
           </div>
         ) : null}
       </DragOverlay>

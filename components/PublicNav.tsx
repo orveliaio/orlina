@@ -44,8 +44,9 @@ export async function PublicNav({ current }: { current: PublicArea }) {
           Öffentliches Portal
         </span>
       </div>
-      <nav aria-label="Öffentliche Bereiche" className="scrollbar-none -mx-1 overflow-x-auto px-1">
-        <div className={segmentedGroupClass}>
+      {/* Auf dem Handy zwei Spalten: In einer Zeile läge der aktive Bereich teils außerhalb des Bildschirms. */}
+      <nav aria-label="Öffentliche Bereiche">
+        <div className={`${segmentedGroupClass} max-sm:grid max-sm:grid-cols-2 max-[359px]:[&_svg]:hidden max-sm:[&>:last-child:nth-child(odd)]:col-span-2`}>
           {areas.map((a) =>
             a.key === current ? (
               <span key={a.key} aria-current="page" className={segmentClass(true)}>

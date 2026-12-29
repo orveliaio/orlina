@@ -3,7 +3,9 @@
 "use client";
 
 import { startTransition, useActionState, useState, type FormEvent, type ReactNode } from "react";
+import { useRevealAlert } from "@/components/reveal-alert";
 import Link from "next/link";
+import { callAction } from "@/components/callAction";
 import { DatePicker } from "@/components/DatePicker";
 import { Select } from "@/components/Select";
 
@@ -34,7 +36,8 @@ export function ResolutionForm({ action, initial, meetings, submit, cancelHref, 
   cancelHref?: string;
   numberPreview?: string;
 }) {
-  const [state, dispatch, pending] = useActionState(action, {});
+  const [state, dispatch, pending] = useActionState((previous: State, data: FormData): Promise<State> => callAction(() => action(previous, data)), {});
+  const formRef = useRevealAlert(state);
   const known = initial.meetingId != null && meetings.some((meeting) => meeting.id === initial.meetingId);
   const [meeting, setMeeting] = useState(initial.meetingId != null ? String(initial.meetingId) : initial.meetingLabel ? "custom" : "");
   const [decidedOn, setDecidedOn] = useState(initial.decidedOn);
@@ -57,7 +60,7 @@ export function ResolutionForm({ action, initial, meetings, submit, cancelHref, 
     startTransition(() => dispatch(data));
   }
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form ref={formRef} onSubmit={onSubmit} noValidate>
       <fieldset disabled={pending} className="min-w-0 divide-y divide-subtle">
         <div className="space-y-4 pb-6">
           {numberPreview && <p className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-secondary ring-1 ring-inset ring-neutral-200/80">Beschlussnummer beim Speichern: <span className="font-semibold tabular-nums text-brand-700">{numberPreview}</span> (wird automatisch vergeben)</p>}

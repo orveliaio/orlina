@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { parseDbId } from "@/lib/ids";
 import { BackLink } from "@/components/ui/BackLink";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -28,8 +29,8 @@ export default async function FinanceTemplateDetailPage({
   params: Promise<{ id: string }>;
 }) {
   await requireTemplateManager();
-  const { id } = await params;
-  const tId = Number(id);
+  const tId = parseDbId((await params).id);
+  if (tId === null) notFound();
   const [tpl] = await db
     .select()
     .from(financeTemplates)

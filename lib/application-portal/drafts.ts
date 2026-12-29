@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gt, gte, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applicationDrafts, attachments, cards, type ApplicationDraft, type ApplicationDraftMode } from "@/lib/db/schema";
 import { AUSWEIS_MIME, MAX_UPLOAD_BYTES } from "@/lib/constants";
@@ -63,7 +63,7 @@ async function prepareStudentCard(file: File): Promise<PreparedCard> {
 async function insertDraft(input: { mode: ApplicationDraftMode; sourceCardId: number | null; locationId: number | null; data: DraftData; card: PreparedCard | null }): Promise<string> {
   const clientHash = await draftClientHash();
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [count] = await db.select({ value: sql<number>`count(*)::int` }).from(applicationDrafts).where(and(eq(applicationDrafts.clientHash, clientHash), gte(applicationDrafts.createdAt, since)));
+  const [count] = await db.select({ value: sql<number>`count(*)::int` }).from(applicationDrafts).where(and(eq(applicationDrafts.clientHash, clientHash), gte(applicationDrafts.createdAt, since), notSubmitted));
   if ((count?.value ?? 0) >= MAX_DRAFTS_PER_DAY) {
     await removeDraftFile(input.card?.path ?? null);
     throw new DraftError("Von deinem Netzwerk wurden heute bereits sehr viele Entwürfe angelegt. Bitte versuche es morgen erneut oder setze einen vorhandenen Entwurf fort.");
@@ -85,37 +85,89 @@ export async function createDraft(file: File): Promise<string> {
   return insertDraft({ mode: "new", sourceCardId: null, locationId: null, data: emptyDraft(), card });
 }
 
+/**
+ * Mit der Einreichung wird die Entwurfszeile zum Verweis auf den Antrag: ohne Angaben,
+ * ohne Ausweis und ohne Status-Token. Geht die Antwort der Einreichung verloren, führt
+ * der Entwurfslink so weiterhin zur Statusseite. Aufbewahrung wie bei Entwürfen.
+ */
+const SUBMITTED = { submitted: true } as const;
+const notSubmitted = sql`${applicationDrafts.data}->>'submitted' is null`;
+export async function closeDraftTx(tx: Pick<typeof db, "update">, draftId: number, cardId: number): Promise<void> {
+  await tx.update(applicationDrafts).set({
+    mode: "amendment", sourceCardId: cardId, locationId: null, data: SUBMITTED, studentCardPath: null, studentCardName: null, studentCardMime: null, studentCardSize: null, studentCardSha256: null,
+    revision: sql`${applicationDrafts.revision} + 1`, updatedAt: new Date(), expiresAt: expiry(),
+  }).where(eq(applicationDrafts.id, draftId));
+}
+
+/** Status-Token des Antrags, der aus diesem Entwurf bereits eingereicht wurde. */
+export async function submittedApplication(token: string): Promise<{ statusToken: string; cardId: number } | null> {
+  if (!TOKEN_PATTERN.test(token)) return null;
+  const [row] = await db.select({ statusToken: cards.token, cardId: cards.id }).from(applicationDrafts).innerJoin(cards, and(activeRows.cards, eq(cards.id, applicationDrafts.sourceCardId)))
+    .where(and(eq(applicationDrafts.tokenHash, hashDraftToken(token)), gt(applicationDrafts.expiresAt, new Date()), sql`${applicationDrafts.data}->>'submitted' = 'true'`));
+  return row ?? null;
+}
+
 export async function loadDraft(token: string): Promise<ApplicationDraft | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
-  const [draft] = await db.select().from(applicationDrafts).where(eq(applicationDrafts.tokenHash, hashDraftToken(token)));
+  const [draft] = await db.select().from(applicationDrafts).where(and(eq(applicationDrafts.tokenHash, hashDraftToken(token)), notSubmitted));
   if (!draft || draft.expiresAt.getTime() <= Date.now()) return null;
   return draft;
 }
 
 export async function requireDraft(token: string): Promise<ApplicationDraft> {
   const draft = await loadDraft(token);
-  if (!draft) throw new DraftError("Dieser Entwurf existiert nicht mehr. Entwürfe werden 30 Tage nach der letzten Änderung gelöscht.");
-  return draft;
+  if (draft) return draft;
+  if (await submittedApplication(token)) throw new DraftError("Dieser Antrag wurde bereits eingereicht. Lade die Seite neu, um zur Statusseite zu gelangen.");
+  throw new DraftError("Dieser Entwurf existiert nicht mehr. Entwürfe werden 30 Tage nach der letzten Änderung gelöscht.");
+}
+
+const OTHER_WINDOW = "Der Entwurf wurde inzwischen in einem anderen Fenster geändert. Bitte lade die Seite neu.";
+
+function normalizeInput(raw: unknown): DraftData {
+  const data = normalizeDraft(raw);
+  if (!data.holderTouched) data.payee.holder = data.applicant.name;
+  return data;
 }
 
 /** Speichert Entwurfsdaten; die Revision verhindert, dass sich zwei Tabs überschreiben. */
 export async function saveDraft(token: string, revision: number, raw: unknown, locationId: number | null): Promise<{ revision: number; data: DraftData }> {
   const draft = await requireDraft(token);
-  const data = normalizeDraft(raw);
-  if (!data.holderTouched) data.payee.holder = data.applicant.name;
+  const data = normalizeInput(raw);
   const [row] = await db.update(applicationDrafts).set({ data, locationId, revision: sql`${applicationDrafts.revision} + 1`, updatedAt: new Date(), expiresAt: expiry() })
     .where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, revision))).returning({ revision: applicationDrafts.revision });
-  if (!row) throw new DraftError("Der Entwurf wurde inzwischen in einem anderen Fenster geändert. Bitte lade die Seite neu.");
-  return { revision: row.revision, data };
+  if (row) return { revision: row.revision, data };
+  // Ging nur die Antwort des letzten Speicherns verloren, ist genau dieser Stand schon gespeichert.
+  const current = await requireDraft(token);
+  if (current.revision === revision + 1 && current.locationId === locationId && JSON.stringify(normalizeDraft(current.data)) === JSON.stringify(data)) return { revision: current.revision, data };
+  throw new DraftError(OTHER_WINDOW);
 }
 
-export async function replaceDraftStudentCard(token: string, file: File): Promise<void> {
+/**
+ * Ersetzt den Ausweis und liefert die neue Revision, mit der der Assistent weiterspeichert. Die erwartete Revision
+ * wird wie beim Speichern geprüft: Sonst überschriebe ein veraltetes Fenster danach die Angaben eines anderen.
+ * `shown` sind die Angaben, die das Fenster gerade zeigt.
+ */
+export async function replaceDraftStudentCard(token: string, revision: number, file: File, shown: { data: unknown; locationId: number | null }): Promise<number> {
   const draft = await requireDraft(token);
   const card = await prepareStudentCard(file);
-  const [row] = await db.update(applicationDrafts).set({ studentCardPath: card.path, studentCardName: card.name, studentCardMime: card.mime, studentCardSize: card.size, studentCardSha256: card.sha256, revision: sql`${applicationDrafts.revision} + 1`, updatedAt: new Date(), expiresAt: expiry() })
-    .where(eq(applicationDrafts.id, draft.id)).returning({ id: applicationDrafts.id });
-  if (!row) { await removeDraftFile(card.path); throw new DraftError("Der Entwurf existiert nicht mehr."); }
-  await removeDraftFile(draft.studentCardPath);
+  let replaced: { oldPath: string | null; revision: number } | "conflict" | null;
+  try {
+    replaced = await db.transaction(async (tx) => {
+      const [fresh] = await tx.select({ path: applicationDrafts.studentCardPath, sha256: applicationDrafts.studentCardSha256, revision: applicationDrafts.revision, data: applicationDrafts.data, locationId: applicationDrafts.locationId }).from(applicationDrafts).where(and(eq(applicationDrafts.id, draft.id), notSubmitted)).for("update");
+      if (!fresh) return null;
+      // Ging nur die Antwort des letzten Uploads verloren, liegt genau diese Datei bei unveränderten Angaben schon am Entwurf.
+      const repeated = fresh.revision === revision + 1 && fresh.sha256 === card.sha256 && fresh.locationId === shown.locationId && JSON.stringify(normalizeDraft(fresh.data)) === JSON.stringify(normalizeInput(shown.data));
+      if (repeated) return { oldPath: card.path, revision: fresh.revision };
+      if (fresh.revision !== revision) return "conflict";
+      const [row] = await tx.update(applicationDrafts).set({ studentCardPath: card.path, studentCardName: card.name, studentCardMime: card.mime, studentCardSize: card.size, studentCardSha256: card.sha256, revision: sql`${applicationDrafts.revision} + 1`, updatedAt: new Date(), expiresAt: expiry() })
+        .where(eq(applicationDrafts.id, draft.id)).returning({ revision: applicationDrafts.revision });
+      return { oldPath: fresh.path, revision: row.revision };
+    });
+  } catch (error) { await removeDraftFile(card.path); throw error; }
+  if (!replaced) { await removeDraftFile(card.path); throw new DraftError("Der Entwurf existiert nicht mehr."); }
+  if (replaced === "conflict") { await removeDraftFile(card.path); throw new DraftError(OTHER_WINDOW); }
+  await removeDraftFile(replaced.oldPath);
+  return replaced.revision;
 }
 
 export async function draftStudentCardBytes(draft: ApplicationDraft): Promise<Buffer | null> {
@@ -123,11 +175,8 @@ export async function draftStudentCardBytes(draft: ApplicationDraft): Promise<Bu
   try { return await readFile(absPath(draft.studentCardPath)); } catch { return null; }
 }
 
-/** Entwurf nach erfolgreicher Einreichung entfernen (Datei nach dem Commit). */
-export async function deleteDraft(draft: Pick<ApplicationDraft, "id" | "studentCardPath">, options: { keepFile?: boolean } = {}) {
-  await db.delete(applicationDrafts).where(eq(applicationDrafts.id, draft.id));
-  if (!options.keepFile) await removeDraftFile(draft.studentCardPath);
-}
+/** Ausweisdatei eines eingereichten Entwurfs entfernen; der Antrag hat seine eigene Kopie. */
+export const removeDraftStudentCard = (draft: Pick<ApplicationDraft, "studentCardPath">) => removeDraftFile(draft.studentCardPath);
 
 /** Täglicher Wartungslauf: abgelaufene Entwürfe samt Ausweisdatei endgültig löschen. */
 export async function purgeExpiredDrafts(now = new Date()): Promise<number> {

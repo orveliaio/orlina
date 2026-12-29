@@ -43,7 +43,11 @@ export class LiveRefreshGuard {
    this.loose.set(target, target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.defaultValue : target.textContent ?? '');
   }
  }
- reset(form: HTMLFormElement) { this.baselines.set(form, this.snapshot(form)); }
+ reset(form: HTMLFormElement) {
+  // useFormAction hat das Zurücksetzen nach einem Fehler verhindert: weiterhin ein Entwurf.
+  if (form.dataset.resetRetained) { delete form.dataset.resetRetained; return; }
+  this.baselines.set(form, this.snapshot(form));
+ }
  clear() { this.baselines.clear(); this.loose.clear(); this.pointerDown = false; }
  hasDraft() {
   if (document.querySelector('[data-live-refresh-dirty="true"]')) return true;

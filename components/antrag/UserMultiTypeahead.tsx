@@ -32,10 +32,12 @@ function label(u: U): string {
  */
 export function UserMultiTypeahead({
   boardId,
+  ariaLabel,
   initial,
   onChange,
 }: {
   boardId: number;
+  ariaLabel?: string;
   initial: U[];
   onChange: (users: U[]) => void;
 }) {
@@ -128,7 +130,9 @@ export function UserMultiTypeahead({
         e.preventDefault();
         add(candidates[active]);
       }
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" && open) {
+      // Mit sichtbarer Trefferliste schließt Escape nur sie, nicht den Dialog darum.
+      if (candidates.length) e.preventDefault();
       setOpen(false);
     } else if (e.key === "Backspace" && query === "" && selected.length) {
       remove(selected[selected.length - 1].id);
@@ -137,18 +141,18 @@ export function UserMultiTypeahead({
 
   return (
     <div ref={rootRef} className="relative">
-      <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-strong bg-surface px-2.5 py-1 text-sm shadow-xs transition-[border-color,box-shadow] duration-fast hover:border-neutral-400 focus-within:border-brand-500 focus-within:shadow-focus">
+      <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-strong bg-surface px-2.5 py-1 text-sm shadow-xs transition-[border-color,box-shadow] duration-fast hover:border-neutral-400 focus-within:border-brand-500 focus-within:shadow-focus has-[:disabled]:cursor-not-allowed has-[:disabled]:border-subtle has-[:disabled]:bg-neutral-50">
         {selected.map((u) => (
           <span
             key={u.id}
-            className="inline-flex items-center gap-1 rounded bg-brand-50 py-0.5 pl-1 pr-0.5 text-brand-700"
+            className="inline-flex max-w-full items-center gap-1 rounded bg-brand-50 [overflow-wrap:anywhere] py-0.5 pl-1 pr-0.5 text-brand-700"
           >
             <Avatar username={label(u)} src={avatarSrc(u)} size={18} />
             {label(u)}
             <button
               type="button"
               onClick={() => remove(u.id)}
-              className="rounded px-1 text-brand-400 hover:text-brand-700"
+              className="rounded px-1 text-brand-400 hover:text-brand-700 disabled:invisible"
               title="Entfernen"
               aria-label={`${label(u)} entfernen`}
             >
@@ -157,7 +161,8 @@ export function UserMultiTypeahead({
           </span>
         ))}
         <input
-          className="min-w-[8rem] flex-1 border-0 bg-transparent p-0 text-sm outline-none focus:ring-0"
+          aria-label={ariaLabel}
+          className="min-w-[8rem] flex-1 border-0 bg-transparent p-0 text-sm outline-none focus:ring-0 disabled:cursor-not-allowed disabled:placeholder:text-transparent"
           placeholder={selected.length ? "Weitere…" : "Tippen zum Suchen…"}
           value={query}
           onChange={(e) => {

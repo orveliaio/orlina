@@ -2,6 +2,11 @@
 // Copyright (C) 2026 Orvelia
 import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
 
+/** pdf-lib kann passwortgeschützte PDFs nicht entschlüsseln; Speichern machte sie unlesbar. */
+export class EncryptedPdfError extends Error {
+  constructor() { super("Passwortgeschützte PDFs können nicht bearbeitet oder signiert werden. Bitte die Datei zuerst ohne Passwortschutz speichern."); }
+}
+
 export function documentHasSignatures(doc: PDFDocument): boolean {
   return doc.context.enumerateIndirectObjects().some(([, value]) => value instanceof PDFDict
     && (value.get(PDFName.of("Type")) === PDFName.of("Sig") || value.has(PDFName.of("ByteRange")))
@@ -10,8 +15,8 @@ export function documentHasSignatures(doc: PDFDocument): boolean {
 
 /** Append changed objects without rewriting bytes covered by existing signatures. */
 export async function appendPdfRevision(pdf: Buffer, mutate: (doc: PDFDocument) => Promise<void>): Promise<Buffer> {
-  const doc = await PDFDocument.load(pdf, { updateMetadata: false });
-  if (doc.isEncrypted) throw new Error("Verschlüsselte PDFs können nicht inkrementell signiert werden.");
+  const doc = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+  if (doc.isEncrypted) throw new EncryptedPdfError();
   const before = new Map(doc.context.enumerateIndirectObjects().map(([ref, value]) => [ref.toString(), value.toString()]));
   const signedObjects = new Set(doc.context.enumerateIndirectObjects().filter(([, value]) =>
     value instanceof PDFDict && value.has(PDFName.of("ByteRange")) && value.has(PDFName.of("Contents"))).map(([ref]) => ref.toString()));

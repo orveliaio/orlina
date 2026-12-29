@@ -73,13 +73,16 @@ function fallbackEndpoints(): Endpoints {
   };
 }
 
-let epCache: { at: number; eps: Endpoints } | null = null;
+let epCache: { expiresAt: number; eps: Endpoints; discovered: boolean } | null = null;
 const EP_TTL_MS = 5 * 60_000;
+// Nach einem Fehlschlag bald erneut versuchen: Der Fallback kennt keine Introspection
+// und wiese fünf Minuten lang alle Sitzungen und Anmeldungen ab.
+const EP_RETRY_MS = 5_000;
 
 async function getEndpoints(): Promise<Endpoints> {
-  const now = Date.now();
-  if (epCache && now - epCache.at < EP_TTL_MS) return epCache.eps;
+  if (epCache && Date.now() < epCache.expiresAt) return epCache.eps;
   let eps: Endpoints;
+  let discovered = true;
   try {
     const res = await fetch(
       `${internalIssuer()}/.well-known/openid-configuration`,
@@ -101,9 +104,15 @@ async function getEndpoints(): Promise<Endpoints> {
       throw new Error("discovery incomplete");
     }
   } catch {
-    eps = fallbackEndpoints();
+    // Zuletzt geladene Endpunkte bleiben gültig, bis das SSO wieder antwortet.
+    discovered = false;
+    eps = epCache?.discovered ? epCache.eps : fallbackEndpoints();
   }
-  epCache = { at: now, eps };
+  epCache = {
+    expiresAt: Date.now() + (discovered ? EP_TTL_MS : EP_RETRY_MS),
+    eps,
+    discovered: discovered || !!epCache?.discovered,
+  };
   return eps;
 }
 
@@ -165,6 +174,8 @@ export async function exchangeCode(
     },
     body,
     cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) {
     // Bewusst OHNE Antwortkörper: der könnte in Server-Logs landen und
@@ -228,6 +239,8 @@ export async function revokeToken(
       },
       body,
       cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3_000),
     });
   } catch {
     /* best effort */

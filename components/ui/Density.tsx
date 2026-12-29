@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Rows3, Rows4 } from "lucide-react";
 import { Icon } from "./Icon";
 import { segmentClass, segmentedGroupClass } from "./Segmented";
@@ -13,11 +13,14 @@ export type Density = "comfortable" | "compact";
 /** Persönliche Tabellendichte (lokal im Browser, DESIGN.md §6.6). */
 export function useDensity(storageKey: string): [Density, (value: Density) => void] {
   const [density, setDensity] = useState<Density>("comfortable");
-  useEffect(() => {
-    const stored = window.localStorage.getItem(storageKey);
-    if (stored === "compact" || stored === "comfortable") setDensity(stored);
+  // Vor dem ersten Zeichnen, damit die Zeilen nicht sichtbar umspringen.
+  useLayoutEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(storageKey);
+      if (stored === "compact" || stored === "comfortable") setDensity(stored);
+    } catch { /* Speicher kann im privaten Modus fehlen. */ }
   }, [storageKey]);
-  return [density, (value) => { setDensity(value); window.localStorage.setItem(storageKey, value); }];
+  return [density, (value) => { setDensity(value); try { window.localStorage.setItem(storageKey, value); } catch { /* Optionale Einstellung. */ } }];
 }
 
 export function DensityToggle({ value, onChange }: { value: Density; onChange: (value: Density) => void }) {

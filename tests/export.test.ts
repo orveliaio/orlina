@@ -34,6 +34,7 @@ test("Excel uses a fresh SHA-512 sheet verifier, readable ZIP, filter permission
  assert.notEqual(sheet.match(/hashValue="([^"]+)"/)![1],second.get("xl/worksheets/sheet1.xml")!.match(/hashValue="([^"]+)"/)![1]);
  assert.match(first.get("xl/workbook.xml")!,/lockStructure="1"/);assert.ok(!first.has("EncryptionInfo"));assert.match(sheet,/<c r="C2" s="2"><v>125.5<\/v>/);assert.match(sheet,/<c r="D2" s="10"><v>[\d.]+<\/v>/);assert.ok(!sheet.includes("2026-11-13T"));
  const malicious=unzip(await tablesToXlsx([{...table,rows:[["=1+1","A&B\u0000",0,null]]}],{protect:true})).get("xl/worksheets/sheet1.xml")!;assert.match(malicious,/t="inlineStr"[^>]*><is><t[^>]*>=1\+1/);assert.match(malicious,/A&amp;B/);assert.ok(!malicious.includes('\u0000'));
+ const unpaired=unzip(await tablesToXlsx([{...table,rows:[["A\uFFFE\uFFFF\uD800B😀","",0,null]]}],{protect:true})).get("xl/worksheets/sheet1.xml")!;assert.match(unpaired,/>AB😀</,"characters XML forbids are dropped, pairs stay");
 });
 test("XLSX remains complete and rejects PDF filters; PDF includes exact selected scope",async()=>{
  const selection={...emptyExportSelection(),filters:[{column:"title",operator:"equals" as const,value:"1200"}],sort:[{column:"amount",direction:"desc" as const}]};

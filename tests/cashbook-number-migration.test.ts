@@ -8,6 +8,7 @@ import {join} from "node:path";
 import {Pool} from "pg";
 import {drizzle} from "drizzle-orm/node-postgres";
 import {migrate} from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 test("booking-number, emergency-flag and resolution upgrades preserve posted values, fills historical numbers and allocates concurrently",{skip:!process.env.TEST_CASHBOOK_NUMBER_MIGRATION_URL},async()=>{
  const url=process.env.TEST_CASHBOOK_NUMBER_MIGRATION_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_test_/);const pool=new Pool({connectionString:url}),folder=await mkdtemp(join(tmpdir(),"orlina-booking-number-migration-"));
  try{
@@ -25,7 +26,7 @@ test("booking-number, emergency-flag and resolution upgrades preserve posted val
  const after=(await pool.query("select * from cashbook_entries order by id")).rows;assert.deepEqual(after.map(({booking_number,flagged_at,flagged_by,flag_reason,...row})=>row),before);assert.deepEqual(after.map(row=>row.booking_number),["B-0001","B-0002",null]);assert.ok(after.every(row=>row.flagged_at===null&&row.flagged_by===null&&row.flag_reason===null));
  await pool.query("update cashbook_entries set flagged_at=now(),flagged_by=$1,flag_reason='Existing warning' where id=$2",[owner,original]);
  const beforeResolutionUpgrade=(await pool.query("select * from cashbook_entries order by id")).rows;
- await migrate(drizzle(pool),{migrationsFolder:"drizzle"});
+ await migrateThrough(pool, 98);
  const afterResolutionUpgrade=(await pool.query("select * from cashbook_entries order by id")).rows;
  assert.deepEqual(afterResolutionUpgrade.map(({flag_resolved_at,flag_resolved_by,...row})=>row),beforeResolutionUpgrade);
  assert.ok(afterResolutionUpgrade.every(row=>row.flag_resolved_at===null&&row.flag_resolved_by===null));
@@ -35,5 +36,6 @@ test("booking-number, emergency-flag and resolution upgrades preserve posted val
  assert.deepEqual(inserted.map(r=>r.rows[0].booking_number).sort(),["KÖT-0003","KÖT-0004","KÖT-0005","KÖT-0006","KÖT-0007"]);
  assert.equal((await pool.query("select booking_number from cashbook_entries where id=$1",[original])).rows[0].booking_number,"B-0001");
  await assert.rejects(pool.query("update cashbook_entries set booking_number='changed' where id=$1",[original]));
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(folder,{recursive:true,force:true});}
 });

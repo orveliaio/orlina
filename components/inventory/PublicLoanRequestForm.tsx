@@ -4,9 +4,12 @@
 "use client";
 
 import { DateTimeField } from "@/components/DateTimeField";
-import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { startTransition, useActionState, useEffect, useState, type FormEvent } from "react";
+import { revealAlert, useRevealAlert } from "@/components/reveal-alert";
+import { callAction } from "@/components/callAction";
 import { FileInput } from "@/components/FileInput";
 import { STUDENT_CARD_ACCEPT } from "@/lib/inventory-attachment-kinds";
+import { LOAN_TEXT_LIMITS } from "@/lib/inventory-input";
 import {
   createInventoryLoanRequestAction,
   type RequestState,
@@ -39,10 +42,14 @@ export function PublicLoanRequestForm({
   guard: { ts: string; sig: string };
 }) {
   const [state, action, pending] = useActionState(
-    createInventoryLoanRequestAction,
+    async (previous: RequestState, form: FormData): Promise<RequestState> =>
+      callAction(() => createInventoryLoanRequestAction(previous, form)),
     {} as RequestState,
   );
   const [missing, setMissing] = useState<string[]>([]);
+  const [periodError, setPeriodError] = useState(false);
+  const formRef = useRevealAlert(state, missing);
+  useEffect(() => { if (periodError) revealAlert(formRef.current); }, [periodError, formRef]);
   const showQuantity = target.kind !== "single";
   const aktuellerGuard = state.guard ?? guard;
 
@@ -68,8 +75,11 @@ export function PublicLoanRequestForm({
     if (!hasText("purpose")) need.push("Verwendungsort / Zweck");
     if (!hasFile("studentCard")) need.push("Studierendenausweis");
 
+    // Beide Zeitpunkte haben dasselbe Format und sind als Text vergleichbar.
+    const invalidPeriod = need.length === 0 && String(fd.get("endDate")) <= String(fd.get("startDate"));
     setMissing(need);
-    if (need.length > 0) return; // nichts absenden, nichts verwerfen
+    setPeriodError(invalidPeriod);
+    if (need.length > 0 || invalidPeriod) return; // nichts absenden, nichts verwerfen
 
     startTransition(() => action(fd));
   }
@@ -88,7 +98,7 @@ export function PublicLoanRequestForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-5">
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-5">
       {/* Zeitfalle (signiert). Nach einem abgelaufenen Token liefert die Action
           ein frisches mit — sonst scheiterte der zweite Versuch genauso. */}
       <input type="hidden" name="ts" value={aktuellerGuard.ts} />
@@ -140,6 +150,7 @@ export function PublicLoanRequestForm({
           id="rq-borrower"
           name="borrower"
           className="input"
+          maxLength={LOAN_TEXT_LIMITS.borrower}
           placeholder="z. B. Max Mustermann"
           defaultValue={state.values?.borrower ?? ""}
         />
@@ -155,6 +166,7 @@ export function PublicLoanRequestForm({
           name="email"
           type="email"
           className="input"
+          maxLength={254}
           placeholder="z. B. max@example.org"
           defaultValue={state.values?.email ?? ""}
         />
@@ -183,6 +195,7 @@ export function PublicLoanRequestForm({
           id="rq-purpose"
           name="purpose"
           className="input"
+          maxLength={LOAN_TEXT_LIMITS.purpose}
           placeholder="z. B. Grillabend am FB5"
           defaultValue={state.values?.purpose ?? ""}
         />
@@ -190,7 +203,7 @@ export function PublicLoanRequestForm({
 
       <div>
         <label className="label">Studierendenausweis (PDF, PNG, JPG) *</label>
-        <FileInput name="studentCard" accept={STUDENT_CARD_ACCEPT} />
+        <FileInput ariaLabel="Studierendenausweis (PDF, PNG, JPG)" name="studentCard" accept={STUDENT_CARD_ACCEPT} />
         <p className="mt-1 text-sm text-muted">
           Wird nur intern zur Prüfung verwendet und ist über den Status-Link
           nicht abrufbar.
@@ -214,9 +227,9 @@ export function PublicLoanRequestForm({
       )}
 
       {/* Serverseitiger Fehler (z. B. Menge weg) — ebenfalls ohne Verlust. */}
-      {missing.length === 0 && state.error && (
+      {missing.length === 0 && (periodError || state.error) && (
         <p className="text-sm text-danger-700" role="alert">
-          {state.error}
+          {periodError ? "Das Ende der Ausleihe muss nach dem Beginn liegen." : state.error}
         </p>
       )}
 

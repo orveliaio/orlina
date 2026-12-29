@@ -11,7 +11,7 @@ export async function register() {
     process.env.NEXT_RUNTIME === "nodejs" &&
     process.env.NODE_ENV === "production"
   ) {
-    const { runStartupBootstrap } = await import("./lib/bootstrap");
-    await runStartupBootstrap();
+    const { runStartupBootstrapOrExit } = await import("./lib/bootstrap");
+    await runStartupBootstrapOrExit();
   }
 }

@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { db } from "@/lib/db";
 import { attachments, boards, boardStatuses, cards, cardActivity, type User } from "@/lib/db/schema";
 import { canEditBoard } from "@/lib/authz";
-import { maybeArchive } from "@/lib/archive";
+import { archiveAfterCommit } from "@/lib/archive";
 import { absPath } from "@/lib/attachments";
 import { portalLockGate, recordDecisionHash } from "@/lib/application-portal/review";
 
@@ -63,5 +63,5 @@ export async function lockApplicationCard(user: User, cardId: number, expectedSt
     // The database trigger queues the archive in the lock transaction.
     // This post-commit call only accelerates delivery; the worker survives a lost call.
     // Shared by UI, REST and MCP, and idempotent for an already locked card.
-    await maybeArchive(cardId);
+    await archiveAfterCommit(cardId);
 }

@@ -9,7 +9,7 @@ export function MeetingDateTimeField({name,label,initial=""}:{name:string;label:
   const [hour,setHour]=useState(initial.slice(11,13)||"18");
   const [minute,setMinute]=useState(initial.slice(14,16)||"00");
   const options=(count:number)=>Array.from({length:count},(_,i)=>({value:String(i).padStart(2,"0"),label:String(i).padStart(2,"0")}));
-  return <div className="space-y-1"><label className="label">{label}</label><input type="hidden" name={name} value={date?`${date}T${hour}:${minute}`:""}/>
+  return <div className="space-y-1"><label className="block"><span className="label">{label}</span><input type="hidden" name={name} value={date?`${date}T${hour}:${minute}`:""}/></label>
     <DatePicker portal value={date} onChange={setDate} ariaLabel={`${label}: Datum`} />
     <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><Select portal ariaLabel={`${label}: Stunde`} value={hour} onChange={setHour} options={options(24)}/></div><span>:</span><div className="min-w-0 flex-1"><Select portal ariaLabel={`${label}: Minute`} value={minute} onChange={setMinute} options={options(60)}/></div><span className="text-sm text-slate-500">Uhr</span></div>
   </div>;

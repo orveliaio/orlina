@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { EInvoiceError, validateReceiptUpload } from "@/lib/e-invoice/upload";
+import { EInvoiceError, isXml, validateReceiptUpload } from "@/lib/e-invoice/upload";
 import { logActivity } from "@/lib/activity";
-import { maybeArchive } from "@/lib/archive";
+import { archiveAfterCommit } from "@/lib/archive";
 import { applyStatusTriggerAssignments, applyTriggerAssignments } from "@/lib/trigger-assignments";
 import { allowFormRequest } from "@/lib/rate-limit";
 import { resolveApplicationCardId } from "@/lib/public-status";
@@ -22,6 +22,8 @@ export async function addPublicFileAction(token: string, _prev: PublicUploadStat
   if (!(file instanceof File) || !file.size) return { error: "Bitte eine PDF-Datei oder E-Rechnung auswählen." };
   const error = validateReceiptUpload(file);
   if (error) return { error };
+  // Lesen und Darstellen einer XML-Rechnung kostet deutlich mehr als das Ablegen einer PDF.
+  if (isXml(file) && !(await allowFormRequest("public-upload:xml", { limit: 10, windowMs: 60_000 }))) return { error: "Zu viele E-Rechnungen in kurzer Zeit. Bitte versuche es in einer Minute erneut." };
   let itemIds: number[] = [];
   try { itemIds = purpose === "receipt" ? parseItemIds(formData.getAll("itemId")) : []; }
   catch (e) { return { error: e instanceof ReceiptItemError ? e.message : "Ungültige Auswahl." }; }
@@ -47,8 +49,8 @@ export async function submitPublicAction(token: string, _prev: PublicUploadState
     await logActivity(cardId, null, "status", purpose === "receipt" ? "Quittung eingereicht (öffentlich)" : "Nachreichung eingereicht (öffentlich)");
     if (result.target != null) {
       await applyStatusTriggerAssignments(cardId, result.target, ["receipt"]);
-      await maybeArchive(cardId);
-    } else {
+      await archiveAfterCommit(cardId);
+    } else if (purpose === "resubmission") {
       await applyTriggerAssignments(cardId, ["resubmit"]);
     }
     revalidatePath(`/status/${token}`);

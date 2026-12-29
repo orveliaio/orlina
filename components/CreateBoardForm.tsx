@@ -4,9 +4,9 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
 import { Select } from "@/components/Select";
 import { Callout } from "@/components/ui/Callout";
+import { useFormAction } from "@/components/useFormAction";
 import { createBoardAction, type State } from "@/app/intern/board/actions";
 
 export function CreateBoardForm({
@@ -14,13 +14,13 @@ export function CreateBoardForm({
 }: {
   templates: { id: number; name: string }[];
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     createBoardAction,
     {} as State,
   );
 
   return (
-    <form action={action} noValidate className="card space-y-5 overflow-hidden p-5 sm:p-6">
+    <form ref={formRef} action={action} noValidate className="card space-y-5 overflow-hidden p-5 sm:p-6">
       <div>
         <label htmlFor="b-name" className="label">
           Board-Name
@@ -39,6 +39,7 @@ export function CreateBoardForm({
         {templates.length > 0 ? (
           <Select
             name="templateId"
+            ariaLabel="Template (Spalten-Vorlage)"
             defaultValue={String(templates[0].id)}
             options={templates.map((t) => ({
               value: String(t.id),

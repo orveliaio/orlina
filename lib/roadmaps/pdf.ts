@@ -99,6 +99,7 @@ function timelineHtml(data: RoadmapPdfData, range: TimelineRange, standalone: bo
     .month{bottom:2.5pt;font-size:6.5pt;color:${PDF_COLORS.muted};padding-left:3pt}
     td.name{padding:4pt 8pt 4pt 0;vertical-align:middle}
     td.name div{display:flex;justify-content:space-between;align-items:baseline;gap:8pt}
+    td.name div>:first-child{min-width:0;overflow-wrap:anywhere}
     td.name .num{font-size:7.5pt;color:${PDF_COLORS.muted}}
     td.name.dropped{color:${PDF_COLORS.muted};text-decoration:line-through}
     tr.section td{background:${PDF_COLORS.fill}}
@@ -146,7 +147,9 @@ function goalsHtml(data: RoadmapPdfData): string {
     .goal{padding:7pt 0;border-bottom:.5pt solid ${PDF_COLORS.hairline}}
     .goal .top{display:flex;justify-content:space-between;align-items:baseline;gap:12pt;break-after:avoid}
     .goal .chips{white-space:nowrap}
-    .goal .meta{margin-top:1.5pt;font-size:8pt;color:${PDF_COLORS.muted};break-after:avoid}
+    .goal .meta{margin-top:1.5pt;font-size:8pt;color:${PDF_COLORS.muted}}
+    .goal .meta:not(:last-child){break-after:avoid}
+    .goal:not(:has(.text,.result)){break-inside:avoid}
     .goal .text{margin-top:4pt;color:${PDF_COLORS.secondary}}
     .goal .result{margin-top:5pt;padding-left:8pt;border-left:1.5pt solid ${PDF_COLORS.brand}}
     .goal.dropped h3{color:${PDF_COLORS.muted}}`;

@@ -22,8 +22,10 @@ function Folder({ icon, title, items }: { icon: LucideIcon; title: string; items
             <li key={item.href}>
               <Link href={item.href} className="flex items-center gap-3 px-5 py-3 text-sm hover:bg-surface-hover">
                 <Icon icon={icon} className="text-muted" />
-                <span className="min-w-0 flex-1 font-medium text-link">{item.name}</span>
-                {item.hint && <span className="text-xs text-muted">{item.hint}</span>}
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-link">{item.name}</span>
+                  {item.hint && <span className="mt-0.5 block text-xs text-muted">{item.hint}</span>}
+                </span>
               </Link>
             </li>
           ))}

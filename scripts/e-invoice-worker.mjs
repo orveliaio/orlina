@@ -6,6 +6,7 @@
  * - "xml": holt die Rechnungs-XML aus einem ZUGFeRD-/Factur-X-PDF.
  * - "pages": schreibt ein in der XML eingebettetes PDF ohne komprimierte
  *   Objektströme neu, damit der Server es gefahrlos anfügen kann.
+ * - "check": lädt beliebige PDFs nur probeweise, eines je Nachricht (lib/pdf-guard.ts).
  * Nur Bytes, kein Rendern, kein Netzwerk.
  */
 import { createRequire } from "node:module";
@@ -47,11 +48,49 @@ async function plainPages(bytes, maxPages) {
   for (const page of await out.copyPages(source, source.getPageIndices())) out.addPage(page);
   return { bytes: await out.save({ useObjectStreams: false }), pages };
 }
+// pdf-lib durchläuft Seiten- und Feldbaum rekursiv und ohne Gedächtnis. Verweist jeder Knoten zweimal auf
+// denselben nächsten, kostet das bei wenigen Kilobyte Dateigröße 2^Tiefe Schritte. Geerbte Angaben sucht
+// es je Knoten über die gesamte Elternkette.
+const MAX_TREE_NODES = 20_000, MAX_TREE_DEPTH = 64;
+function treeWithinLimits({ PDFArray, PDFDict, PDFName }, root) {
+  const pending = [[root, 0]];
+  for (let nodes = 0; pending.length; ) {
+    const [list, depth] = pending.pop();
+    if (!(list instanceof PDFArray)) continue;
+    if (depth > MAX_TREE_DEPTH || (nodes += list.size()) > MAX_TREE_NODES) return false;
+    for (let index = 0; index < list.size(); index++) {
+      const node = list.lookup(index);
+      if (!(node instanceof PDFDict)) continue;
+      let parent = node.lookup(PDFName.of("Parent")), above = 0;
+      while (parent instanceof PDFDict && ++above <= MAX_TREE_DEPTH) parent = parent.lookup(PDFName.of("Parent"));
+      if (above > MAX_TREE_DEPTH) return false;
+      pending.push([node.lookup(PDFName.of("Kids")), depth + 1]);
+    }
+  }
+  return true;
+}
+/** true auch für beschädigte Dateien: Hier zählt nur, ob Entpacken und Bäume innerhalb der Grenzen bleiben. */
+async function withinLimits(bytes) {
+  const pdf = createRequire(import.meta.url)("pdf-lib/dist/pdf-lib.min.js"), { PDFDict, PDFName } = pdf;
+  const source = await pdf.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false }).catch(() => undefined);
+  if (allocated > MAX_ALLOCATED) return false;
+  const catalog = source?.context.lookup(source.context.trailerInfo.Root);
+  if (!(catalog instanceof PDFDict)) return true;
+  return [["Pages", "Kids"], ["AcroForm", "Fields"]].every(([entry, list]) => {
+    const parent = catalog.lookup(PDFName.of(entry));
+    return !(parent instanceof PDFDict) || treeWithinLimits(pdf, parent.lookup(PDFName.of(list)));
+  });
+}
 
 let result = null;
-try {
+if (workerData.mode === "check") {
+  parentPort.on("message", async (bytes) => {
+    allocated = 0;
+    parentPort.postMessage(await withinLimits(bytes).catch(() => null));
+  });
+} else try {
   result = workerData.mode === "pages" ? await plainPages(workerData.bytes, workerData.maxPages) : await embeddedXml(workerData.bytes);
 } catch {
   // Beschädigt, verschlüsselt oder zu groß: Der Aufrufer behandelt die Datei als nicht lesbar.
 }
-parentPort.postMessage(result);
+if (workerData.mode !== "check") parentPort.postMessage(result);

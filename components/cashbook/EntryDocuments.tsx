@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Download } from "lucide-react";
 import { FileInput } from "@/components/FileInput";
+import { callAction } from "@/components/callAction";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
 import { Badge, CountPill } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
@@ -44,8 +45,9 @@ export function EntryDocuments({ files: allFiles, notice }: { files: EntryFile[]
     async function remove(fileId: string) {
         if (pending) return;
         setPending(true); setError("");
-        try { const result = await removeBusinessReceiptAction(c.id, c.revision, fileId); if (result.error) setError(result.error); else router.refresh(); }
-        finally { setPending(false); }
+        const result = await callAction(() => removeBusinessReceiptAction(c.id, c.revision, fileId));
+        if (result.error) setError(result.error); else router.refresh();
+        setPending(false);
     }
     const row = (f: EntryFile, { badge }: { badge?: ReactNode } = {}) => <li key={f.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><AttachmentLink id={c.id} filename={f.filename} mime={f.mime} src={`/api/cashbook/${c.id}/file?file=${f.id}`} editable={false} className={`min-w-0 text-left [overflow-wrap:anywhere] text-sm font-medium ${f.obsolete ? "text-muted" : "text-primary"} hover:text-link`}/>{badge}</div>
@@ -62,7 +64,7 @@ export function EntryDocuments({ files: allFiles, notice }: { files: EntryFile[]
         {groups.map(group => <div key={group.key} className="space-y-2">
             <h3 className="text-xs font-medium text-muted">{group.title}</h3>
             {group.files.length > 0 && <ul className="divide-y divide-subtle rounded-xl border border-subtle">{group.files.map((f, index) => row(f, { badge: group.key === "form" ? (index === group.files.length - 1 ? <Badge tone="success">Aktuell</Badge> : undefined) : f.kind && KIND_LABELS[f.kind] ? <span className="text-xs text-muted">{KIND_LABELS[f.kind]}</span> : undefined }))}</ul>}
-            {group.key === "receipt" && canUpload && <form noValidate action={c.uploadAction} className="space-y-2 rounded-xl border border-dashed border-strong p-3"><p className="text-small text-muted">Quittungen für Geschäftsbedarf hochladen (PDF oder E-Rechnung als XML).</p><div className={UPLOAD_ROW}><FileInput name="file" required accept={RECEIPT_ACCEPT}/><button className="btn-secondary shrink-0" disabled={c.uploadPending || c.dirty}>Quittung hochladen</button></div>{c.uploadState.error && <p role="alert" className="text-sm text-red-700">{c.uploadState.error}</p>}{c.uploadState.success && <p role="status" className="text-sm text-green-700">{c.uploadState.success}</p>}</form>}
+            {group.key === "receipt" && canUpload && <form ref={c.uploadFormRef} noValidate action={c.uploadAction} className="space-y-2 rounded-xl border border-dashed border-strong p-3"><p className="text-small text-muted">Quittungen für Geschäftsbedarf hochladen (PDF oder E-Rechnung als XML).</p><div className={UPLOAD_ROW}><FileInput name="file" required accept={RECEIPT_ACCEPT}/><button className="btn-secondary shrink-0" disabled={c.uploadPending || c.dirty}>Quittung hochladen</button></div>{c.uploadState.error && <p role="alert" className="text-sm text-red-700">{c.uploadState.error}</p>}{c.uploadState.success && <p role="status" className="text-sm text-green-700">{c.uploadState.success}</p>}</form>}
         </div>)}
         {earlier.length > 0 && <details className="group/earlier">
             <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-secondary hover:text-primary [&::-webkit-details-marker]:hidden"><Icon icon={ChevronRight} size={16} className="text-muted transition-transform duration-fast group-open/earlier:rotate-90"/>Frühere Stände<CountPill>{earlier.length}</CountPill></summary>

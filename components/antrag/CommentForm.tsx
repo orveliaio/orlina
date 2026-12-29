@@ -3,26 +3,25 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
 import { SubmitButton } from "@/components/SubmitButton";
+import { useFormAction } from "@/components/useFormAction";
 import { addCommentAction, type State } from "@/app/intern/card/[id]/actions";
 
 export function CommentForm({ cardId }: { cardId: number }) {
-  const [state, action] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     addCommentAction.bind(null, cardId),
     {} as State,
   );
-  const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (state.success) ref.current?.reset();
-  }, [state.success]);
 
   return (
-    <form ref={ref} action={action} className="space-y-2">
+    <form ref={formRef} action={action} className="space-y-2">
       <textarea
         name="body"
         rows={3}
         className="input"
+        aria-label="Kommentar"
+        // Nach dem Speichern leert sich das Feld; während dessen Getipptes ginge verloren.
+        readOnly={pending}
         placeholder="Kommentar schreiben …"
       />
       <div className="flex items-center gap-3">

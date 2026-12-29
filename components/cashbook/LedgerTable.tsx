@@ -5,7 +5,7 @@
 import { DensityToggle, useDensity } from "@/components/ui/Density";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -108,7 +108,7 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let next = defaultView();
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -130,6 +130,8 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
     try { localStorage.setItem(storageKey, JSON.stringify(view)); } catch { /* Viewing remains available without local storage. */ }
   }, [view, loadedKey, storageKey]);
 
+  // Bis die persönliche Ansicht geladen ist, bleibt die Tabelle unsichtbar statt erst in der Standardansicht aufzublitzen.
+  const loading = loadedKey !== storageKey ? "invisible" : "";
   const visible = view.order.filter(key => !view.hidden.includes(key));
   const sorted = [...rows].sort((a, b) => {
     const x = cellValue(a, view.sort.key), y = cellValue(b, view.sort.key);
@@ -168,10 +170,10 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
         { label: "Kontostand", value: formatCents(balance.balance), tone: balance.balance < 0 ? "text-danger-700" : "text-primary", hint: "Anfangsbestand + Einnahmen − Ausgaben" },
       ].map(item => <div key={item.label} className="bg-surface px-5 py-3"><dt className="text-xs font-medium text-muted">{item.label}</dt><dd className={`mt-0.5 text-lg font-semibold tabular-nums ${item.tone}`}>{item.value}</dd><dd className="text-xs text-muted">{item.hint}</dd></div>)}
     </dl>}
-    <div className="border-y border-subtle bg-sunken/45 px-5 py-2 text-xs text-muted" aria-live="polite">
+    <div className={`border-y border-subtle bg-sunken/45 px-5 py-2 text-xs text-muted ${loading}`} aria-live="polite">
       Sortiert nach <span className="font-medium text-primary">{sortLabel}</span>, {view.sort.direction === 1 ? "aufsteigend" : "absteigend"}
     </div>
-    {visible.length ? <div className="overflow-x-auto">
+    {visible.length ? <div className={`overflow-x-auto ${loading}`}>
       <table className="w-full border-collapse text-left text-sm">
         <caption className="sr-only">Buchungen (Ausgaben und Einnahmen). Spaltenüberschriften anklicken, um die Sortierung zu ändern.</caption>
         <thead className="sticky top-0 z-10 bg-sunken/70">

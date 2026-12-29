@@ -32,6 +32,7 @@ export default async function AufgabenPage() {
         priorities={data.priorities}
         prefs={prefs}
         goals={goals}
+        headingLevel="h1"
       />
     </div>
   );

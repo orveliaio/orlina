@@ -3,25 +3,22 @@
 
 "use server";
 
-import { bookedFinalStatusError } from "@/lib/card-final-status";
+import { CardMoveError, moveCard } from "@/lib/card-move";
+import { LoanCapacityError } from "@/lib/inventory-loans";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { cards, cardActivity, boardStatuses } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
-import { canMoveBoardCard, canEditBoard, getBoardById } from "@/lib/authz";
+import { canEditBoard, getBoardById } from "@/lib/authz";
 import { createBoardFromTemplate } from "@/lib/boards";
 import { generateToken, isTokenConflict } from "@/lib/token";
-import { maybeArchive } from "@/lib/archive";
-import { logActivity } from "@/lib/activity";
 import { assignCardNumber } from "@/lib/numbering";
-import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
-import { syncLoanFromCard } from "@/lib/inventory-loans";
 import { doneSinceForStatus } from "@/lib/done-archive";
 
 export type State = { error?: string; success?: string };
@@ -63,92 +60,17 @@ export async function moveCardAction(
   cardId: number,
   statusId: number,
   orderedIds: number[],
-): Promise<void> {
+): Promise<{ error?: string }> {
   const user = await requireUser();
-  const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).limit(1);
-  if (!card) return;
-  const board = await getBoardById(card.boardId);
-  if (!board || !(await canMoveBoardCard(user, board, card, statusId))) throw new Error("Dieser Statuswechsel ist nicht erlaubt.");
-
-  // Zielspalte muss zum selben Board gehören.
-  const [target] = await db
-    .select({ id: boardStatuses.id, name: boardStatuses.name })
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, card.boardId))))
-    .limit(1);
-  if (!target) return;
-
-  let fullWrite = await canEditBoard(user, board);
-  // Aus der gesperrten Zeile bestimmt: Ein paralleler Wechsel darf weder
-  // doppelte Trigger noch einen falschen Aktivitätseintrag auslösen.
-  let statusChanged = false;
-  let previousStatusId = card.statusId;
-
-  await db.transaction(async (tx) => {
-    const [fresh] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).for("update");
-    if (!fresh || !(await canMoveBoardCard(user, board, fresh, statusId, tx))) throw new Error("Dieser Statuswechsel ist nicht mehr erlaubt. Bitte neu laden.");
-    fullWrite = await canEditBoard(user, board);
-    if (!fullWrite && fresh.statusId !== card.statusId) throw new Error("Die Karte wurde zwischenzeitlich verschoben. Bitte neu laden.");
-    previousStatusId = fresh.statusId;
-    statusChanged = fresh.statusId !== statusId;
-    const finalError = statusChanged ? await bookedFinalStatusError(cardId, board, statusId, tx) : null;
-    if (finalError) throw new Error(finalError);
-    if (statusChanged) {
-      await tx
-        .update(cards)
-        // Statuswechsel hebt die „Nachgereicht"-Markierung auf.
-        .set({
-          statusId,
-          updatedAt: new Date(),
-          ...(fresh.lockedAt ? {} : { resubmittedAt: null }),
-          doneSince: doneSinceForStatus(effectiveDoneStatusId(board), statusId, fresh.doneSince),
-        })
-        .where(eq(cards.id, cardId));
-    }
-    // Aktuelle (nicht archivierte) Karten der Zielspalte.
-    const inCol = await tx
-      .select({ id: cards.id })
-      .from(cards)
-      .where(
-        trashAnd(activeRows.cards, and(
-          eq(cards.boardId, card.boardId),
-          eq(cards.statusId, statusId),
-          isNull(cards.archivedAt),
-        )),
-      )
-      .orderBy(asc(cards.position), asc(cards.id));
-    const colSet = new Set(inCol.map((r) => r.id));
-    const requestedOrder = fullWrite ? orderedIds : [...inCol.filter(row => row.id !== cardId).map(row => row.id), cardId];
-    const ordered = requestedOrder.filter((id) => colSet.has(id));
-    const seen = new Set(ordered);
-    for (const r of inCol) if (!seen.has(r.id)) ordered.push(r.id);
-    for (let i = 0; i < ordered.length; i++) {
-      await tx.update(cards).set({ position: i }).where(eq(cards.id, ordered[i]));
-    }
-  });
-
-  if (statusChanged) {
-    const [old] = await db
-      .select({ name: boardStatuses.name })
-      .from(boardStatuses)
-      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, previousStatusId)))
-      .limit(1);
-    await logActivity(
-      cardId,
-      user.id,
-      "status",
-      `${old?.name ?? "?"} → ${target.name}`,
-    );
-
-    await applyStatusTriggerAssignments(cardId, statusId);
-    // Aufgabentracking: nur auf System-/Leihboards den verknüpften Vorgang aus
-    // der Kartenspalte ableiten — spart auf normalen Boards Tx/Lock/Query.
-    if (board.inventoryBoardId != null) {
-      await syncLoanFromCard(cardId, statusId);
-    }
-    await maybeArchive(cardId);
+  try {
+    const moved = await moveCard(user, cardId, statusId, orderedIds);
+    if (moved) revalidatePath(`/intern/board/${moved.boardId}`);
+    return {};
+  } catch (error) {
+    // Der Text geworfener Fehler erreicht den Browser im Produktionsbetrieb nicht.
+    if (error instanceof LoanCapacityError || error instanceof CardMoveError) return { error: error.message };
+    throw error;
   }
-  revalidatePath(`/intern/board/${card.boardId}`);
 }
 
 /** Legt sofort eine leere Karte ("Neue Karte") in der ersten Spalte an und gibt die ID zurück. */

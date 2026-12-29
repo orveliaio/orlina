@@ -136,7 +136,7 @@ writeFileSync(join(output, "index.html"), '<!doctype html><html lang="de"><meta 
       await view("Liste").click();
       await page.getByRole("button", { name: "Alle aufklappen" }).click();
       await page.screenshot({ path: join(output, `list-${width}.png`), fullPage: true });
-      await page.getByRole("button", { name: "Alle", exact: true }).first().click();
+      await page.getByRole("button", { name: "Zugewiesen", exact: true }).click();
       await page.getByRole("option", { name: "Anna", exact: true }).click();
       await view("Tabelle").click();
       assert.equal(await page.locator("tbody tr").count(), 1);
@@ -210,7 +210,12 @@ writeFileSync(join(output, "index.html"), '<!doctype html><html lang="de"><meta 
       await page.waitForFunction(() => window.lastMove?.cardId === 1 && window.lastMove?.statusId === 20);
       await page.waitForFunction(() => !document.querySelector('[aria-label="Status für Sommerfest"]'));
       await view("Kanban").click();
-      assert.equal(await page.getByText("Sommerfest", { exact: true }).locator("..").locator("..").getAttribute("aria-disabled"), "true");
+      // Nicht mehr verschiebbar, aber weiterhin zu öffnen: keine Sortieranleitung, kein aria-disabled, Eingabetaste öffnet.
+      const fixed = page.getByText("Sommerfest", { exact: true }).locator("..").locator("..");
+      assert.equal(await fixed.getAttribute("aria-describedby"), null);
+      assert.equal(await fixed.getAttribute("aria-disabled"), null);
+      await fixed.press("Enter");
+      await page.waitForFunction(() => location.hash === "#/intern/card/1");
       assert.deepEqual(errors, []);
       await page.close();
     }

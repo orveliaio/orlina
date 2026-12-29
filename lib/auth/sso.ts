@@ -3,14 +3,14 @@
 import { createHash } from "node:crypto";
 import { introspectSsoToken, fetchUserInfo } from "@/lib/oidc";
 import { env } from "@/lib/env";
+import { processState } from "@/lib/process-state";
 import { refreshIdentity } from "./session-identity";
 import type { SessionData } from "./session";
 export const SSO_CHECK_INTERVAL_MS = 5 * 60_000;
 export type SsoStatus = "valid" | "invalid" | "unavailable";
 type Entry = { status:SsoStatus; until:number };
 // Hashes and short-lived results only, no raw tokens in the cache.
-const results = new Map<string,Entry>();
-const pending = new Map<string,Promise<SsoStatus>>();
+const { results, pending } = processState("sso", () => ({ results: new Map<string,Entry>(), pending: new Map<string,Promise<SsoStatus>>() }));
 export async function checkSsoSession(session:SessionData, subject:string):Promise<SsoStatus> {
   if(session.authExpiresAt!=null && (!Number.isFinite(session.authExpiresAt) || Date.now()>=session.authExpiresAt))return "invalid";
   const token=session.refreshToken || session.accessToken;

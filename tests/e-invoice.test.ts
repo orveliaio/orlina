@@ -193,7 +193,7 @@ const viewOf = (bytes: Buffer) => { const parsed = parseInvoiceXml(bytes); retur
 test("crafted XML files cannot block the server or blow up the readable version", { timeout: 60_000 }, () => {
   const repeat = (count: number, entry: (index: number) => string) => Array.from({ length: count }, (_, index) => entry(index)).join("");
   const total = (value: string) => `<LegalMonetaryTotal><PayableAmount currencyID="EUR">${value}</PayableAmount></LegalMonetaryTotal>`;
-  const files = { digits: total("1".repeat(2_000_000)), zeros: total(`1.${"0".repeat(2_000_000)}1`), fields: repeat(150_000, (i) => `<AccountingCost>x${i}</AccountingCost>`), notes: repeat(150_000, (i) => `<Note>x${i}</Note>`), extras: repeat(150_000, (i) => `<Foo>x${i}</Foo>`), lines: repeat(3_000, (i) => `<InvoiceLine><ID>${i}</ID><Item><Description>${"Text ".repeat(100)}</Description><Name>A</Name></Item></InvoiceLine>`) };
+  const files = { digits: total("1".repeat(2_000_000)), zeros: total(`1.${"0".repeat(2_000_000)}1`), fields: repeat(100_000, (i) => `<AccountingCost>x${i}</AccountingCost>`), notes: repeat(100_000, (i) => `<Note>x${i}</Note>`), extras: repeat(100_000, (i) => `<Foo>x${i}</Foo>`), lines: repeat(3_000, (i) => `<InvoiceLine><ID>${i}</ID><Item><Description>${"Text ".repeat(100)}</Description><Name>A</Name></Item></InvoiceLine>`) };
   for (const [name, body] of Object.entries(files)) {
     const started = performance.now(), view = viewOf(inUbl(body));
     // Vor der Korrektur: Minuten bis Stunden. Großzügig bemessen, damit langsame Rechner nicht scheitern.
@@ -202,6 +202,37 @@ test("crafted XML files cannot block the server or blow up the readable version"
     assert.match(view.warnings.at(-1)!, /lesbare Fassung ist deshalb gekürzt/, name);
     assert.ok(view.info.some((row) => row.label === "Rechnungsnummer" && row.value === "1"), `${name} keeps the key facts`);
   }
+});
+
+test("oversized XML structure is rejected before it is parsed", { timeout: 60_000 }, () => {
+  const repeat = (count: number, entry: string) => entry.repeat(count);
+  const files = {
+    elements: inUbl(repeat(150_000, "<Note>x</Note>")),
+    entities: inUbl(`<Note>${repeat(300_000, "&amp;")}</Note>`),
+    attributes: inUbl(`<Note${Array.from({ length: 400_000 }, (_, index) => ` a${index}="1"`).join("")}>x</Note>`),
+    instruction: inUbl(`<?x ${"y".repeat(5_000_000)}?>`),
+    longTag: inUbl(`<Note a="${">".repeat(100_000)}">x</Note>`),
+  };
+  for (const [name, xml] of Object.entries(files)) {
+    const started = performance.now();
+    assert.throws(() => read(xml), (error: unknown) => error instanceof EInvoiceError && /zu umfangreich/.test(error.message), name);
+    assert.ok(performance.now() - started < 2_000, `${name} took ${Math.round(performance.now() - started)} ms`);
+  }
+  // Eingebettete Dokumente sind reiner Text und zählen nicht zum Umfang der Struktur.
+  assert.doesNotThrow(() => read(inUbl(`<!-- ${"<a b='c'>".repeat(200_000)} --><Note>${"QUJD".repeat(1_000_000)}</Note>`)));
+});
+
+test("line breaks count towards the length of the readable version", () => {
+  const breaks = (value: string) => value.split("\n").length - 1;
+  const total = (view: ReturnType<typeof viewOf>) => breaks(JSON.stringify(view).replace(/\\n/g, "\n"));
+  const blank = viewOf(inUbl(`<Note>oben${"\n".repeat(19_000)}unten</Note>`));
+  assert.equal(blank.notes[0].value, "oben\n\nunten", "a run of empty lines collapses without losing text");
+  assert.doesNotMatch(blank.warnings.join(" "), /gekürzt/);
+  const many = viewOf(inUbl(Array.from({ length: 200 }, () => `<Note>${"x\n".repeat(9_000)}</Note>`).join("")));
+  assert.ok(total(many) < 10_000, `${total(many)} lines`);
+  assert.match(many.warnings.at(-1)!, /lesbare Fassung ist deshalb gekürzt/);
+  const address = "Beispiel GmbH\nTestweg 1\n\n12345 Musterstadt";
+  assert.equal(viewOf(inUbl(`<Note>${address}</Note>`)).notes[0].value, address, "ordinary paragraphs stay as they are");
 });
 
 test("shortened texts never split a character", () => {

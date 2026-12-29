@@ -51,7 +51,7 @@ export default async function AdminBoardsPage() {
             element: (
               <div className="card p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
                     <Link
                       href={`/intern/board/${b.id}`}
                       className="font-medium text-brand-600 hover:underline"
@@ -75,7 +75,7 @@ export default async function AdminBoardsPage() {
                       buttonLabel="Löschen"
                       compact
                       title={`Board „${b.name}" löschen`}
-                      message="Das Board wird inkl. aller Anträge, Karten und Anhänge unwiderruflich gelöscht."
+                      message="Das Board verschwindet mit allen Karten, Anhängen und Kommentaren. Auch die Status-Links seiner Anträge und Rückmeldungen sind dann nicht mehr erreichbar."
                     />
                   </div>}
                 </div>

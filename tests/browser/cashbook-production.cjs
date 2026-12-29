@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const { PDFDocument } = require('pdf-lib');
 const forge = require('node-forge');
 const {inflateRawSync}=require('node:zlib');
-function exportZip(buffer){const entries=new Map();let offset=0;while(offset+30<=buffer.length&&buffer.readUInt32LE(offset)===0x04034b50){const length=buffer.readUInt32LE(offset+18),nameLength=buffer.readUInt16LE(offset+26),start=offset+30+nameLength+buffer.readUInt16LE(offset+28);entries.set(buffer.subarray(offset+30,offset+30+nameLength).toString(),inflateRawSync(buffer.subarray(start,start+length)).toString());offset=start+length;}return entries;}
+function exportZip(buffer){const entries=new Map();let offset=0;while(offset+30<=buffer.length&&buffer.readUInt32LE(offset)===0x04034b50){const length=buffer.readUInt32LE(offset+18),nameLength=buffer.readUInt16LE(offset+26),start=offset+30+nameLength+buffer.readUInt16LE(offset+28);entries.set(buffer.subarray(offset+30,offset+30+nameLength).toString(),(buffer.readUInt16LE(offset+8)?inflateRawSync(buffer.subarray(start,start+length)):buffer.subarray(start,start+length)).toString());offset=start+length;}return entries;}
 
 (async () => {
     assert.match(new URL(process.env.DATABASE_URL).pathname, /^\/orlina_workflows_test_/);
@@ -113,15 +113,15 @@ function exportZip(buffer){const entries=new Map();let offset=0;while(offset+30<
         await ownerPage.screenshot({path:join(output,'account-finance-catalog-mobile.png'),fullPage:false});
         assert.ok(await ownerPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await ownerPage.setViewportSize({width:1400,height:1000});
+        // Kassenbücher entstehen in der Jahre-Übersicht; hier genügt ein Bestand ohne Konto mit Quell-Antragsboards.
         await ownerPage.goto(base + '/intern/kassenbuch');
-        await ownerPage.getByLabel('Name', { exact: true }).fill('Browser cashbook');
-        await ownerPage.getByRole('button', { name: 'Kassenbuch erstellen', exact: true }).click();
-        await ownerPage.waitForURL(/\/kassenbuch\/\d+\/einstellungen/);
-        const bookId = Number(ownerPage.url().match(/kassenbuch\/(\d+)/)[1]);
+        assert.equal(await ownerPage.getByRole('button', { name: 'Kassenbuch erstellen', exact: true }).count(), 0);
+        const bookId = await service.createCashbook(owner, 'Browser cashbook');
+        await ownerPage.goto(`${base}/intern/kassenbuch/${bookId}/einstellungen`);
         await service.saveCashbookGrant(owner, bookId, 'user', second.id, 'write');
         await service.saveCashbookGrant(owner, bookId, 'user', alternate.id, 'write');
         await service.saveCashbookGrant(owner, bookId, 'user', reader.id, 'read');
-        await service.saveCashbookConfig(owner, bookId, 0, { ...defaultCashbookConfig, speakerId: owner.id, financeId: second.id, officeId: office.id, sourceBoardIds: [board.id], templatePath: 'template.pdf', mapping });
+        await service.saveCashbookConfig(owner, bookId, 0, { ...defaultCashbookConfig, speakerId: owner.id, financeId: second.id, officeId: office.id, sourceBoardIds: [board.id] });
         await ownerPage.reload();
         await ownerPage.getByLabel('Text und Variablen', { exact: false }).fill('{{purpose}} {{number}} HT{{budgetTitle}}');
         await ownerPage.getByLabel("Präfix der Buchungsnummer",{exact:true}).fill("KÖT");
@@ -217,7 +217,7 @@ function exportZip(buffer){const entries=new Map();let offset=0;while(offset+30<
         await receipts.getByText('Quittung hinzugefügt.', { exact: true }).waitFor();
         await receipts.getByText('AN-UI_Q2.pdf', { exact: false }).waitFor();
         await ownerPage.goto(`${base}/intern/kassenbuch/${bookId}/neu`);
-        await ownerPage.getByRole('button', { name: 'Bitte Antrag auswählen', exact: true }).click();
+        await ownerPage.getByRole('button', { name: 'Antrag auswählen', exact: true }).click();
         await ownerPage.getByRole('option', { name: 'AN-UI · Browser application', exact: true }).click();
         await ownerPage.getByText('2 verfügbar · 0 ausgewählt',{exact:true}).waitFor();
         await ownerPage.getByRole('button', { name: 'AN-UI_Q1.pdf ansehen', exact: true }).click();
@@ -432,16 +432,17 @@ function exportZip(buffer){const entries=new Map();let offset=0;while(offset+30<
 
         // Admin-only application creation; fixed attachment areas and isolated form modules.
         await otherPage.goto(`${base}/admin/antragsboards`);assert.ok(!otherPage.url().includes('/admin/'));
-        const moduleTemplate=(await db.insert(schema.boardTemplates).values({name:'Browser module template '+randomUUID()}).returning())[0];await db.insert(schema.boardTemplateStatuses).values({templateId:moduleTemplate.id,name:'Inbox',position:0});
+        const moduleTemplate=(await db.insert(schema.boardTemplates).values({name:'Browser module template '+randomUUID()}).returning())[0];await db.insert(schema.boardTemplateStatuses).values([{name:'Inbox'},{name:'Angenommen',isLockColumn:true,isReceiptTrigger:true},{name:'Quittungen erhalten',isLockColumn:true},{name:'Abgelehnt',isLockColumn:true},{name:'Zurückgezogen'},{name:'Verfallen'},{name:'Zahlungen abgeschlossen'}].map((column,position)=>({templateId:moduleTemplate.id,position,...column})));
         await ownerPage.goto(`${base}/admin/antragsboards`);
         const applicationCreate=ownerPage.locator('form').filter({has:ownerPage.getByRole('heading',{name:'Antragsboard erstellen',exact:true})});
         for(const name of ['Finanzantrag','Anlage A','Anlage B','Studierendenausweis','Quittungen'])assert.equal(await applicationCreate.getByRole('checkbox',{name,exact:true}).isChecked(),true);
-        for(const name of ['Anlage A','Anlage B','Studierendenausweis'])await applicationCreate.getByRole('checkbox',{name,exact:true}).uncheck();
+        for(const name of ['Anlage A','Anlage B'])await applicationCreate.getByRole('checkbox',{name,exact:true}).uncheck();
         const applicationName='Browser application module '+randomUUID();await applicationCreate.getByLabel('Name',{exact:true}).fill(applicationName);
-        await applicationCreate.locator('button[aria-haspopup=listbox]').click();await ownerPage.getByRole('option',{name:moduleTemplate.name,exact:true}).click();
+        if(await applicationCreate.getByRole('button',{name:`${moduleTemplate.name} (7 Spalten)`,exact:true}).count()===0){await applicationCreate.locator('button[aria-haspopup=listbox]').nth(1).click();await ownerPage.getByRole('option',{name:`${moduleTemplate.name} (7 Spalten)`,exact:true}).click();}
+        assert.equal(await applicationCreate.locator('input[name=role_rejected]').inputValue(),'3');assert.equal(await applicationCreate.locator('input[name=role_receipt_target]').inputValue(),'2');
         await applicationCreate.getByRole('button',{name:'Antragsboard erstellen',exact:true}).click();await ownerPage.waitForURL(/\/intern\/board\/\d+$/);
         const applicationId=Number(new URL(ownerPage.url()).pathname.split('/').at(-1));
-        const applicationBoard=(await query('select * from boards where id=$1',[applicationId])).rows[0];assert.equal(applicationBoard.is_application_board,true);assert.deepEqual(applicationBoard.attachment_fields,['finance_request','receipts']);
+        const applicationBoard=(await query('select * from boards where id=$1',[applicationId])).rows[0];assert.equal(applicationBoard.is_application_board,true);assert.deepEqual([...applicationBoard.attachment_fields].sort(),['finance_request','receipts','student_card']);
         await ownerPage.goto(`${base}/intern/board/${applicationId}/einstellungen`);await ownerPage.getByText('Kartenfelder',{exact:true}).click();
         for(const name of ['Finanzantrag (PDF)','Anlage A (PDF)','Anlage B (PDF)','Studierendenausweis','Quittungen','Tatsächliche Ausgaben (€)','Anweisungsdatum','Überweisungsdatum'])assert.equal(await ownerPage.getByRole('checkbox',{name,exact:true}).count(),0);
         assert.equal(await ownerPage.getByRole('checkbox',{name:'Dateien (PDF)',exact:true}).count(),1);
@@ -462,11 +463,11 @@ function exportZip(buffer){const entries=new Map();let offset=0;while(offset+30<
         assert.deepEqual((await (await fetch(base+'/api/public/v1/locations')).json()).locations,[]);
         await ownerPage.goto(`${base}/admin/finanzantraege-formular`);await ownerPage.getByRole('button',{name:'Modul aktivieren',exact:true}).click();moduleDialog=ownerPage.getByRole('dialog',{name:'Modul aktivieren',exact:true});await moduleDialog.getByLabel('Zur Bestätigung BESTÄTIGEN eingeben',{exact:true}).fill('BESTÄTIGEN');await moduleDialog.getByRole('button',{name:'Modul aktivieren',exact:true}).click();await waitDb('select active_module from application_form_modules',[],rows=>rows[0]?.active_module==='finance');
         await ownerPage.setViewportSize({width:390,height:1000});await ownerPage.screenshot({path:join(output,'finance-form-module-mobile.png'),fullPage:true});assert.ok(await ownerPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await ownerPage.setViewportSize({width:1400,height:1000});
-        const publicPage=await browser.newPage();await publicPage.goto(base);assert.equal(await publicPage.locator('input[name=student_card]').count(),0);await publicPage.getByRole('button',{name:'Standort',exact:true}).click();await publicPage.getByRole('option',{name:moduleLocationName,exact:true}).click();
-        assert.equal(await publicPage.locator('input[name="student_card"]').count(),0);assert.equal(await publicPage.locator('input[name="annex_a"]').count(),0);
-        const publicSubmissionTitle='Public finance module UI '+applicationId;await publicPage.getByLabel('Antragsgegenstand *',{exact:true}).fill(publicSubmissionTitle);await publicPage.getByLabel('E-Mail-Adresse *',{exact:true}).fill('synthetic@example.org');await publicPage.getByLabel('Antragsteller *',{exact:true}).fill('Synthetic applicant');await publicPage.locator('input[name="finance_request"]').setInputFiles({name:'application.pdf',mimeType:'application/pdf',buffer:pdf});
-        await publicPage.screenshot({path:join(output,'public-finance-form.png'),fullPage:true});await publicPage.waitForTimeout(3500);await publicPage.getByRole('button',{name:'Antrag einreichen',exact:true}).click();await publicPage.waitForURL(/\/status\//);
-        const publicSubmitted=(await query("select id,board_id from cards where title=$1",[publicSubmissionTitle])).rows;assert.equal(publicSubmitted.length,1);assert.equal(publicSubmitted[0].board_id,applicationId);assert.deepEqual((await query('select kind from attachments where card_id=$1',[publicSubmitted[0].id])).rows,[{kind:'finance_request'}]);
+        const publicPage=await browser.newPage();await publicPage.goto(base);assert.equal(await publicPage.locator('input[name=finance_request]').count(),0,'the finance module uses the application portal, not the upload form');
+        await publicPage.screenshot({path:join(output,'public-finance-form.png'),fullPage:true});await publicPage.getByRole('link',{name:/Neuen Antrag stellen/}).click();await publicPage.waitForURL(/\/antrag\/neu$/);
+        await publicPage.locator('input[name="student_card"]').setInputFiles({name:'student-card.pdf',mimeType:'application/pdf',buffer:pdf});await publicPage.screenshot({path:join(output,'public-finance-start.png'),fullPage:true});await publicPage.waitForTimeout(3500);
+        await publicPage.locator('main form button[type=submit], main form button:not([type])').last().click();await publicPage.waitForURL(/\/antrag\/entwurf\//);
+        await publicPage.screenshot({path:join(output,'public-finance-draft.png'),fullPage:true});assert.equal((await query('select count(*)::int as n from application_drafts')).rows[0].n,1);
         await ownerPage.goto(`${base}/admin/finanzantraege-formular`);await ownerPage.getByRole('button',{name:'Modul deaktivieren',exact:true}).click();moduleDialog=ownerPage.getByRole('dialog',{name:'Modul deaktivieren',exact:true});await moduleDialog.getByLabel('Zur Bestätigung DEAKTIVIEREN eingeben',{exact:true}).fill('DEAKTIVIEREN');await moduleDialog.getByRole('button',{name:'Modul deaktivieren',exact:true}).click();await waitDb('select active_module from application_form_modules',[],rows=>rows[0]?.active_module===null);
         await ownerPage.goto(`${base}/admin/standorte`);await ownerPage.getByRole('button',{name:'Modul aktivieren',exact:true}).click();moduleDialog=ownerPage.getByRole('dialog',{name:'Modul aktivieren',exact:true});await moduleDialog.getByLabel('Zur Bestätigung BESTÄTIGEN eingeben',{exact:true}).fill('BESTÄTIGEN');await moduleDialog.getByRole('button',{name:'Modul aktivieren',exact:true}).click();await waitDb('select active_module from application_form_modules',[],rows=>rows[0]?.active_module==='locations');
 

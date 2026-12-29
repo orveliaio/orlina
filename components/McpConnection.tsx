@@ -3,8 +3,11 @@
 
 "use client";
 import { useActionState } from "react";
+import { callAction } from "@/components/callAction";
 import { McpGrantFields } from "@/components/McpGrantFields";
+import { useRetainedForm } from "@/components/useRetainedForm";
 import { saveConnection } from "@/app/intern/konto/verbindungen/actions";
+type State = { error?: string; success?: string };
 export function McpConnection({
   connection,
   boards,
@@ -21,9 +24,13 @@ export function McpConnection({
   boards: { id: number; name: string }[];
 }) {
   const [state, action, pending] = useActionState(
-    saveConnection.bind(null, connection.id),
+    (previous: State, form: FormData): Promise<State> =>
+      callAction(() => saveConnection(connection.id, previous, form)),
     {},
   );
+  // „Alle meine Boards“ ist kontrolliert: Ein Zurücksetzen zeigte sonst etwas
+  // anderes an, als beim nächsten Speichern gesendet wird.
+  const formRef = useRetainedForm();
   return (
     <section className="card p-6">
       <h2 className="break-words text-lg font-semibold">{connection.name}</h2>
@@ -33,7 +40,7 @@ export function McpConnection({
           ? ` · Zuletzt verwendet: ${connection.lastUsedAt}`
           : ""}
       </p>
-      <form action={action} className="space-y-5">
+      <form ref={formRef} action={action} className="space-y-5">
         <McpGrantFields boards={boards} {...connection} />
         <p className="text-sm text-slate-500">
           Änderungen gelten ab dem nächsten Aufruf. Mit „Freigabe speichern“

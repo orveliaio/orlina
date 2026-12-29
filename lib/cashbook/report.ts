@@ -27,7 +27,8 @@ export async function buildCashbookReport(user:User,bookId:number,options:Report
   const source=await db.select().from(cashbookEntries).where(and(activeRows.cashbookEntries,eq(cashbookEntries.cashbookId,bookId))).orderBy(asc(cashbookEntries.bookingDate),asc(cashbookEntries.id));
   const period=selectReportEntries(source,year,options.month);
   // Queue retries are file-generation work only, never accounting mutations.
-  for(const entry of period.rows)await syncCashbookDocuments(entry.id);
+  // Ein einzelner Fehlschlag darf nicht den ganzen Report verhindern: Vorhandene Belege gelten weiter.
+  for(const entry of period.rows)await syncCashbookDocuments(entry.id).catch(()=>{});
   const supplements=await db.select().from(cashbookSupplements).innerJoin(cashbookEntries,eq(cashbookEntries.id,cashbookSupplements.entryId)).where(and(activeRows.cashbookEntries,eq(cashbookEntries.cashbookId,bookId)));
   const extra=new Map(supplements.map(row=>[row.cashbook_supplements.entryId,row.cashbook_supplements]));
   // Einnahmen und Ausgaben werden nie miteinander verrechnet: Ausgabensummen und Budgetverbrauch enthalten keine Einnahmen.

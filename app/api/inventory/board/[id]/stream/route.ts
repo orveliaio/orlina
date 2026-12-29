@@ -10,6 +10,7 @@ import { inventoryChangeSSE } from "@/lib/sse";
 
 import { getSession } from "@/lib/auth/session";
 
+export { HEAD } from "@/lib/sse";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 

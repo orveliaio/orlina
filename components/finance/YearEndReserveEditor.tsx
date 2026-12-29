@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useCallback, useId, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 import { Select, type SelectOption } from "@/components/Select";
@@ -46,11 +46,13 @@ function ReserveRow({
   titles,
   saveAction,
   removeAction,
+  onMoved,
 }: {
   row: ReserveTitle;
   titles: ReserveTitle[];
   saveAction: SaveAction;
   removeAction: RemoveAction;
+  onMoved: (from: number, to: number) => void;
 }) {
   const router = useRouter();
   const uid = useId();
@@ -63,6 +65,13 @@ function ReserveRow({
   const saving = useRef(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
   const [error, setError] = useState("");
+
+  // Ohne eigenen Entwurf folgt die Zeile Änderungen anderer Personen.
+  useEffect(() => {
+    if (dirty.current || saving.current || savedId.current !== row.id || parseEuroToCents(values.current.amount) === row.reserve) return;
+    values.current.amount = centsToInput(row.reserve);
+    setAmount(values.current.amount);
+  }, [row.id, row.reserve]);
 
   const flush = useCallback(async () => {
     if (timer.current) {
@@ -80,6 +89,8 @@ function ReserveRow({
       const fd = new FormData();
       fd.set("itemId", nextId);
       fd.set("amount", nextAmount);
+      // Vor dem Aufruf merken: Die neuen Zeilen können schon mit der Antwort eintreffen.
+      if (savedId.current !== Number(nextId)) onMoved(savedId.current, Number(nextId));
       const res = await saveAction(savedId.current, {}, fd);
       if (res?.error) {
         failed = true;
@@ -100,7 +111,7 @@ function ReserveRow({
       saving.current = false;
       if (dirty.current && !failed) void flush();
     }
-  }, [saveAction, router]);
+  }, [saveAction, router, onMoved]);
 
   const schedule = useCallback((delay = 700) => {
     dirty.current = true;
@@ -269,6 +280,15 @@ export function YearEndReserveEditor({
 }) {
   const rows = titles.filter((t) => t.reserve != null);
   const total = rows.reduce((s, t) => s + (t.reserve ?? 0), 0);
+  // Ein Titelwechsel behält den Schlüssel der Zeile: Fokus, angefangener Betrag und Speicherstatus bleiben erhalten.
+  const rowKeys = useRef(new Map<number, number>()), movedFrom = useRef(new Map<number, number>()), nextKey = useRef(0);
+  const keys = new Map<number, number>();
+  for (const { id } of rows) {
+    const from = movedFrom.current.get(id);
+    keys.set(id, rowKeys.current.get(id) ?? (from != null && !rows.some((row) => row.id === from) ? rowKeys.current.get(from) : undefined) ?? nextKey.current++);
+  }
+  rowKeys.current = keys;
+  const moved = useCallback((from: number, to: number) => void movedFrom.current.set(to, from), []);
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -284,7 +304,7 @@ export function YearEndReserveEditor({
       ) : (
         <>
           {rows.map((row) => (
-            <ReserveRow key={row.id} row={row} titles={titles} saveAction={saveAction} removeAction={removeAction} />
+            <ReserveRow key={keys.get(row.id)} onMoved={moved} row={row} titles={titles} saveAction={saveAction} removeAction={removeAction} />
           ))}
           <AddReserveForm titles={titles} saveAction={saveAction} />
         </>

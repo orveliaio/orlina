@@ -38,6 +38,7 @@ export function ConfirmInput({ matched, className, ...props }: React.InputHTMLAt
     <span className={clsx("relative block", className)}>
       <input
         {...props}
+        data-dialog-focus
         autoComplete="off"
         spellCheck={false}
         className={clsx("input pr-9 tabular-nums", matched && "border-success-600")}

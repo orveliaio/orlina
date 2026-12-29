@@ -83,20 +83,15 @@ export function PublicInventoryBoard({
   }, [items, query, selectedCats]);
 
   // Gleiche Obergruppe zu einem Sammel-Posten bündeln (Stückzahl); Stücke
-  // ohne Obergruppe bleiben einzeln.
+  // ohne Obergruppe bleiben einzeln. Suche und Kategorien entscheiden nur, ob
+  // eine Obergruppe erscheint: Eine Anfrage reserviert aus der ganzen Gruppe,
+  // also zählen Bestand und Verfügbarkeit immer alle Stücke.
   const rows = useMemo<Row[]>(() => {
+    const groupOf = (it: PublicInventoryItem) => (it.groupName ?? "").trim();
+    const singles = filtered.filter((it) => !groupOf(it));
     const map = new Map<string, PublicInventoryItem[]>();
-    const singles: PublicInventoryItem[] = [];
-    for (const it of filtered) {
-      const g = (it.groupName ?? "").trim();
-      if (!g) {
-        singles.push(it);
-        continue;
-      }
-      const arr = map.get(g) ?? [];
-      arr.push(it);
-      map.set(g, arr);
-    }
+    for (const it of filtered) if (groupOf(it)) map.set(groupOf(it), []);
+    for (const it of items) map.get(groupOf(it))?.push(it);
     // Stückzahl der Obergruppe = Summe der Einzel-Stückzahlen, NICHT die Anzahl
     // der Datensätze: ein Mitglied mit quantity > 1 zählt entsprechend mehrfach
     // (z. B. 3 + 4 = 7). Verfügbar analog die Summe der freien Mengen.
@@ -126,7 +121,7 @@ export function PublicInventoryBoard({
     return [...groupRows, ...singleRows].sort((a, b) =>
       a.name.localeCompare(b.name),
     );
-  }, [filtered]);
+  }, [filtered, items]);
 
   return (
     <div className="flex flex-col gap-5 md:flex-row">
@@ -164,7 +159,7 @@ export function PublicInventoryBoard({
                             : "text-secondary hover:bg-surface-hover hover:text-primary"
                         }`}
                       >
-                        <span className="flex items-center gap-2">
+                        <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
                           <span
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                               active
@@ -199,6 +194,7 @@ export function PublicInventoryBoard({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            aria-label="Gegenstände durchsuchen"
             placeholder="Suche (Bezeichnung, Obergruppe) …"
             className="input pl-9"
           />
@@ -219,7 +215,7 @@ export function PublicInventoryBoard({
                     <th scope="col" className={T.th}>Kategorie</th>
                   )}
                   <th scope="col" className={T.th}>Verfügbarkeit</th>
-                  <th scope="col" className={T.th}><span className="sr-only">Aktion</span></th>
+                  <th scope="col" className={`${T.th} max-sm:hidden`}><span className="sr-only">Aktion</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -228,7 +224,7 @@ export function PublicInventoryBoard({
                     key={r.key}
                     className="transition-colors duration-fast hover:bg-surface-hover"
                   >
-                    <td className={`${T.td} min-w-[13rem]`}>
+                    <td className={`${T.td} sm:min-w-[13rem]`}>
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-primary">
                         {r.name || "—"}
                         {r.kind !== "single" && (
@@ -250,25 +246,10 @@ export function PublicInventoryBoard({
                           until={r.item.lentUntil}
                         />
                       )}
+                      {/* Auf dem Handy steht die Aktion unter der Verfügbarkeit statt außerhalb des Bildschirms. */}
+                      <div className="mt-2 sm:hidden"><RequestLink boardId={boardId} row={r} /></div>
                     </td>
-                    <td className={`${T.td} whitespace-nowrap text-right`}>
-                      {r.available === 0 ? (
-                        <span aria-disabled="true" className="btn-secondary btn-sm cursor-not-allowed opacity-40">
-                          Anfragen
-                        </span>
-                      ) : (
-                        <Link
-                          href={
-                            r.kind === "group"
-                              ? `/inventar/${boardId}/anfrage?group=${encodeURIComponent(r.groupName as string)}`
-                              : `/inventar/${boardId}/anfrage?item=${r.item.id}`
-                          }
-                          className="btn-secondary btn-sm"
-                        >
-                          Anfragen
-                        </Link>
-                      )}
-                    </td>
+                    <td className={`${T.td} whitespace-nowrap text-right max-sm:hidden`}><RequestLink boardId={boardId} row={r} /></td>
                   </tr>
                 ))}
                 {rows.length === 0 && (
@@ -290,6 +271,12 @@ export function PublicInventoryBoard({
 
     </div>
   );
+}
+
+function RequestLink({ boardId, row }: { boardId: number; row: Row }) {
+  if (row.available === 0) return <span aria-disabled="true" className="btn-secondary btn-sm cursor-not-allowed opacity-40">Anfragen</span>;
+  const query = row.kind === "group" ? `group=${encodeURIComponent(row.groupName as string)}` : `item=${row.item.id}`;
+  return <Link href={`/inventar/${boardId}/anfrage?${query}`} className="btn-secondary btn-sm">Anfragen</Link>;
 }
 
 function renderCategories(names: string[]) {

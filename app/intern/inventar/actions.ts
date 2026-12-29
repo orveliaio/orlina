@@ -6,9 +6,9 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { userInventoryBoardOrder } from "@/lib/db/schema";
+import { savePersonalOrder } from "@/lib/board-order";
 import { requireUser } from "@/lib/auth";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import {
   createInventoryBoard,
   getAccessibleInventoryBoards,
@@ -17,8 +17,8 @@ import {
 export type State = { error?: string };
 
 const boardSchema = z.object({
-  name: z.string().trim().min(1, "Name erforderlich.").max(120),
-  description: z.string().trim().max(500).optional(),
+  name: z.preprocess(sanitizeSingleLine, z.string().min(1, "Name erforderlich.").max(120, "Der Name darf höchstens 120 Zeichen haben.")),
+  description: z.preprocess(sanitizeMultiLine, z.string().max(500, "Die Beschreibung darf höchstens 500 Zeichen haben.")),
 });
 
 export async function createInventoryBoardAction(
@@ -28,7 +28,7 @@ export async function createInventoryBoardAction(
   const user = await requireUser();
   const parsed = boardSchema.safeParse({
     name: formData.get("name"),
-    description: formData.get("description") || undefined,
+    description: formData.get("description"),
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
@@ -36,7 +36,7 @@ export async function createInventoryBoardAction(
   const id = await createInventoryBoard(
     user.id,
     parsed.data.name,
-    parsed.data.description ?? null,
+    parsed.data.description || null,
   );
   redirect(`/intern/inventar/${id}`);
 }
@@ -46,23 +46,7 @@ export async function reorderInventoryBoardsAction(
   orderedIds: number[],
 ): Promise<void> {
   const user = await requireUser();
-  const accessible = new Set(
-    (await getAccessibleInventoryBoards(user)).map((b) => b.id),
-  );
-  const valid = orderedIds.filter((id) => accessible.has(id));
-  await db.transaction(async (tx) => {
-    for (let i = 0; i < valid.length; i++) {
-      await tx
-        .insert(userInventoryBoardOrder)
-        .values({ userId: user.id, boardId: valid[i], position: i })
-        .onConflictDoUpdate({
-          target: [
-            userInventoryBoardOrder.userId,
-            userInventoryBoardOrder.boardId,
-          ],
-          set: { position: i },
-        });
-    }
-  });
+  const visible = (await getAccessibleInventoryBoards(user)).map((board) => board.id);
+  await savePersonalOrder("inventory_board", user.id, orderedIds, visible);
   revalidatePath("/intern/inventar");
 }

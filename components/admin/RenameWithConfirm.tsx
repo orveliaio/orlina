@@ -5,6 +5,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { callAction } from "@/components/callAction";
 import { Modal } from "@/components/Modal";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 
@@ -40,7 +41,7 @@ export function RenameWithConfirm({
     startTransition(async () => {
       const fd = new FormData();
       fd.set("name", trimmed);
-      const r = await action({}, fd);
+      const r = await callAction(() => action({}, fd)) as State;
       if (r?.error) {
         setModalError(r.error);
       } else {
@@ -55,6 +56,7 @@ export function RenameWithConfirm({
       <div className="flex items-center gap-2">
         <input
           className={inputClassName}
+          aria-label={`${entityLabel}: Name`}
           value={name}
           onChange={(e) => {
             setName(e.target.value);
@@ -77,6 +79,7 @@ export function RenameWithConfirm({
 
       <Modal
         open={open}
+        busy={pending}
         onClose={() => setOpen(false)}
         title={`${entityLabel} umbenennen`}
       >
@@ -88,6 +91,7 @@ export function RenameWithConfirm({
           <button
             type="button"
             onClick={() => setOpen(false)}
+            disabled={pending}
             className="btn-secondary"
           >
             Abbrechen

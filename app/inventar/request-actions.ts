@@ -25,6 +25,7 @@ import {
 } from "@/lib/inventory-loans";
 import { saveNamedFile, validateUpload } from "@/lib/attachments";
 import { STUDENT_CARD_MIME } from "@/lib/inventory-attachment-kinds";
+import { isCalendarDateTime, LOAN_TEXT_LIMITS } from "@/lib/inventory-input";
 import { sanitizeSingleLine } from "@/lib/text";
 import { emailAddressSchema } from "@/lib/email-validation";
 import { publicBaseUrl } from "@/lib/public-api";
@@ -49,8 +50,7 @@ export type RequestState = {
   guard?: { ts: string; sig: string };
 };
 
-// Datum + Uhrzeit (datetime-local) — Pflicht.
-const isDateTime = (s: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s);
+
 
 /** Öffentliche Entleih-Anfrage zu einem Gegenstand. Leitet zur Statusseite weiter. */
 export async function createInventoryLoanRequestAction(
@@ -110,10 +110,20 @@ export async function createInventoryLoanRequestAction(
   else if (!emailAddressSchema.safeParse(values.email).success)
     missing.push("gültige E-Mail-Adresse");
   if (!values.purpose) missing.push("Verwendungsort / Zweck");
-  if (!isDateTime(values.startDate)) missing.push("Von (Datum + Uhrzeit)");
-  if (!isDateTime(values.endDate)) missing.push("Bis (Datum + Uhrzeit)");
+  if (!isCalendarDateTime(values.startDate)) missing.push("Von (Datum + Uhrzeit)");
+  if (!isCalendarDateTime(values.endDate)) missing.push("Bis (Datum + Uhrzeit)");
+  // Längen zuerst: Eine übergroße Eingabe wird nicht zurückgespiegelt.
+  if (values.borrower.length > LOAN_TEXT_LIMITS.borrower || values.purpose.length > LOAN_TEXT_LIMITS.purpose) {
+    return {
+      error: `Bitte kürze deine Angaben: Name höchstens ${LOAN_TEXT_LIMITS.borrower}, Verwendungsort / Zweck höchstens ${LOAN_TEXT_LIMITS.purpose} Zeichen.`,
+      values: { ...values, borrower: values.borrower.slice(0, LOAN_TEXT_LIMITS.borrower), purpose: values.purpose.slice(0, LOAN_TEXT_LIMITS.purpose) },
+    };
+  }
   if (missing.length) {
     return { error: `Bitte ergänze: ${missing.join(", ")}.`, values };
+  }
+  if (values.endDate <= values.startDate) {
+    return { error: "Das Ende der Ausleihe muss nach dem Beginn liegen.", values };
   }
 
   // Studierendenausweis ist PFLICHT — serverseitig geprüft (das HTML-`required`
@@ -140,8 +150,7 @@ export async function createInventoryLoanRequestAction(
   let units: LoanUnit[];
 
   if (groupName) {
-    const boardId = Number(formData.get("boardId"));
-    const board = await getPublicInventoryBoardById(boardId);
+    const board = await getPublicInventoryBoardById(Number(formData.get("boardId")));
     if (!board)
       return { error: "Dieses Inventar ist nicht öffentlich.", values };
     const quantity = Math.floor(Number(values.quantity));
@@ -165,8 +174,7 @@ export async function createInventoryLoanRequestAction(
     }
     units = groupUnits;
   } else {
-    const itemId = Number(formData.get("itemId"));
-    const item = await getInventoryItemById(itemId);
+    const item = await getInventoryItemById(Number(formData.get("itemId")));
     if (!item) return { error: "Gegenstand nicht gefunden.", values };
     const board = await getPublicInventoryBoardById(item.boardId);
     if (!board)

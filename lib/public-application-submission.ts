@@ -32,6 +32,7 @@ import {
   slotFileName,
   validateUpload,
 } from "@/lib/attachments";
+import { MAX_DB_ID } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 import { assignCardNumberTx } from "@/lib/numbering";
 import { generateToken, isTokenConflict } from "@/lib/token";
@@ -60,7 +61,7 @@ export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // Zod prüft nur die Länge.
 const schema = z.object({
   email: emailAddressSchema,
-  locationId: z.coerce.number().int().positive("Bitte einen Standort wählen."),
+  locationId: z.coerce.number().int().positive("Bitte einen Standort wählen.").max(MAX_DB_ID, "Bitte einen Standort wählen."),
   title: z
     .preprocess(sanitizeSingleLine, z.string())
     .pipe(z.string().min(1, "Bitte einen Antragsgegenstand angeben.").max(200)),
@@ -184,7 +185,8 @@ export type SubmissionOptions<T> = {
  * `getApplicationStatusByToken` weist Karten von dort mit 404 ab — ein dorthin
  * gerouteter Antrag bekäme also einen Status-Link, der sofort ins Leere führt.
  * Die REST-API lehnt das Anlegen von Karten auf solchen Boards aus demselben
- * Grund mit 409 ab.
+ * Grund mit 409 ab. Ebenso Boards eines abgeschlossenen Haushaltsjahres
+ * (`boards.closed_at`): Sie nehmen keine neuen Karten mehr an.
  */
 export type PublicApplicationLocation = {id:number;name:string;attachmentFields?:string[];requiredAttachmentFields?:string[]};
 /**
@@ -197,7 +199,7 @@ export async function listPublicLocations(options:{includeFinance?:boolean}={}):
  .innerJoin(applicationFormModules,and(eq(applicationFormModules.id,1),eq(applicationFormModules.activeModule,locations.module)))
  .innerJoin(boardStatuses,trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,locations.targetStatusId),eq(boardStatuses.boardId,locations.targetBoardId))))
  .innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,locations.targetBoardId)))
- .where(trashAnd(activeRows.locations, and(eq(locations.enabled,true),isNull(boards.inventoryBoardId),sql`(${locations.module}='locations' OR ${boards.isApplicationBoard}=true)`))).orderBy(asc(locations.position),asc(locations.id));
+ .where(trashAnd(activeRows.locations, and(eq(locations.enabled,true),isNull(boards.inventoryBoardId),isNull(boards.closedAt),sql`(${locations.module}='locations' OR ${boards.isApplicationBoard}=true)`))).orderBy(asc(locations.position),asc(locations.id));
  const fieldRows=rows.length?await db.select({boardId:boardCardFields.boardId,key:boardCardFields.fieldKey}).from(boardCardFields).where(and(inArray(boardCardFields.boardId,rows.map(row=>row.boardId)),eq(boardCardFields.visible,true))):[];
  const result:PublicApplicationLocation[]=[];
  for(const row of rows){
@@ -285,6 +287,7 @@ export async function submitPublicApplication<T = never>(
                 eq(boardStatuses.id, location.targetStatusId),
                 eq(boardStatuses.boardId, location.targetBoardId),
                 isNull(boards.inventoryBoardId),
+                isNull(boards.closedAt),
               )),
             )
             .limit(1)
@@ -412,7 +415,7 @@ export async function submitPublicApplication<T = never>(
           const [freshBoard]=await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id,targetBoardId))).for("share");
           const [freshLocation]=await tx.select().from(locations).where(trashAnd(activeRows.locations, eq(locations.id,location.id))).for("share");
           const [freshStatus]=await tx.select().from(boardStatuses).where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,targetStatusId),eq(boardStatuses.boardId,targetBoardId)))).for("share");
-          if(!freshModule||freshModule.activeModule!==location.module||!freshLocation?.enabled||freshLocation.module!==location.module||freshLocation.targetBoardId!==targetBoardId||freshLocation.targetStatusId!==targetStatusId||!freshBoard||freshBoard.inventoryBoardId!=null||!freshStatus||(location.module==="finance"&&!freshBoard.isApplicationBoard))throw new ApplicationRoutingChangedError("Das Formular wurde zwischenzeitlich umgestellt. Bitte die Seite neu laden und den Standort erneut auswählen.");
+          if(!freshModule||freshModule.activeModule!==location.module||!freshLocation?.enabled||freshLocation.module!==location.module||freshLocation.targetBoardId!==targetBoardId||freshLocation.targetStatusId!==targetStatusId||!freshBoard||freshBoard.inventoryBoardId!=null||freshBoard.closedAt!=null||!freshStatus||(location.module==="finance"&&!freshBoard.isApplicationBoard))throw new ApplicationRoutingChangedError("Das Formular wurde zwischenzeitlich umgestellt. Bitte die Seite neu laden und den Standort erneut auswählen.");
           // Vor JEDEM Schreibzugriff: Aufrufer darf abbrechen (Idempotenz).
           // Die Transaktion bleibt dann schreibfrei — ein Commit ohne Wirkung.
           if (opts.preflightTx) {

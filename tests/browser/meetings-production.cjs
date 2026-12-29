@@ -75,7 +75,7 @@ async function assertMenuReachable(page) {
     const document=(await query('select * from meeting_documents where topic_id=$1',[topicId])).rows[0];
     assert.notEqual(document.path,rel);assert.equal(document.size,bytes.length);
     await page.getByText('+ Eigene Unterlage hochladen',{exact:true}).click();
-    assert.equal(await page.getByRole('button',{name:'Datei auswählen',exact:true}).count(),1);
+    assert.equal(await page.locator('button:visible',{hasText:'Datei auswählen'}).count(),1);
     await page.locator('input[type=file][name=file]').setInputFiles({name:'Additional.pdf',mimeType:'application/pdf',buffer:bytes});
     await page.getByRole('button',{name:'Andere Datei',exact:true}).waitFor();
     await page.getByLabel('Ich gebe diese Datei für alle zum TOP berechtigten Sitzungsteilnehmer frei.',{exact:true}).check();

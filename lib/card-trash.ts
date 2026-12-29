@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { db, pool } from "@/lib/db";
+import { db, withConnection } from "@/lib/db";
 import { cards, trashEntries, users, type User } from "@/lib/db/schema";
 import type { PoolClient } from "pg";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
@@ -39,7 +39,7 @@ export async function boardCardTrash(user: User, boardId: number) {
 export async function restoreBoardCard(user: User, boardId: number, id: number, confirmation: unknown) {
   if (typeof confirmation !== "string" || confirmation.trim() !== "WIEDERHERSTELLEN") throw new TrashError("Bitte WIEDERHERSTELLEN genau so eingeben.");
   if (!Number.isSafeInteger(boardId) || boardId < 1 || !Number.isSafeInteger(id) || id < 1) throw new TrashError("Ungültiger Karten-Eintrag.");
-  const client = await pool.connect();
+  await withConnection(async (client) => {
   try {
     await client.query("BEGIN");
     const entry = (await client.query("select * from trash_entries where id=$1 and kind='card' for update", [id])).rows[0];
@@ -53,5 +53,6 @@ export async function restoreBoardCard(user: User, boardId: number, id: number, 
     await client.query("insert into card_activity(card_id,user_id,type,detail) values($1,$2,'card_restored','Karte aus dem Papierkorb wiederhergestellt.')", [card.id, user.id]);
     await client.query("update trash_entries set state='restored',finished_at=now(),finished_by=$2,last_error=null where id=$1", [id, user.id]);
     await client.query("COMMIT");
-  } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  });
 }

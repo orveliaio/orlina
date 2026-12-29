@@ -6,11 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
-  KeyboardSensor,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type Announcements,
   type DragEndEvent,
   type UniqueIdentifier,
@@ -19,13 +15,14 @@ import {
   SortableContext,
   arrayMove,
   rectSortingStrategy,
-  sortableKeyboardCoordinates,
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { clsx } from "clsx";
 import { GripVertical } from "lucide-react";
+import { callAction } from "./callAction";
 import { Icon } from "./ui/Icon";
+import { SORT_INSTRUCTIONS, useSortSensors } from "./ui/sortable";
 
 /**
  * Eine vorgerenderte Kachel. `node` ist die unveränderte Karte der jeweiligen
@@ -34,9 +31,6 @@ import { Icon } from "./ui/Icon";
  * beim Zeigen auf den Griff angehoben bleibt.
  */
 export type SortableCardItem = { id: number; label: string; node: ReactNode };
-
-const instructions =
-  "Drücke die Leertaste zum Aufnehmen, die Pfeiltasten zum Verschieben und erneut die Leertaste zum Ablegen. Mit Escape abbrechen.";
 
 function SortableTile({ item, position, total }: { item: SortableCardItem; position: number; total: number }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
@@ -77,7 +71,7 @@ export function SortableCardGrid({
   items: initial,
   action,
   dndId,
-  className = "grid gap-4 sm:grid-cols-2 xl:grid-cols-3",
+  className = "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3",
   label,
 }: {
   items: SortableCardItem[];
@@ -89,10 +83,8 @@ export function SortableCardGrid({
 }) {
   const [items, setItems] = useState<SortableCardItem[]>(initial);
   const dragging = useRef(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  const [error, setError] = useState("");
+  const sensors = useSortSensors();
 
   // Server-Daten übernehmen (neue/entfernte Einträge) — nicht während eines Drags.
   useEffect(() => {
@@ -125,7 +117,12 @@ export function SortableCardGrid({
     if (oldIndex < 0 || newIndex < 0) return;
     const next = arrayMove(items, oldIndex, newIndex);
     setItems(next);
-    void action(next.map((i) => i.id));
+    setError("");
+    void callAction(() => action(next.map((i) => i.id))).then((result) => {
+      if (!result?.error) return;
+      setItems(items);
+      setError(result.error);
+    });
   }
 
   return (
@@ -136,8 +133,9 @@ export function SortableCardGrid({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragCancel={finish}
-      accessibility={{ announcements, screenReaderInstructions: { draggable: instructions } }}
+      accessibility={{ announcements, screenReaderInstructions: SORT_INSTRUCTIONS }}
     >
+      {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
       <SortableContext items={items.map((i) => i.id)} strategy={rectSortingStrategy}>
         <div className={className} role="list" aria-label={label}>
           {items.map((item, index) => (

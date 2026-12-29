@@ -8,10 +8,7 @@ import { GripVertical } from "lucide-react";
 import { startTransition, useActionState, useState } from "react";
 import {
   DndContext,
-  PointerSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
@@ -21,6 +18,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { callAction } from "@/components/callAction";
+import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import {
   CARD_FIELD_LABELS,
   type CardFieldKey,
@@ -90,8 +89,8 @@ export function CardFieldsForm({
   fixedAttachmentFields?: readonly string[];
 }) {
   const [state, dispatch, pending] = useActionState(
-    setCardFieldsAction.bind(null, boardId),
-    {} as State,
+    (previous: State, form: FormData): Promise<State> => callAction(() => setCardFieldsAction(boardId, previous, form)),
+    {},
   );
   const [order, setOrder] = useState<string[]>(fieldOrder);
 
@@ -101,9 +100,7 @@ export function CardFieldsForm({
     Object.fromEntries(allKeys.map((k) => [k, requiredFields.includes(k) || (visibility[k] ?? true)])),
   );
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  const sensors = useSortSensors();
 
   const toggle = (key: string) =>
     !requiredFields.includes(key) && setChecked((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -163,6 +160,7 @@ export function CardFieldsForm({
         </p>
         <DndContext
           id="dnd-card-fields"
+          accessibility={SORT_ACCESSIBILITY}
           sensors={sensors}
           collisionDetection={closestCenter}
           onDragEnd={onDragEnd}

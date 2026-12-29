@@ -43,17 +43,21 @@ export function middleware(req: NextRequest) {
   return res;
 }
 
+// Next.js wertet `config` statisch aus; die Einträge müssen ausgeschriebene Literale sein.
+// `missing`: Anfragen mit Body überspringen die Middleware (Begründung in lib/cors.ts,
+// BODY_HEADERS). Umleitungen betreffen ohnehin nur GET/HEAD, die CORS-Header schreibender
+// API-Aufrufe setzt `withBodyCors`.
 export const config = {
   matcher: [
-    "/api/public/v1/:path*",
-    "/api/v1/:path*",
-    "/",
-    "/antrag/:path*",
-    "/status/:path*",
-    "/feedback/:path*",
-    "/inventar/:path*",
-    "/antragssiegel/:path*",
-    "/beschlussregister/:path*",
+    { source: "/api/public/v1/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/api/v1/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/antrag/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/status/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/feedback/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/inventar/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/antragssiegel/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
+    { source: "/beschlussregister/:path*", missing: [{ type: "header", key: "content-length" }, { type: "header", key: "transfer-encoding" }] },
   ],
   // Node statt Edge: CORS_ALLOWED_ORIGINS und RESOLUTIONS_BASE_URL werden zur
   // Laufzeit aus der Umgebung des Containers gelesen und nicht beim Build eingebacken.

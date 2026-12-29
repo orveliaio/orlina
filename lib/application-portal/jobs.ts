@@ -64,7 +64,7 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
     const saved = await saveAntragBuffer(version.cardId, applicationPdfFileName(data.number, version.version), bytes, "application/pdf");
     savedPath = saved.relPath;
     const attached = await db.transaction(async (tx) => {
-      const [card] = await tx.select({ id: cards.id }).from(cards).where(eq(cards.id, version.cardId)).for("update");
+      const [card] = await tx.select({ id: cards.id, boardId: cards.boardId }).from(cards).where(eq(cards.id, version.cardId)).for("update");
       const [fresh] = await tx.select().from(applicationVersions).where(eq(applicationVersions.id, versionId)).for("update");
       if (!card || !fresh || fresh.pdfAttachmentId != null) return false;
       // Eine inzwischen ersetzte Fassung wird direkt als „Frühere Fassung“ abgelegt.
@@ -74,6 +74,8 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
       await tx.update(applicationVersions).set({ pdfAttachmentId: attachment.id, pdfSha256: sha256, pdfLength: bytes.length, pdfState: "ready", sealCertificateId: certificate?.id ?? null }).where(eq(applicationVersions.id, versionId));
       await tx.delete(applicationPdfJobs).where(eq(applicationPdfJobs.versionId, versionId));
       await tx.insert(cardActivity).values({ cardId: version.cardId, userId: null, type: "attachment_added", detail: certificate ? `Antrags-PDF (Fassung ${version.version}) erzeugt und gesiegelt` : `Antrags-PDF (Fassung ${version.version}) erzeugt (ohne Siegel)` });
+      // Die Kartenzeile selbst ändert sich nicht; offene Statusseiten sollen das fertige PDF trotzdem zeigen.
+      await tx.execute(sql`select pg_notify('card_change', ${JSON.stringify({ boardId: card.boardId, cardId: card.id })})`);
       return true;
     });
     if (!attached) { await deleteStoredFile(saved.relPath); savedPath = null; return true; }
@@ -94,7 +96,9 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
 export async function retryApplicationPdfs(limit = 10): Promise<number> {
   const due = new Date(Date.now() - 60_000);
   const rows = await db.select({ versionId: applicationPdfJobs.versionId }).from(applicationPdfJobs)
-    .where(sql`${applicationPdfJobs.lastAttemptAt} is null or ${applicationPdfJobs.lastAttemptAt} < ${due}`).orderBy(asc(applicationPdfJobs.createdAt)).limit(limit);
+    .where(sql`${applicationPdfJobs.lastAttemptAt} is null or ${applicationPdfJobs.lastAttemptAt} < ${due}`)
+    // Noch nie Versuchte zuerst, dann die am längsten Wartenden: Dauerhaft scheiternde Aufträge halten so keine neuen auf.
+    .orderBy(sql`${applicationPdfJobs.lastAttemptAt} asc nulls first`, asc(applicationPdfJobs.createdAt)).limit(limit);
   let done = 0;
   for (const row of rows) if (await processApplicationPdf(row.versionId)) done++;
   return done;

@@ -4,6 +4,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { TimeSelects } from "@/components/DateTimeField";
 import {
@@ -38,7 +39,7 @@ export function DoneColumnForm({
     fd.set("statusId", statusId);
     fd.set("time", time);
     startTransition(async () => {
-      setMsg(await setDoneColumnAction(boardId, {} as State, fd));
+      setMsg(await callAction(() => setDoneColumnAction(boardId, {} as State, fd)));
     });
   }
 
@@ -67,7 +68,7 @@ export function DoneColumnForm({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="label">Done-Spalte</label>
-              <Select
+              <Select ariaLabel="Done-Spalte"
                 value={statusId}
                 onChange={setStatusId}
                 placeholder="— Spalte wählen —"

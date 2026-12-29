@@ -31,7 +31,7 @@ export default async function LoginPage({
   if (user) redirect("/intern");
 
   const { error, next } = await searchParams;
-  const msg = error ? (ERROR_MESSAGES[error] ?? "Anmeldung fehlgeschlagen.") : null;
+  const msg = error ? (Object.hasOwn(ERROR_MESSAGES, String(error)) ? ERROR_MESSAGES[String(error)] : "Anmeldung fehlgeschlagen.") : null;
   const loginHref = `/api/auth/login${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 
   return (
@@ -57,7 +57,7 @@ export default async function LoginPage({
             {HIGHLIGHTS.map((item) => (
               <li
                 key={item.title}
-                className="flex items-start gap-3.5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 backdrop-blur-xs"
+                className="flex items-start gap-3.5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 backdrop-blur-sm"
               >
                 <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#7DB4FF]/15 text-[#7DB4FF]">
                   <Icon icon={item.icon} size={18} />
@@ -78,7 +78,7 @@ export default async function LoginPage({
       </section>
 
       <section className="flex items-center justify-center px-4 py-12 sm:px-8">
-        <div className="card w-full max-w-md rounded-2xl p-8 shadow-lg sm:p-10">
+        <div className="card w-full max-w-md rounded-2xl p-6 shadow-lg sm:p-10">
           <div className="mb-6 flex items-center gap-3 lg:hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/brand/orlina-logo.svg" alt="" className="h-10 w-auto" />
@@ -95,9 +95,9 @@ export default async function LoginPage({
             </p>
           )}
 
-          <a href={loginHref} className="btn-primary mt-8 h-12 w-full justify-between px-5 text-base">
+          <a href={loginHref} className="btn-primary mt-8 h-auto min-h-12 w-full justify-between gap-2 whitespace-normal px-4 py-2 text-base sm:px-5">
             <span>Mit Gremien-Konto anmelden</span>
-            <Icon icon={ArrowRight} size={18} />
+            <Icon icon={ArrowRight} size={18} className="shrink-0" />
           </a>
 
           <p className="mt-5 border-t border-subtle pt-4 text-small text-muted">

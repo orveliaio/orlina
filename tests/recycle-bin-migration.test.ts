@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
 
 test("recycle-bin upgrade preserves all existing rows, locks, grants and posted bookings", { skip: !process.env.TEST_TRASH_MIGRATION_DATABASE_URL }, async () => {
@@ -32,13 +33,14 @@ test("recycle-bin upgrade preserves all existing rows, locks, grants and posted 
     const snapshot=async()=>Promise.all(tables.map(async table=>[table,(await pool.query(`select * from ${table} order by ${table==="card_budget_plans"?"card_id":"id"}`)).rows] as const));
     await pool.query("insert into board_access(board_id,user_id,access_level) values ($1,$2,'write')",[board,owner]);
     const originalGrants=(await pool.query("select * from board_access")).rows;
-    const before=await snapshot();await migrate(drizzle(pool),{migrationsFolder:"drizzle"});
+    const before=await snapshot();await migrateThrough(pool, 106);
     const after=await snapshot();for(const [table,rows] of after)if(["accounts","cashbooks"].includes(table))for(const row of rows){assert.equal(row.deleted_at,null);delete row.deleted_at;}
     assert.deepEqual(after,before,"no stored allocation, lock, booking, balance or settings value is rewritten");
     assert.deepEqual((await pool.query("select * from board_access")).rows,originalGrants);
     await assert.rejects(pool.query("update cards set title='Changed' where id=$1",[card]));
     await assert.rejects(pool.query("delete from cashbook_entries where cashbook_id=$1",[book]));
     assert.equal((await pool.query("select count(*) from trash_entries")).rows[0].count,"0");
-    const migrated=await snapshot();await migrate(drizzle(pool),{migrationsFolder:"drizzle"});assert.deepEqual(await snapshot(),migrated);
+    const migrated=await snapshot();await migrateThrough(pool, 106);assert.deepEqual(await snapshot(),migrated);
+    await migrateToLatest(pool);
   }finally{await pool.end();await rm(temporary,{recursive:true,force:true});}
 });

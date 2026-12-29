@@ -2,12 +2,12 @@
 // Copyright (C) 2026 Orvelia
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import { processState } from "@/lib/process-state";
 import { parseInvoiceXml } from "./parse";
 import { summarizeInvoice, type InvoiceSummary } from "./summary";
 
 const MAX_PARALLEL = 2, MAX_WAITING = 20, TIMEOUT_MS = 15_000;
-let active = 0;
-const waiting: (() => void)[] = [];
+const slots = processState("e-invoice-reader", () => ({ active: 0, waiting: [] as (() => void)[] }));
 
 /** Dateianhänge brauchen einen (evtl. komprimierten) Eintrag im PDF; ohne beides entfällt die Prüfung. */
 const mayContainFiles = (bytes: Buffer) => bytes.includes("/EmbeddedFile") || bytes.includes("/ObjStm");
@@ -16,11 +16,11 @@ type WorkerInput = { mode: "xml"; bytes: Uint8Array } | { mode: "pages"; bytes: 
 type WorkerResult = { bytes: Uint8Array; pages?: number };
 /** Fremde PDFs öffnet nur dieser begrenzte Worker, nie der Serverprozess selbst. null = nicht lesbar. */
 async function openPdf(workerData: WorkerInput): Promise<WorkerResult | null> {
-  // Ein frei werdender Platz geht direkt an den nächsten Wartenden über (active bleibt dann gleich).
-  if (active >= MAX_PARALLEL) {
-    if (waiting.length >= MAX_WAITING) return null;
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  } else active++;
+  // Ein frei werdender Platz geht direkt an den nächsten Wartenden über (der Zähler bleibt dann gleich).
+  if (slots.active >= MAX_PARALLEL) {
+    if (slots.waiting.length >= MAX_WAITING) return null;
+    await new Promise<void>((resolve) => slots.waiting.push(resolve));
+  } else slots.active++;
   let worker: Worker | undefined, timer: NodeJS.Timeout | undefined;
   try {
     return await new Promise((resolve) => {
@@ -35,8 +35,8 @@ async function openPdf(workerData: WorkerInput): Promise<WorkerResult | null> {
   } finally {
     clearTimeout(timer);
     await worker?.terminate().catch(() => undefined);
-    const next = waiting.shift();
-    if (next) next(); else active--;
+    const next = slots.waiting.shift();
+    if (next) next(); else slots.active--;
   }
 }
 

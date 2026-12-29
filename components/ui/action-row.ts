@@ -5,9 +5,10 @@
  * Aktionszeile für Buttons (DESIGN.md §6.1): nebeneinander mit 8 px Abstand.
  * Bricht die Zeile auf schmalen Bildschirmen um, füllen die Buttons ihre Zeile,
  * damit untereinander stehende Buttons gleich breit sind. Reine Icon-Buttons
- * (mit `aria-label`) behalten ihre quadratische Breite.
+ * (mit `aria-label`) behalten ihre quadratische Breite. Eine Fehlermeldung steht
+ * in einer eigenen Zeile und verbreitert die Buttons nicht.
  */
-export const ACTION_ROW = "flex flex-wrap items-center gap-2 max-sm:[&>*]:grow max-sm:[&>[aria-label]]:grow-0";
+export const ACTION_ROW = "flex flex-wrap items-center gap-2 max-sm:[&>*]:grow max-sm:[&>[aria-label]]:grow-0 [&>[role=alert]]:w-0 [&>[role=alert]]:min-w-full";
 
 /**
  * Upload-Zeile: `FileInput` und Absenden nebeneinander (Absenden `shrink-0`).

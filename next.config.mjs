@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
@@ -40,6 +42,15 @@ const nextConfig = {
       "./node_modules/swagger-ui-dist/swagger-ui-bundle.js",
       "./node_modules/swagger-ui-dist/swagger-ui-standalone-preset.js",
     ],
+  },
+  webpack(config) {
+    // Behebt das sporadische Neuaufbauen der ganzen Seite beim Laden (React-Fehler 418), siehe Loader.
+    config.module.rules.push({
+      test: /next[\\/]dist[\\/]compiled[\\/]react-dom[\\/]cjs[\\/]react-dom-client\.production\.js$/,
+      enforce: "pre",
+      use: [fileURLToPath(new URL("./scripts/react-hydration-replay-loader.cjs", import.meta.url))],
+    });
+    return config;
   },
   experimental: {
     serverActions: {

@@ -4,6 +4,8 @@
 "use client";
 
 import { useActionState } from "react";
+import { callAction } from "@/components/callAction";
+import { useRetainedForm } from "@/components/useRetainedForm";
 import { renameBoardAction, type State } from "@/app/intern/board/[id]/einstellungen/actions";
 
 export function RenameBoardForm({
@@ -18,23 +20,24 @@ export function RenameBoardForm({
   isApplicationBoard: boolean;
 }) {
   const [state, action, pending] = useActionState(
-    renameBoardAction.bind(null, boardId),
-    {} as State,
+    (previous: State, form: FormData): Promise<State> => callAction(() => renameBoardAction(boardId, previous, form)),
+    {},
   );
+  const formRef = useRetainedForm();
   return (
-    <form action={action} onReset={event => event.preventDefault()} noValidate className="space-y-3">
+    <form ref={formRef} action={action} noValidate className="space-y-3">
       <div>
-        <label className="label">Name</label>
-        <input name="name" defaultValue={name} className="input" required />
+        <label className="block"><span className="label">Name</span>
+        <input name="name" defaultValue={name} className="input" required /></label>
       </div>
       <div>
-        <label className="label">Beschreibung</label>
+        <label className="block"><span className="label">Beschreibung</span>
         <textarea
           name="description"
           defaultValue={description ?? ""}
           className="input"
           rows={2}
-        />
+        /></label>
       </div>
       <p className="text-sm text-slate-500">Boardtyp: {isApplicationBoard ? "Antragsboard" : "Normales Board"}. Der Typ lässt sich hier nicht ändern.</p>
       <div className="flex items-center gap-3">

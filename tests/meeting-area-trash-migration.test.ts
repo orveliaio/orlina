@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 
 test("meeting area recycle-bin upgrade preserves existing settings, sessions, documents, grants and trashed children", { skip: !process.env.TEST_MEETING_AREA_TRASH_MIGRATION_DATABASE_URL }, async () => {
   const url = process.env.TEST_MEETING_AREA_TRASH_MIGRATION_DATABASE_URL!;
@@ -36,12 +37,13 @@ test("meeting area recycle-bin upgrade preserves existing settings, sessions, do
     const tables = ["users", "meeting_areas", "meetings", "meeting_topics", "meeting_documents", "meeting_area_access", "trash_entries", "inventory_boards", "inventory_items"];
     const snapshot = async () => Promise.all(tables.map(async table => [table, (await pool.query(`select * from ${table} order by id`)).rows] as const));
     const before = await snapshot();
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+    await migrateThrough(pool, 111);
     const after = await snapshot();
     for (const [table, rows] of after) if (table === "meeting_areas") for (const row of rows) { assert.equal(row.deleted_at, null); delete row.deleted_at; }
     assert.deepEqual(after, before, "only the new nullable area marker is added; original data is untouched");
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+    await migrateThrough(pool, 111);
     const repeated = await snapshot(); for (const [table, rows] of repeated) if (table === "meeting_areas") for (const row of rows) delete row.deleted_at;
     assert.deepEqual(repeated, before);
+    await migrateToLatest(pool);
   } finally { await pool.end(); await rm(temporary, { recursive: true, force: true }); }
 });

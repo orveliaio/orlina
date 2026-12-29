@@ -72,9 +72,12 @@ export async function sortByUserInventoryBoardOrder<
 // vom Admin festgelegte Unterregister-Reihenfolge), nicht die alphabetische.
 // ---------------------------------------------------------------------------
 
-export type PersonalOrderKind = "meeting_area" | "resolution_register" | "cashbook" | "roadmap";
+export type PersonalOrderKind = "board" | "finance_board" | "inventory_board" | "meeting_area" | "resolution_register" | "cashbook" | "roadmap";
 
 const personalOrderTables = {
+  board: { table: userBoardOrder, column: userBoardOrder.boardId, user: userBoardOrder.userId },
+  finance_board: { table: userFinanceBoardOrder, column: userFinanceBoardOrder.financeBoardId, user: userFinanceBoardOrder.userId },
+  inventory_board: { table: userInventoryBoardOrder, column: userInventoryBoardOrder.boardId, user: userInventoryBoardOrder.userId },
   meeting_area: { table: userMeetingAreaOrder, column: userMeetingAreaOrder.areaId, user: userMeetingAreaOrder.userId },
   resolution_register: { table: userResolutionRegisterOrder, column: userResolutionRegisterOrder.registerId, user: userResolutionRegisterOrder.userId },
   cashbook: { table: userCashbookOrder, column: userCashbookOrder.cashbookId, user: userCashbookOrder.userId },
@@ -82,7 +85,7 @@ const personalOrderTables = {
 } as const;
 
 /** Advisory-Lock-Namensraum je Art (serialisiert parallele Speichervorgänge einer Person). */
-const PERSONAL_ORDER_LOCK = { meeting_area: 813201, resolution_register: 813202, cashbook: 813203, roadmap: 813204 } as const;
+const PERSONAL_ORDER_LOCK = { board: 813205, finance_board: 813206, inventory_board: 813207, meeting_area: 813201, resolution_register: 813202, cashbook: 813203, roadmap: 813204 } as const;
 
 /** Höchstzahl übernommener IDs je Speichervorgang (Schutz vor übergroßen Requests). */
 export const MAX_PERSONAL_ORDER_IDS = 1000;
@@ -142,24 +145,13 @@ export async function savePersonalOrder(
   const visible = new Set(visibleIds);
   const valid = normalizeOrderIds(orderedIds).filter((id) => visible.has(id));
   if (!valid.length) return valid;
+  const { table, column } = personalOrderTables[kind];
+  const id = sql.identifier(column.name);
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${PERSONAL_ORDER_LOCK[kind]}, ${userId})`);
-    for (let i = 0; i < valid.length; i++) {
-      const id = valid[i];
-      if (kind === "meeting_area") {
-        await tx.insert(userMeetingAreaOrder).values({ userId, areaId: id, position: i })
-          .onConflictDoUpdate({ target: [userMeetingAreaOrder.userId, userMeetingAreaOrder.areaId], set: { position: i } });
-      } else if (kind === "resolution_register") {
-        await tx.insert(userResolutionRegisterOrder).values({ userId, registerId: id, position: i })
-          .onConflictDoUpdate({ target: [userResolutionRegisterOrder.userId, userResolutionRegisterOrder.registerId], set: { position: i } });
-      } else if (kind === "roadmap") {
-        await tx.insert(userRoadmapOrder).values({ userId, roadmapId: id, position: i })
-          .onConflictDoUpdate({ target: [userRoadmapOrder.userId, userRoadmapOrder.roadmapId], set: { position: i } });
-      } else {
-        await tx.insert(userCashbookOrder).values({ userId, cashbookId: id, position: i })
-          .onConflictDoUpdate({ target: [userCashbookOrder.userId, userCashbookOrder.cashbookId], set: { position: i } });
-      }
-    }
+    await tx.execute(sql`insert into ${table} (user_id, ${id}, position)
+      select ${userId}::int, t.id, t.ord::int - 1 from unnest(${sql.param(valid)}::int[]) with ordinality as t(id, ord)
+      on conflict (user_id, ${id}) do update set position = excluded.position`);
   });
   return valid;
 }

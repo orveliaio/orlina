@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { avatarAbsPath } from "@/lib/avatar";
+import { parseDbId } from "@/lib/ids";
 
 export const dynamic = "force-dynamic";
 
@@ -18,8 +19,8 @@ export async function GET(
   if (!me) return new Response("Unauthorized", { status: 401 });
 
   const { userId } = await params;
-  const uid = Number(userId);
-  if (!Number.isInteger(uid)) return new Response("Not found", { status: 404 });
+  const uid = parseDbId(userId);
+  if (uid == null) return new Response("Not found", { status: 404 });
   const [u] = await db
     .select({ avatarPath: users.avatarPath })
     .from(users)

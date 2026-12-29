@@ -7,6 +7,7 @@ import {asc,and,eq,sql} from "drizzle-orm";
 import {db} from "@/lib/db";
 import {meetingAreaTemplates,meetingAreas,type User} from "@/lib/db/schema";
 import {canManageTemplates} from "@/lib/auth";
+import {isUniqueViolation} from "@/lib/db-errors";
 import {sanitizeSingleLine,sanitizeMultiLine} from "@/lib/text";
 import {MeetingError,requireArea,lockAreaSettings} from "./access";
 import {defaultTopicsInput,type DefaultTopic} from "./presets";
@@ -18,8 +19,9 @@ export async function saveMeetingTemplate(user:User,id:number|null,name:string,d
  manager(user);revision(rev);name=sanitizeSingleLine(name);description=sanitizeMultiLine(description);
  if(!name||name.length>120||description.length>5000)throw new MeetingError("Bitte einen gültigen Vorlagennamen und eine Beschreibung angeben.");
  const values={name,description,topics:topics(raw)};
- if(id==null){const [created]=await db.insert(meetingAreaTemplates).values(values).returning();return created.id;}
- const updated=await db.update(meetingAreaTemplates).set({...values,revision:sql`${meetingAreaTemplates.revision}+1`}).where(and(eq(meetingAreaTemplates.id,id),eq(meetingAreaTemplates.revision,rev))).returning({id:meetingAreaTemplates.id});
+ const taken=(error:unknown):never=>{if(isUniqueViolation(error))throw new MeetingError("Es gibt bereits eine Vorlage mit diesem Namen (auch im Papierkorb). Bitte einen anderen Namen wählen.");throw error;};
+ if(id==null){const [created]=await db.insert(meetingAreaTemplates).values(values).returning().catch(taken);return created.id;}
+ const updated=await db.update(meetingAreaTemplates).set({...values,revision:sql`${meetingAreaTemplates.revision}+1`}).where(and(eq(meetingAreaTemplates.id,id),eq(meetingAreaTemplates.revision,rev))).returning({id:meetingAreaTemplates.id}).catch(taken);
  if(!updated.length)throw new MeetingError("Die Vorlage wurde zwischenzeitlich geändert. Bitte neu laden.");return id;
 }
 export async function deleteMeetingTemplate(user:User,id:number,rev:number,entityName?:unknown){

@@ -4,6 +4,7 @@
 
 import { useActionState, useMemo, useState } from "react";
 import { Select } from "@/components/Select";
+import { useFormAction } from "@/components/useFormAction";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import {
   addYearAccountAction, archiveYearAction, assignBoardToYearAction, closeBoardAction, closeCashbookAction,
@@ -28,9 +29,9 @@ function Result({ state }: { state: YearState }) {
 }
 
 export function CreateYearForm({ defaultYear }: { defaultYear: number }) {
-  const [state, action, pending] = useActionState(createFiscalYearAction, {} as YearState);
+  const [state, action, pending, formRef] = useFormAction(createFiscalYearAction, {} as YearState);
   return (
-    <form action={action} noValidate className="card flex flex-wrap items-end gap-3 p-5">
+    <form ref={formRef} action={action} noValidate className="card flex flex-wrap items-end gap-3 p-5">
       <div className="w-36">
         <label htmlFor="fiscal-year" className="label">Haushaltsjahr</label>
         <input id="fiscal-year" name="year" className="input" inputMode="numeric" maxLength={4} defaultValue={defaultYear} />
@@ -177,12 +178,12 @@ export function TransferCardsForm({ yearId, board, cards, targets }: {
   cards: { id: number; label: string; statusName: string }[];
   targets: { id: number; name: string; statuses: Option[] }[];
 }) {
-  const [state, action, pending] = useActionState(transferCardsAction.bind(null, yearId), {} as YearState);
+  const [state, action, pending, formRef] = useFormAction(transferCardsAction.bind(null, yearId), {} as YearState);
   const [target, setTarget] = useState(targets[0] ? String(targets[0].id) : "");
   const statuses = useMemo(() => targets.find((t) => String(t.id) === target)?.statuses ?? [], [target, targets]);
   const [status, setStatus] = useState(statuses[0] ? String(statuses[0].id) : "");
   return (
-    <form action={action} noValidate onReset={(event) => event.preventDefault()} className="space-y-3">
+    <form ref={formRef} action={action} noValidate className="space-y-3">
       <h4 className="text-sm font-semibold text-primary">{board.name}: offene Karten</h4>
       <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2">
         <legend className="sr-only">Karten auswählen</legend>
@@ -216,9 +217,9 @@ export function MoveEntriesForm({ yearId, targetId, targetName, entries }: {
   targetName: string;
   entries: { id: number; label: string; detail: string; blocked: boolean; titleMissing: boolean }[];
 }) {
-  const [state, action, pending] = useActionState(moveCashbookEntriesAction.bind(null, yearId, targetId), {} as YearState);
+  const [state, action, pending, formRef] = useFormAction(moveCashbookEntriesAction.bind(null, yearId, targetId), {} as YearState);
   return (
-    <form action={action} noValidate onReset={(event) => event.preventDefault()} className="space-y-3">
+    <form ref={formRef} action={action} noValidate className="space-y-3">
       <fieldset disabled={pending} className="space-y-2">
         <legend className="sr-only">Vorgänge auswählen</legend>
         {entries.map((entry) => (

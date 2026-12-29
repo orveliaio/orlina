@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 
 import { commentsApi } from "@/lib/api-card-extras";
+import { withBodyCors } from "@/lib/cors";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export async function GET(
@@ -11,10 +12,10 @@ export async function GET(
   const p = await params;
   return commentsApi(req, p.id);
 }
-export async function POST(
+export const POST = withBodyCors(async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const p = await params;
   return commentsApi(req, p.id);
-}
+});

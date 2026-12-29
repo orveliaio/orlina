@@ -4,7 +4,8 @@
 
 // Antragsassistent (docs/ANTRAGSPORTAL_PLAN.md, Abschnitt 2). Jede Änderung wird
 // automatisch gespeichert; die Seitenleiste springt direkt zu jedem Schritt.
-import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import {
   Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Copy, Download,
   ExternalLink, FileCheck2, FileText, Link2, Loader2, Pencil, Plus, ReceiptText,
@@ -19,6 +20,7 @@ import { RECEIPT_TITLE_NOTICE } from "@/lib/application-portal/item-plan";
 import { Select } from "@/components/Select";
 import { DatePicker } from "@/components/DatePicker";
 import { FileInput } from "@/components/FileInput";
+import { useFormAction } from "@/components/useFormAction";
 import { centsToInput, formatCents, parseEuroToCents } from "@/lib/money";
 import {
   MAX_ITEMS, REMAINDER_NOTICE, STEPS, cheaperOffer, declarationParagraphs, groupIban, invoiceItems, offersRequired, receiptItems, stepIssues, totals, visibleSteps,
@@ -86,6 +88,26 @@ function AmountInput({ cents, onChange, id, label }: { cents: number | null; onC
   );
 }
 
+/** Gruppiert die IBAN erst beim Verlassen des Felds, damit der Cursor beim Korrigieren stehen bleibt. */
+function IbanInput({ iban, onChange, id }: { iban: string; onChange: (value: string) => void; id: string }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      id={id}
+      className="input font-mono"
+      maxLength={42}
+      autoComplete="off"
+      placeholder="DE00 0000 0000 0000 0000 00"
+      value={text ?? groupIban(iban)}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(event.target.value.toUpperCase().replace(/\s+/g, ""));
+      }}
+      onBlur={() => setText(null)}
+    />
+  );
+}
+
 function Field({ label, children, hint, htmlFor }: { label?: string; children: React.ReactNode; hint?: string; htmlFor?: string }) {
   return (
     <div className="min-w-0">
@@ -101,8 +123,8 @@ function StepIssues({ list }: { list: string[] }) {
   return (
     <Callout tone="warning" role="alert" title={list.length === 1 ? "Noch eine Angabe offen" : `Noch ${list.length} Angaben offen`}>
       <ul className="mt-1 space-y-1">
-        {list.map((issue) => (
-          <li key={issue} className="flex items-start gap-2">
+        {list.map((issue, index) => (
+          <li key={`${index}-${issue}`} className="flex items-start gap-2">
             <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warning-600" aria-hidden />
             <span>{issue}</span>
           </li>
@@ -166,13 +188,32 @@ function StepList({
   );
 }
 
+/** Bearbeitungsstand eines Entwurfs in diesem Tab; `dirty` = noch nicht gespeichert. */
+type DraftSession = WizardProps["initial"] & { dirty: boolean; saving: Promise<void> | null };
+/**
+ * Überlebt den Wechsel auf eine andere Seite: Mit „Zurück“ baut der Router den Assistenten
+ * mit den Angaben von damals neu auf. Ohne diesen Stand zeigte er sie wieder an und könnte
+ * wegen der alten Revision nicht mehr speichern. Nur im Browser, nie auf dem Server.
+ */
+const draftSessions = new Map<string, DraftSession>();
+
+function openDraftSession(token: string, initial: WizardProps["initial"]): { session: DraftSession; resumed: boolean } {
+  const known = draftSessions.get(token);
+  if (known && known.revision >= initial.revision) return { session: known, resumed: true };
+  const session: DraftSession = { ...initial, dirty: false, saving: null };
+  if (typeof window !== "undefined") draftSessions.set(token, session);
+  return { session, resumed: false };
+}
+
 export function ApplicationWizard(props: WizardProps) {
   const { token, locations } = props;
-  const [data, setData] = useState<DraftData>(props.initial.data);
-  const [locationId, setLocationId] = useState<number | null>(props.initial.locationId);
-  const [studentCardName, setStudentCardName] = useState(props.initial.studentCardName);
-  const [hash, setHash] = useState(props.initial.hash);
-  const [saveState, setSaveState] = useState<"saved" | "pending" | "saving" | "error">("saved");
+  const router = useRouter();
+  const [{ session, resumed }] = useState(() => openDraftSession(token, props.initial));
+  const [data, setData] = useState<DraftData>(session.data);
+  const [locationId, setLocationId] = useState<number | null>(session.locationId);
+  const [studentCardName, setStudentCardName] = useState(session.studentCardName);
+  const [hash, setHash] = useState(session.hash);
+  const [saveState, setSaveState] = useState<"saved" | "pending" | "saving" | "error">(session.dirty ? "pending" : "saved");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [previewedHash, setPreviewedHash] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
@@ -188,10 +229,6 @@ export function ApplicationWizard(props: WizardProps) {
   const firstOpen = useMemo(() => (props.mode === "new" ? "person" : "summary") as StepKey, [props.mode]);
   const [step, setStep] = useState<StepKey>(firstOpen);
 
-  const revision = useRef(props.initial.revision);
-  const dirty = useRef(false);
-  const saving = useRef<Promise<void> | null>(null);
-  const latest = useRef({ data, locationId });
   const cardRef = useRef<HTMLElement>(null);
   const mobileNavRef = useRef<HTMLDetailsElement>(null);
   const focusItemId = useRef<string | null>(null);
@@ -204,37 +241,54 @@ export function ApplicationWizard(props: WizardProps) {
     .filter((key) => key !== "summary" && key !== "preview" && key !== "submit")
     .flatMap((key) => issues[key].map((message) => ({ key, message })));
 
-  const save = useCallback(async () => {
-    if (saving.current) await saving.current;
-    if (!dirty.current) return;
-    dirty.current = false;
+  // Neuer Erklärungstext: Die Bestätigung galt dem alten.
+  useEffect(() => setAccepted(false), [props.declarationVersion]);
+
+  // Nach „Zurück“ den Serverstand nachladen: Ein inzwischen eingereichter Entwurf führt so zur Statusseite.
+  useEffect(() => {
+    if (!resumed) return;
+    router.refresh();
+    // Lief beim Verlassen noch ein Speichervorgang, gilt danach dessen Prüfwert.
+    let open = true;
+    void session.saving?.finally(() => { if (open) setHash(session.hash); });
+    return () => { open = false; };
+  }, [resumed, router, session]);
+
+  /** Schreibt offene Änderungen; `false`, wenn sie nicht gespeichert werden konnten. */
+  const save = useCallback(async (): Promise<boolean> => {
+    while (session.saving) await session.saving;
+    if (!session.dirty) return true;
+    session.dirty = false;
     setSaveState("saving");
     const run = (async () => {
       try {
-        const result = await saveDraftAction(token, revision.current, latest.current.data, latest.current.locationId);
+        const result = await saveDraftAction(token, session.revision, session.data, session.locationId);
         if (result.error) {
           setSaveState("error");
           setSaveError(result.error);
-          dirty.current = true;
-          return;
+          session.dirty = true;
+          return false;
         }
-        revision.current = result.revision!;
-        if (result.hash) setHash(result.hash);
+        session.revision = result.revision!;
+        if (result.hash) { session.hash = result.hash; setHash(result.hash); }
         setSaveError(null);
-        setSaveState(dirty.current ? "pending" : "saved");
+        setSaveState(session.dirty ? "pending" : "saved");
+        return true;
       } catch {
         setSaveState("error");
         setSaveError("Verbindung unterbrochen. Deine Angaben bleiben lokal erhalten.");
-        dirty.current = true;
+        session.dirty = true;
+        return false;
       }
     })();
-    saving.current = run;
+    const turn = run.then(() => undefined);
+    session.saving = turn;
     try {
-      await run;
+      return await run;
     } finally {
-      if (saving.current === run) saving.current = null;
+      if (session.saving === turn) session.saving = null;
     }
-  }, [token]);
+  }, [token, session]);
 
   useEffect(() => {
     if (saveState !== "pending") return;
@@ -242,13 +296,16 @@ export function ApplicationWizard(props: WizardProps) {
     return () => clearTimeout(timer);
   }, [saveState, data, locationId, save]);
 
+  // Wechsel auf eine andere Seite der App: noch nicht gespeicherte Eingaben sofort schreiben.
+  useEffect(() => () => void save(), [save]);
+
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (dirty.current) event.preventDefault();
+      if (session.dirty) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, []);
+  }, [session]);
 
   useEffect(() => {
     if (!focusItemId.current) return;
@@ -260,12 +317,12 @@ export function ApplicationWizard(props: WizardProps) {
   // Änderungen gehen sofort in den Speicherpuffer, damit ein direkt folgendes Speichern
   // (z. B. „Bestätigen und weiter“) den neuen Stand schreibt und nichts verloren geht.
   const update = (change: (draft: DraftData) => DraftData) => {
-    const next = change(structuredClone(latest.current.data));
+    const next = change(structuredClone(session.data));
     if (!next.holderTouched) next.payee.holder = next.applicant.name;
-    latest.current = { ...latest.current, data: next };
+    session.data = next;
     setData(next);
     setAccepted(false);
-    dirty.current = true;
+    session.dirty = true;
     setSaveState("pending");
   };
 
@@ -347,24 +404,42 @@ export function ApplicationWizard(props: WizardProps) {
     }
   };
 
-  const [cardState, cardAction, cardPending] = useActionState(async (previous: { error?: string; success?: string }, form: FormData) => {
-    const result = await replaceStudentCardAction(token, previous, form);
+  const [cardState, cardAction, cardPending, cardFormRef] = useFormAction<{ error?: string; success?: string }>(async (previous, form) => {
+    // Upload und automatisches Speichern erhöhen dieselbe Revision und laufen deshalb nacheinander.
+    if (!(await save())) return { error: "Deine Angaben konnten nicht gespeichert werden. Der Ausweis wurde deshalb nicht ersetzt." };
+    while (session.saving) await session.saving;
+    const upload = replaceStudentCardAction(token, session.revision, { data: session.data, locationId: session.locationId }, previous, form).then((result) => {
+      if (result.revision != null) session.revision = result.revision;
+      return result;
+    });
+    const turn = upload.then(() => undefined, () => undefined);
+    session.saving = turn;
+    let result: Awaited<typeof upload>;
+    try {
+      result = await upload;
+    } finally {
+      if (session.saving === turn) session.saving = null;
+    }
     if (result.success) {
       const file = form.get("student_card");
-      if (file instanceof File) setStudentCardName(file.name);
+      if (file instanceof File) { session.studentCardName = file.name; setStudentCardName(file.name); }
+      if (result.hash) { session.hash = result.hash; setHash(result.hash); }
+      setAccepted(false);
       setReplacementFileReady(false);
       setReplacementKey((k) => k + 1);
     }
     return result;
   }, {});
 
+  // Geschütztes Leerzeichen: Betrag und „€“ bleiben im Fließtext zusammen.
+  const thresholdText = formatCents(threshold).replace(" ", "\u00a0");
   const stepSubtitle: Record<StepKey, string> = {
     student_card: "Dein Nachweis bleibt intern und ist nur für das zuständige Gremium sichtbar.",
     person: "Kontakt- und Standortangaben für Rückfragen und die richtige Zuständigkeit.",
     event: "Eckdaten und kurze Beschreibung deines Vorhabens.",
     costs: "Liste alle geplanten Ausgaben auf. Im nächsten Schritt wählst du aus, was auf Rechnung bestellt wird.",
     invoice: "Markiere alle Positionen, die der StuRa direkt auf Rechnung kaufen soll.",
-    annex_a: `Produktlinks für den Rechnungskauf – ab ${formatCents(threshold)} je Position mit zwei Vergleichsangeboten.`,
+    annex_a: `Produktlinks für den Rechnungskauf – ab ${thresholdText} je Position mit zwei Vergleichsangeboten.`,
     receipt: "Diese Positionen kaufst du selbst und reichst die Quittungen nach Bewilligung ein.",
     annex_b: `Bankverbindung und kurze Begründung für die Erstattung über ${formatCents(sums.b)}.`,
     summary: "Prüfe alle Angaben auf einen Blick, bevor das Antrags-PDF erzeugt wird.",
@@ -425,7 +500,7 @@ export function ApplicationWizard(props: WizardProps) {
               <Badge tone={studentCardName ? "success" : "warning"}>{studentCardName ? "Hinterlegt" : "Fehlt"}</Badge>
             </div>
 
-            <form action={cardAction} noValidate className="space-y-4 rounded-xl border border-dashed border-strong bg-sunken/30 p-5">
+            <form ref={cardFormRef} action={cardAction} noValidate className="space-y-4 rounded-xl border border-dashed border-strong bg-sunken/30 p-5">
               <div>
                 <p className="text-sm font-medium text-primary">Studierendenausweis ersetzen</p>
                 <p className="mt-0.5 text-xs text-muted">Optional – lade nur eine neue Datei hoch, wenn du den bisherigen Nachweis austauschen möchtest (PDF, PNG oder JPG).</p>
@@ -495,9 +570,9 @@ export function ApplicationWizard(props: WizardProps) {
                 value={locationId ? String(locationId) : ""}
                 onChange={(value) => {
                   const id = Number(value) || null;
-                  latest.current = { ...latest.current, locationId: id };
+                  session.locationId = id;
                   setLocationId(id);
-                  dirty.current = true;
+                  session.dirty = true;
                   setSaveState("pending");
                 }}
                 options={locations.map((row) => ({ value: String(row.id), label: row.name }))}
@@ -684,7 +759,7 @@ export function ApplicationWizard(props: WizardProps) {
                     <label
                       key={item.id}
                       className={clsx(
-                        "flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3.5 text-sm transition-colors",
+                        "flex cursor-pointer flex-col gap-2 rounded-xl border px-4 py-3.5 text-sm transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3",
                         item.invoice
                           ? "border-brand-300 bg-brand-50/50 text-primary"
                           : "border-subtle bg-surface text-primary hover:border-strong hover:bg-sunken/30",
@@ -697,11 +772,11 @@ export function ApplicationWizard(props: WizardProps) {
                           checked={item.invoice}
                           onChange={(e) => updateItem(item.id, (entry) => { entry.invoice = e.target.checked; })}
                         />
-                        <span className="truncate font-medium">{item.label || <span className="text-muted">ohne Bezeichnung</span>}</span>
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{item.label || <span className="text-muted">ohne Bezeichnung</span>}</span>
                       </span>
-                      <span className="flex shrink-0 items-center gap-2.5">
+                      <span className="flex shrink-0 items-center justify-between gap-2.5 pl-7 sm:justify-start sm:pl-0">
                         <Badge tone={item.invoice ? "brand" : "neutral"}>{item.invoice ? "Auf Rechnung" : "Auf Quittung"}</Badge>
-                        <span className="min-w-[4.5rem] text-right font-medium tabular-nums">{formatCents(item.amountCents ?? 0)}</span>
+                        <span className="min-w-[4.5rem] whitespace-nowrap text-right font-medium tabular-nums">{formatCents(item.amountCents ?? 0)}</span>
                       </span>
                     </label>
                   ))}
@@ -709,11 +784,11 @@ export function ApplicationWizard(props: WizardProps) {
                 <div className="grid gap-3 rounded-xl border border-subtle bg-sunken/40 p-4 text-sm sm:grid-cols-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-secondary">Auf Rechnung (Anlage A)</span>
-                    <span className="font-semibold tabular-nums text-primary">{formatCents(sums.a)}</span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums text-primary">{formatCents(sums.a)}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2 border-t border-subtle pt-2 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
                     <span className="text-secondary">Auf Quittung (Anlage B)</span>
-                    <span className="font-semibold tabular-nums text-primary">{formatCents(sums.b)}</span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums text-primary">{formatCents(sums.b)}</span>
                   </div>
                 </div>
               </>
@@ -777,7 +852,7 @@ export function ApplicationWizard(props: WizardProps) {
                     </Field>
                     {needsOffers && (
                       <div className="space-y-3 rounded-xl border border-subtle bg-sunken/40 p-4">
-                        <p className="text-sm font-medium text-primary">Vergleichsangebote (ab {formatCents(threshold)} erforderlich)</p>
+                        <p className="text-sm font-medium text-primary">Vergleichsangebote (ab {thresholdText} erforderlich)</p>
                         {[0, 1].map((index) => (
                           <div key={index} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9.5rem]">
                             <Field label={`Vergleichsangebot ${index + 1}: Link *`} htmlFor={`w-offer-${item.id}-${index}`}>
@@ -882,7 +957,7 @@ export function ApplicationWizard(props: WizardProps) {
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-3 rounded-xl border border-subtle bg-sunken/40 px-4 py-3 text-sm">
               <span className="text-secondary">Erstattungsbetrag (Kauf auf Quittung)</span>
-              <span className="font-semibold tabular-nums text-primary">{formatCents(sums.b)}</span>
+              <span className="whitespace-nowrap font-semibold tabular-nums text-primary">{formatCents(sums.b)}</span>
             </div>
             <Field label="Kontoinhaber *" htmlFor="w-holder">
               <input
@@ -895,15 +970,7 @@ export function ApplicationWizard(props: WizardProps) {
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="IBAN *" htmlFor="w-iban" hint="SEPA-Raum, Leerzeichen werden automatisch formatiert.">
-                <input
-                  id="w-iban"
-                  className="input font-mono"
-                  maxLength={42}
-                  autoComplete="off"
-                  placeholder="DE00 0000 0000 0000 0000 00"
-                  value={groupIban(data.payee.iban)}
-                  onChange={(e) => update((d) => { d.payee.iban = e.target.value.toUpperCase().replace(/\s+/g, ""); return d; })}
-                />
+                <IbanInput id="w-iban" iban={data.payee.iban} onChange={(iban) => update((d) => { d.payee.iban = iban; return d; })} />
               </Field>
               <Field label="Bank *" htmlFor="w-bank">
                 <input
@@ -937,8 +1004,8 @@ export function ApplicationWizard(props: WizardProps) {
             {blocking.length > 0 && (
               <Callout tone="warning" role="alert" title={`Noch ${blocking.length === 1 ? "eine Angabe" : `${blocking.length} Angaben`} zu vervollständigen`}>
                 <ul className="mt-1.5 space-y-1">
-                  {blocking.map((issue) => (
-                    <li key={`${issue.key}-${issue.message}`}>
+                  {blocking.map((issue, index) => (
+                    <li key={`${index}-${issue.key}-${issue.message}`}>
                       <button
                         type="button"
                         className="text-left font-medium underline decoration-warning-600/60 underline-offset-2 hover:text-warning-950"
@@ -1018,44 +1085,44 @@ export function ApplicationWizard(props: WizardProps) {
                 <p className="px-4 py-5 text-sm text-muted">Noch keine Positionen eingetragen.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[26rem] text-sm">
+                  <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-subtle text-left text-xs text-muted">
-                        <th className="px-4 py-2.5 font-medium">Kostenposition</th>
-                        <th className="px-4 py-2.5 font-medium">Art</th>
-                        <th className="px-4 py-2.5 text-right font-medium">Betrag</th>
+                        <th className="px-2 first:pl-4 last:pr-4 sm:px-4 py-2.5 font-medium">Kostenposition</th>
+                        <th className="px-2 first:pl-4 last:pr-4 sm:px-4 py-2.5 font-medium">Art</th>
+                        <th className="px-2 first:pl-4 last:pr-4 sm:px-4 py-2.5 whitespace-nowrap text-right font-medium">Betrag</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-subtle">
                       {data.items.map((item) => (
                         <tr key={item.id}>
-                          <td className="px-4 py-2.5 text-primary">
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 py-2.5 text-primary [overflow-wrap:anywhere]">
                             {item.label || <span className="text-muted">ohne Bezeichnung</span>}
                             {item.invoice && item.productName ? <span className="block text-xs text-muted">{item.productName}</span> : null}
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 py-2.5">
                             <Badge tone={item.invoice ? "brand" : "neutral"}>{item.invoice ? "Anlage A" : "Anlage B"}</Badge>
                           </td>
-                          <td className="px-4 py-2.5 text-right font-medium tabular-nums text-primary">{formatCents(item.amountCents ?? 0)}</td>
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 py-2.5 whitespace-nowrap text-right font-medium tabular-nums text-primary">{formatCents(item.amountCents ?? 0)}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot className="border-t border-subtle bg-sunken/40 text-sm">
                       {sums.a > 0 && (
                         <tr>
-                          <td className="px-4 pt-2.5 text-secondary" colSpan={2}>Summe Anlage A (Kauf auf Rechnung)</td>
-                          <td className="px-4 pt-2.5 text-right font-medium tabular-nums text-primary">{formatCents(sums.a)}</td>
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 pt-2.5 text-secondary" colSpan={2}>Summe Anlage A (Kauf auf Rechnung)</td>
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 pt-2.5 whitespace-nowrap text-right font-medium tabular-nums text-primary">{formatCents(sums.a)}</td>
                         </tr>
                       )}
                       {sums.b > 0 && (
                         <tr>
-                          <td className="px-4 pt-1.5 text-secondary" colSpan={2}>Summe Anlage B (Kauf auf Quittung)</td>
-                          <td className="px-4 pt-1.5 text-right font-medium tabular-nums text-primary">{formatCents(sums.b)}</td>
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 pt-1.5 text-secondary" colSpan={2}>Summe Anlage B (Kauf auf Quittung)</td>
+                          <td className="px-2 first:pl-4 last:pr-4 sm:px-4 pt-1.5 whitespace-nowrap text-right font-medium tabular-nums text-primary">{formatCents(sums.b)}</td>
                         </tr>
                       )}
                       <tr className="font-semibold text-primary">
-                        <td className="px-4 py-3" colSpan={2}>Gesamtsumme</td>
-                        <td className="px-4 py-3 text-right tabular-nums">{formatCents(sums.total)}</td>
+                        <td className="px-2 first:pl-4 last:pr-4 sm:px-4 py-3" colSpan={2}>Gesamtsumme</td>
+                        <td className="px-2 first:pl-4 last:pr-4 sm:px-4 py-3 whitespace-nowrap text-right tabular-nums">{formatCents(sums.total)}</td>
                       </tr>
                     </tfoot>
                   </table>
@@ -1224,16 +1291,22 @@ export function ApplicationWizard(props: WizardProps) {
                 onClick={async () => {
                   setSubmitting(true);
                   setSubmitError(null);
-                  const result = await submitDraftAction(token, {
-                    revision: revision.current,
-                    dataHash: hash,
-                    declarationVersion: props.declarationVersion,
-                    accepted: true,
-                  });
-                  if (result?.error) {
+                  try {
+                    const result = await submitDraftAction(token, {
+                      revision: session.revision,
+                      dataHash: hash,
+                      declarationVersion: props.declarationVersion,
+                      accepted: true,
+                    });
+                    if (!result?.error) return;
                     setSubmitError(result.error);
-                    setSubmitting(false);
+                    // Zeigt z. B. einen inzwischen geänderten Erklärungstext, den es zu bestätigen gilt.
+                    router.refresh();
+                  } catch (error) {
+                    unstable_rethrow(error);
+                    setSubmitError("Die Verbindung wurde unterbrochen. Bitte klicke erneut auf „Verbindlich einreichen“ oder lade die Seite neu. Ist dein Antrag schon angekommen, gelangst du direkt zur Statusseite; doppelt gestellt wird er nicht.");
                   }
+                  setSubmitting(false);
                 }}
               >
                 <Icon icon={submitting ? Loader2 : Send} className={submitting ? "animate-spin" : undefined} />
@@ -1270,7 +1343,7 @@ export function ApplicationWizard(props: WizardProps) {
             </>
           }
         >
-          Mit deinem Entwurfslink kannst du den Antrag jederzeit fortsetzen (gespeichert bis {expiresFormatted}). Gib den Link nicht weiter – er bleibt auch links im Menü jederzeit abrufbar.
+          Mit deinem Entwurfslink kannst du den Antrag jederzeit fortsetzen (gespeichert bis {expiresFormatted}). Gib den Link nicht weiter – er bleibt auch bei den Schritten jederzeit abrufbar.
         </Callout>
       )}
 
@@ -1281,7 +1354,7 @@ export function ApplicationWizard(props: WizardProps) {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
-        <aside aria-label="Schritte des Antrags" className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+        <aside aria-label="Schritte des Antrags" className="flex flex-col gap-4 lg:sticky lg:top-6 lg:self-start">
           {/* Mobile Step-Navigator */}
           <details ref={mobileNavRef} className="card group lg:hidden">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4">
@@ -1316,9 +1389,9 @@ export function ApplicationWizard(props: WizardProps) {
                 <span className="font-semibold uppercase tracking-wide text-muted">Fortschritt</span>
                 <span className="font-medium tabular-nums text-secondary">{completedCount} / {steps.length}</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
+              <div className="meter-track h-1.5 w-full overflow-hidden rounded-full bg-sunken">
                 <div
-                  className="h-full rounded-full bg-brand-600 transition-[width] duration-300 ease-out"
+                  className="meter-fill h-full rounded-full bg-brand-600 transition-[width] duration-300 ease-out"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>

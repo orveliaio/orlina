@@ -11,8 +11,9 @@ import {MeetingError} from "./access";
 import {berlinInputDate} from "./validation";
 import {doneSinceForStatus} from "@/lib/done-archive";
 import {applyStatusTriggerAssignments} from "@/lib/trigger-assignments";
-import {maybeArchive} from "@/lib/archive";
+import {archiveAfterCommit} from "@/lib/archive";
 type Tx=Parameters<Parameters<typeof db.transaction>[0]>[0];
+export const WITHDRAWN_PLAN_ERROR="Dieser Antrag wurde zurückgezogen und kann nicht mehr eingeplant werden.";
 export type FinancialMove={cardId:number;targetId:number;moved:boolean};
 /** Existing financial occurrences use the same card side effects when planned again. */
 export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meeting:{id?:number;areaId:number;startsAt:Date|null},parentId?:number|null):Promise<FinancialMove>{
@@ -25,6 +26,7 @@ export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meetin
  if(!target)throw new MeetingError("Bitte in den Bereichseinstellungen eine gültige Zielspalte hinterlegen.");
  const [card]=await tx.select().from(cards).where(trashAnd(activeRows.cards, and(eq(cards.id,cardId),eq(cards.boardId,board.id),isNull(cards.archivedAt)))).for("update");
  if(!card)throw new MeetingError("Die Finanzantragskarte ist nicht mehr im verknüpften Board verfügbar.");
+ if(card.withdrawnAt)throw new MeetingError(WITHDRAWN_PLAN_ERROR);
  const moved=card.statusId!==target.id;
  const [last]=moved?await tx.select({position:sql<number>`coalesce(max(${cards.position}),-1)+1`}).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId,board.id),eq(cards.statusId,target.id),isNull(cards.archivedAt)))):[];
  const [field]=await tx.select({visible:boardCardFields.visible}).from(boardCardFields).where(and(eq(boardCardFields.boardId,board.id),eq(boardCardFields.fieldKey,"meeting")));
@@ -33,4 +35,4 @@ export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meetin
  if(meeting.id!=null)await tx.insert(cardMeetingLinks).values({cardId:card.id,meetingId:meeting.id,updatedBy:user.id}).onConflictDoUpdate({target:cardMeetingLinks.cardId,set:{meetingId:meeting.id,updatedBy:user.id,revision:sql`${cardMeetingLinks.revision}+1`}});
  return {cardId:card.id,targetId:target.id,moved};
 }
-export async function finishFinancialMove(move:FinancialMove|undefined){if(move?.moved){await applyStatusTriggerAssignments(move.cardId,move.targetId);await maybeArchive(move.cardId);}if(move){const {syncCardCashbookDocuments}=await import("@/lib/cashbook/documents");await syncCardCashbookDocuments(move.cardId);}}
+export async function finishFinancialMove(move:FinancialMove|undefined){if(move?.moved){await applyStatusTriggerAssignments(move.cardId,move.targetId);await archiveAfterCommit(move.cardId);}if(move){const {syncCardCashbookDocuments}=await import("@/lib/cashbook/documents");await syncCardCashbookDocuments(move.cardId);}}

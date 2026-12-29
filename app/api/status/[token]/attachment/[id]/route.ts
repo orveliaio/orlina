@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { cards, attachments } from "@/lib/db/schema";
 import { absPath, contentDisposition } from "@/lib/attachments";
+import { parseDbId } from "@/lib/ids";
 import { resolveApplicationCardId } from "@/lib/public-status";
 import { PUBLIC_ATTACHMENT_KINDS } from "@/lib/constants";
 import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
@@ -27,8 +28,8 @@ export async function GET(
   { params }: { params: Promise<{ token: string; id: string }> },
 ) {
   const { token, id } = await params;
-  const attId = Number(id);
-  if (!Number.isInteger(attId)) return new Response("Not found", { status: 404 });
+  const attId = parseDbId(id);
+  if (attId == null) return new Response("Not found", { status: 404 });
 
   const [row] = await db
     .select({ att: attachments, cardToken: cards.token, lockedAt: cards.lockedAt })

@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { clsx } from "clsx";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Icon } from "./ui/Icon";
@@ -51,6 +51,10 @@ function sameDay(a: Date | null, b: Date | null): boolean {
   );
 }
 
+function sameMonth(a: Date | null, b: Date): boolean {
+  return !!a && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
+}
+
 export function DatePicker({
   value,
   defaultValue,
@@ -60,7 +64,7 @@ export function DatePicker({
   disabled,
   className,
   ariaLabel,
-  portal = false,
+  portal = true,
   minDate,
   maxDate,
 }: {
@@ -80,6 +84,7 @@ export function DatePicker({
   const [internal, setInternal] = useState(defaultValue ?? "");
   const current = isControlled ? (value as string) : internal;
   const [open, setOpen] = useState(false);
+  const valueId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -89,10 +94,35 @@ export function DatePicker({
   const today = new Date();
   const [view, setView] = useState<Date>(bounded(selected ?? today));
 
+  function toggle() {
+    // Beim Öffnen auf den ausgewählten Monat springen.
+    if (!open) setView(bounded(parseISO(current) ?? new Date()));
+    setOpen(!open);
+  }
+  // Der Kalender hängt je nach Aufruf am Ende der Seite: Der Fokus springt beim
+  // Öffnen hinein und beim Schließen zurück.
+  const setMenu = useCallback((node: HTMLDivElement | null) => {
+    menuRef.current = node;
+    (node?.querySelector<HTMLElement>("[data-day-focus]:not(:disabled)") ?? node?.querySelector<HTMLElement>("[data-day]:not(:disabled)"))?.focus({ preventScroll: true });
+  }, []);
+  function onMenuKey(e: ReactKeyboardEvent) {
+    if (e.key === "Escape") {
+      // Ein umgebender Dialog erkennt daran, dass die Taste schon verbraucht ist.
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.querySelector("button")?.focus({ preventScroll: true });
+    } else if (e.key === "Tab") {
+      const buttons = [...(menuRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
+      const end = e.shiftKey ? buttons[0] : buttons.at(-1);
+      if (document.activeElement !== end) return;
+      e.preventDefault();
+      (e.shiftKey ? buttons.at(-1) : buttons[0])?.focus();
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
-    // Beim Öffnen auf den ausgewählten Monat springen.
-    setView(bounded(parseISO(current) ?? new Date()));
     const onDoc = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -105,8 +135,7 @@ export function DatePicker({
       document.removeEventListener("mousedown", onDoc);
       document.removeEventListener("keydown", onKey);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, minDate, maxDate]);
+  }, [open]);
 
   function commit(s: string) {
     if(s&&!allowed(s))return;
@@ -131,18 +160,20 @@ export function DatePicker({
       <button
         type="button"
         aria-label={ariaLabel}
+        aria-describedby={ariaLabel ? valueId : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}
+        onKeyDown={e => { if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); } }}
         disabled={disabled}
-        onClick={() => !disabled && setOpen((o) => !o)}
+        onClick={() => !disabled && toggle()}
         className={clsx(
           "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-strong bg-surface px-3 text-left text-sm tabular-nums text-primary shadow-xs transition-[border-color,box-shadow] duration-fast hover:border-neutral-400 focus:outline-none focus-visible:border-brand-500 focus-visible:shadow-focus",
           open && "border-brand-500 shadow-focus",
-          disabled && "cursor-not-allowed border-subtle bg-neutral-50 text-secondary hover:border-subtle",
+          // Als Variante statt über `disabled`: gilt so auch in einem gesperrten <fieldset>.
+          "disabled:cursor-not-allowed disabled:border-subtle disabled:bg-neutral-50 disabled:text-secondary disabled:hover:border-subtle",
         )}
       >
-        <span className={clsx(!current && "text-disabled")}>
+        <span id={valueId} className={clsx(!current && "text-disabled")}>
           {current ? formatDE(current) : placeholder}
         </span>
         <Icon icon={CalendarDays} className="text-muted" />
@@ -150,7 +181,7 @@ export function DatePicker({
 
       {open && (
         <AnchoredPopover anchor={ref} width={288} enabled={portal}>
-        <div ref={menuRef} role="dialog" aria-label={ariaLabel ? `${ariaLabel}: Kalender` : "Kalender"} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); ref.current?.querySelector("button")?.focus(); } }} className={`${portal ? "w-full" : "absolute z-popover mt-1 w-72"} animate-pop-in rounded-xl border border-subtle bg-surface p-3 shadow-lg`}>
+        <div ref={setMenu} role="dialog" aria-label={ariaLabel ? `${ariaLabel}: Kalender` : "Kalender"} onKeyDown={onMenuKey} className={`${portal ? "w-full" : "absolute z-popover mt-1 w-72"} animate-pop-in rounded-xl border border-subtle bg-surface p-3 shadow-lg`}>
           <div className="mb-2 flex items-center justify-between">
             <button
               type="button"
@@ -187,6 +218,10 @@ export function DatePicker({
                 <button
                   key={i}
                   type="button"
+                  data-day
+                  data-day-focus={sameDay(d, selected) || (!sameMonth(selected, view) && sameDay(d, today)) || undefined}
+                  aria-current={sameDay(d, today) ? "date" : undefined}
+                  aria-pressed={sameDay(d, selected)}
                   disabled={!allowed(toISO(d))}
                   onClick={() => commit(toISO(d))}
                   className={clsx(

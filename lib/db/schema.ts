@@ -464,6 +464,10 @@ export const cards = pgTable(
     }),
     archiveLastError: text("archive_last_error"),
   },
+  (t) => ({
+    boardIdx: index("cards_board_id_idx").on(t.boardId),
+    statusIdx: index("cards_status_id_idx").on(t.statusId),
+  }),
 );
 
 // ---------------------------------------------------------------------------
@@ -513,7 +517,7 @@ export const cardAssignees = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
   },
-  (t) => ({ pk: primaryKey({ columns: [t.cardId, t.userId] }) }),
+  (t) => ({ pk: primaryKey({ columns: [t.cardId, t.userId] }), userIdx: index("card_assignees_user_id_idx").on(t.userId) }),
 );
 
 // ---------------------------------------------------------------------------
@@ -574,6 +578,9 @@ export const attachments = pgTable(
     slotUnique: uniqueIndex("attachments_slot_uq")
       .on(t.cardId, t.kind)
       .where(sql`${t.kind} NOT IN ('other', 'previous_version')`),
+    cardIdx: index("attachments_card_id_idx").on(t.cardId),
+    pathIdx: index("attachments_path_idx").on(t.path),
+    originalPathIdx: index("attachments_original_path_idx").on(t.originalPath).where(sql`${t.originalPath} IS NOT NULL`),
     folderCard: foreignKey({
       columns: [t.cardId, t.folderId],
       foreignColumns: [attachmentFolders.cardId, attachmentFolders.id],
@@ -640,7 +647,7 @@ export const cardComments = pgTable("card_comments", {
   }),
   body: text("body").notNull(),
   createdAt: createdAt(),
-});
+}, (t) => ({ cardIdx: index("card_comments_card_id_idx").on(t.cardId) }));
 
 export const cardActivity = pgTable("card_activity", {
   id: serial("id").primaryKey(),
@@ -653,7 +660,7 @@ export const cardActivity = pgTable("card_activity", {
   type: text("type").notNull(), // created|status|assignee|attachment_added|attachment_removed
   detail: text("detail"), // vorgerenderter deutscher Text
   createdAt: createdAt(),
-});
+}, (t) => ({ cardIdx: index("card_activity_card_id_idx").on(t.cardId) }));
 // Migration 0129: append-only (Trigger `append_only`); nur Papierkorb-Purge der
 // ganzen Karte bzw. der FK-Cascade einer endgültig gelöschten Karte entfernt Zeilen.
 
@@ -911,7 +918,7 @@ export const financePlanItems = pgTable("finance_plan_items", {
   // (parent_id NULL, kind expense), 0 … 20 Mio. €; DB-Check
   // finance_plan_items_year_end_reserve_check.
   yearEndReserve: integer("year_end_reserve"),
-});
+}, (t) => ({ boardIdx: index("finance_plan_items_finance_board_id_idx").on(t.financeBoardId) }));
 
 // Finanz-Templates (Haushaltsplan-Vorlagen, vom Admin verwaltet).
 export const financeTemplates = pgTable("finance_templates", {
@@ -1278,6 +1285,7 @@ export const inventoryItems = pgTable("inventory_items", {
     onDelete: "set null",
   }),
 }, (t) => ({
+  boardIdx: index("inventory_items_board_id_idx").on(t.boardId),
   conditionCheck: check(
     "inventory_items_condition",
     sql`${t.condition} in ('active','defect','lost')`,
@@ -1368,6 +1376,8 @@ export const inventoryLoans = pgTable(
       sql`${t.status} in ('requested','contract_provided','contract_signed','active','returned','rejected','withdrawn')`,
     ),
     tokenUq: uniqueIndex("inventory_loans_token_uq").on(t.token),
+    itemIdx: index("inventory_loans_item_id_idx").on(t.itemId),
+    cardIdx: index("inventory_loans_card_id_idx").on(t.cardId),
   }),
 );
 
@@ -1387,6 +1397,7 @@ export const inventoryLoanItems = pgTable(
   },
   (t) => ({
     pk: primaryKey({ columns: [t.loanId, t.itemId] }),
+    itemIdx: index("inventory_loan_items_item_id_idx").on(t.itemId),
     quantityCheck: check(
       "inventory_loan_items_quantity",
       sql`${t.quantity} >= 1`,
@@ -1449,6 +1460,7 @@ export const inventoryAttachments = pgTable(
     }),
   },
   (t) => ({
+    itemIdx: index("inventory_attachments_item_id_idx").on(t.itemId),
     kindCheck: check(
       "inventory_attachments_kind",
       sql`${t.kind} in ('receipt','loan_request','loan_contract','student_card','other')`,
@@ -1735,7 +1747,7 @@ export const meetingDocuments = pgTable("meeting_documents", {
   filename: text("filename").notNull(), path: text("path"), mime: text("mime"), size: integer("size"), url: text("url"),
   uploadedBy: integer("uploaded_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
-});
+}, (t) => ({ topicIdx: index("meeting_documents_topic_id_idx").on(t.topicId) }));
 
 // Additional equal owners; owner_id remains one owner for existing integrations.
 export const boardOwners = pgTable("board_owners", {
@@ -1795,7 +1807,7 @@ export const cashbookEntries = pgTable("cashbook_entries", {
 },t=>({bookingNumberUnique:uniqueIndex("cashbook_booking_number_unique").on(t.cashbookId,t.bookingNumber),bookingNumberState:check("cashbook_booking_number_state",sql`(${t.state}='posted') = (${t.bookingNumber} is not null)`),flagResolutionConsistent:check("cashbook_flag_resolution_consistent",sql`(${t.flagResolvedAt} is null and ${t.flagResolvedBy} is null) or (${t.flagResolvedAt} is not null and ${t.flagResolvedBy} is not null and ${t.flaggedAt} is not null and ${t.flagResolvedAt}>=${t.flaggedAt})`),emergencyFlagConsistent:check("cashbook_emergency_flag_consistent",sql`(${t.flaggedAt} is null and ${t.flaggedBy} is null and ${t.flagReason} is null) or (${t.flaggedAt} is not null and ${t.flaggedBy} is not null and ${t.state}='posted' and ${t.correctsId} is null and (${t.flagReason} is null or length(${t.flagReason})<=4000))`)}));
 export const cashbookActivity=pgTable("cashbook_activity",{
  id:serial("id").primaryKey(),cashbookId:integer("cashbook_id").notNull().references(()=>cashbooks.id,{onDelete:"restrict"}),entryId:integer("entry_id").references(()=>cashbookEntries.id,{onDelete:"restrict"}),userId:integer("user_id").notNull().references(()=>users.id,{onDelete:"restrict"}),type:text("type").notNull(),detail:jsonb("detail").$type<Record<string,unknown>>().notNull(),createdAt:createdAt(),
-});
+},(t)=>({entryIdx:index("cashbook_activity_entry_id_idx").on(t.entryId),bookIdx:index("cashbook_activity_cashbook_id_idx").on(t.cashbookId)}));
 
 // Recycle-bin lifecycle metadata. Content/files stay in their original tables
 // until an authorized whole-resource purge; no bearer API exposes this table.

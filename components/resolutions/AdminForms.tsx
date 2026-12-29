@@ -3,6 +3,8 @@
 "use client";
 
 import { startTransition, useActionState, type FormEvent, type ReactNode } from "react";
+import { useRevealAlert } from "@/components/reveal-alert";
+import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { ACCESS_LEVEL_OPTIONS } from "@/lib/access-level";
 import type { ResolutionNumbering } from "@/lib/resolutions/numbering";
@@ -27,10 +29,13 @@ function retainedSubmit(dispatch: (data: FormData) => void) {
   };
 }
 
+const useRetainedAction = (action: Action) => useActionState((previous: State, data: FormData): Promise<State> => callAction(() => action(previous, data)), {});
+
 function ActionForm({ action, submit, children, className = "space-y-4" }: { action: Action; submit: string; children: ReactNode; className?: string }) {
-  const [state, formAction, pending] = useActionState(action, {});
+  const [state, formAction, pending] = useRetainedAction(action);
+  const formRef = useRevealAlert(state);
   return (
-    <form onSubmit={retainedSubmit(formAction)} className={className} noValidate>
+    <form ref={formRef} onSubmit={retainedSubmit(formAction)} className={className} noValidate>
       {children}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-primary" disabled={pending}>{pending ? "Wird gespeichert …" : submit}</button>
@@ -73,12 +78,13 @@ export function RegisterNumberingForm({ action, numbering }: { action: Action; n
 }
 
 export function AccessAddForm({ action, kind, options }: { action: Action; kind: "user" | "group"; options: { value: string; label: string }[] }) {
-  const [state, formAction, pending] = useActionState(action, {});
+  const [state, formAction, pending] = useRetainedAction(action);
+  const formRef = useRevealAlert(state);
   return (
-    <form onSubmit={retainedSubmit(formAction)} className="space-y-3" noValidate>
+    <form ref={formRef} onSubmit={retainedSubmit(formAction)} className="space-y-3" noValidate>
       <div>
         <span className="label">{kind === "user" ? "Person freigeben" : "Gruppe freigeben"}</span>
-        <Select name={kind === "user" ? "userId" : "groupId"} placeholder={kind === "user" ? "Person …" : "Gruppe …"} searchable searchPlaceholder="Suchen …" options={options} />
+        <Select name={kind === "user" ? "userId" : "groupId"} ariaLabel={kind === "user" ? "Person" : "Gruppe"} placeholder={kind === "user" ? "Person …" : "Gruppe …"} searchable searchPlaceholder="Suchen …" options={options} />
       </div>
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1">

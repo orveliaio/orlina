@@ -17,12 +17,13 @@ export async function getFinanceBudgetTitles(financeBoardId: number | null, read
   if (financeBoardId == null) return [];
   const query = reader.select({ id: financePlanItems.id, parentId: financePlanItems.parentId, code: financePlanItems.haushaltstitel, title: financePlanItems.title }).from(financePlanItems)
     .where(trashAnd(activeRows.financePlanItems, and(eq(financePlanItems.financeBoardId, financeBoardId), eq(financePlanItems.kind, kind)))).orderBy(asc(financePlanItems.position), asc(financePlanItems.id));
-  const rows = await (lock ? query.for("share") : query);
+  // Bestand kann Leerzeichen um die Titelnummer tragen; Buchungen und Einplanungen speichern sie ohne.
+  const rows = (await (lock ? query.for("share") : query)).map(row => ({ ...row, code: row.code.trim() }));
   const topCodeById = new Map<number, string>();
   const titles = new Map<string, Set<string>>();
   const davonByCode = new Map<string, BudgetDavonOption[]>();
   for (const row of rows) {
-    if (row.parentId == null && row.code.trim()) topCodeById.set(row.id, row.code);
+    if (row.parentId == null && row.code) topCodeById.set(row.id, row.code);
   }
   for (const row of rows) {
     if (row.parentId != null) {
@@ -33,7 +34,7 @@ export async function getFinanceBudgetTitles(financeBoardId: number | null, read
         davonByCode.set(parentCode, list);
       }
     }
-    if (!row.code.trim()) continue;
+    if (!row.code) continue;
     const names = titles.get(row.code) ?? new Set<string>();
     if (row.title.trim()) names.add(row.title.trim());
     titles.set(row.code, names);

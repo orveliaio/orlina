@@ -34,7 +34,7 @@ export async function createApplicationBoardAction(_previous:{error?:string},for
  // Gleiche Prüfung wie in den Board-Einstellungen; Spalten-IDs sind hier die Indizes + 1.
  const id=(index:number|null|undefined)=>index==null?null:index+1;
  const issues=applicationRoleIssues({isApplicationBoard:true,attachmentFields,completedStatusId:id(roles.completed),expiredStatusId:id(roles.expired),rejectedStatusId:id(roles.rejected),withdrawnStatusId:id(roles.withdrawn),receiptToStatusId:id(roles.receipt_target),resubmitStatusId:id(roles.resubmit)},
-  columns.map((column,index)=>({id:index+1,name:column.name,isLockColumn:roles.lock.includes(index),isReceiptTrigger:roles.receipt.includes(index),allowsAmendment:roles.amendment.includes(index)})));
+  columns.map((column,index)=>({id:index+1,name:column.name,isLockColumn:roles.lock.includes(index),isReceiptTrigger:roles.receipt.includes(index),allowsAmendment:roles.amendment.includes(index)})),{settings:true});
  if(issues.length)return {error:`Bitte alle Pflichtspalten zuordnen: ${issues.join(" ")}`};
  let boardId:number;
  try{boardId=await createBoardFromTemplate(user.id,name,description||null,templateId,{attachmentFields,fiscalYearId:Number(form.get("fiscalYearId"))||null,roles});}

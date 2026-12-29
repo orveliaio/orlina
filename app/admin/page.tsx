@@ -49,7 +49,7 @@ export default async function AdminOverview() {
         <h2 className="text-base font-semibold text-primary">Schnellzugriff</h2>
         <div className={`mt-3 ${ACTION_ROW}`}>
           <Link href="/admin/antragsboards" className="btn-secondary"><Icon icon={FileSignature} />Antragsboards verwalten / erstellen</Link>
-          <Link href="/admin/kassenbuecher" className="btn-secondary"><Icon icon={BookOpenText} />Kassenbücher verwalten / erstellen</Link>
+          <Link href="/admin/kassenbuecher" className="btn-secondary"><Icon icon={BookOpenText} />Kassenbücher verwalten</Link>
           <Link href="/admin/finanzboards" className="btn-secondary"><Icon icon={ChartPie} />Finanzboards</Link>
         </div>
       </section>

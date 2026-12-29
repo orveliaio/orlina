@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Orvelia
 
 "use client";
-import { useActionState } from "react";
 import { McpGrantFields } from "@/components/McpGrantFields";
+import { useFormAction } from "@/components/useFormAction";
 export function McpConsent({
   action,
   boards,
@@ -14,9 +14,9 @@ export function McpConsent({
   ) => Promise<{ error?: string }>;
   boards: { id: number; name: string }[];
 }) {
-  const [state, submit, pending] = useActionState(action, {});
+  const [state, submit, pending, formRef] = useFormAction(action, {});
   return (
-    <form action={submit} className="space-y-6">
+    <form ref={formRef} action={submit} className="space-y-6">
       <McpGrantFields boards={boards} />
       <p className="text-sm text-slate-600">
         Die Anwendung erhält Zugriff auf die ausgewählten Inhalte,

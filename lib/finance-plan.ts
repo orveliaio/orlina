@@ -84,31 +84,35 @@ export function buildRows(
   childrenOf: (id: number) => PlanItem[],
   spentByTitle: Map<string, number>,
 ): ExpenseView {
+  // Titelnummern ohne äußere Leerzeichen vergleichen (Bestand kann welche enthalten).
+  const spentOf = new Map<string, number>();
+  for (const [title, spent] of spentByTitle) spentOf.set(title.trim(), (spentOf.get(title.trim()) ?? 0) + spent);
   const used = new Set<string>();
   const rows: ExpenseRow[] = tops.map((top) => {
+    const code = top.haushaltstitel.trim();
     const children = childrenOf(top.id);
     const kids = children.map((k) => {
-      const legacy = k.haushaltstitel.trim() ? k.haushaltstitel : "";
+      const legacy = k.haushaltstitel.trim();
       if (legacy) used.add(legacy);
       return {
         id: k.id,
         haushaltstitel: legacy,
         title: k.title,
         planned: k.plannedAmount,
-        spent: legacy ? (spentByTitle.get(legacy) ?? 0) : 0,
+        spent: legacy ? (spentOf.get(legacy) ?? 0) : 0,
         ownSpending: !!legacy,
       };
     });
-    if (top.haushaltstitel) used.add(top.haushaltstitel);
+    if (code) used.add(code);
     // Summe über die DISTINCT Titelnummern im Teilbaum (jede nur einmal) —
     // sonst zählt eine an Titel UND altem Unterpunkt gleiche Nummer doppelt.
     const titles = new Set<string>();
-    if (top.haushaltstitel) titles.add(top.haushaltstitel);
+    if (code) titles.add(code);
     for (const k of kids) if (k.haushaltstitel) titles.add(k.haushaltstitel);
-    const total = [...titles].reduce((s, t) => s + (spentByTitle.get(t) ?? 0), 0);
+    const total = [...titles].reduce((s, t) => s + (spentOf.get(t) ?? 0), 0);
     return {
       id: top.id,
-      haushaltstitel: top.haushaltstitel,
+      haushaltstitel: code,
       title: top.title,
       planned: effectivePlannedAmount(top, children),
       spent: total,
@@ -120,10 +124,10 @@ export function buildRows(
   // Gesamt-Ausgaben: jede genutzte Titelnummer GENAU EINMAL (auch wenn sie an
   // mehreren Positionen hängt) — sonst Doppelzählung in der Summe.
   const spentTotal = [...used].reduce(
-    (s, t) => s + (spentByTitle.get(t) ?? 0),
+    (s, t) => s + (spentOf.get(t) ?? 0),
     0,
   );
-  const unmatched = [...spentByTitle.entries()]
+  const unmatched = [...spentOf.entries()]
     .filter(([t]) => t && !used.has(t))
     .map(([title, spent]) => ({ title, spent }));
   return { rows, unmatched, spentTotal };

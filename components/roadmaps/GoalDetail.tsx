@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { startTransition, useEffect, useRef, useState, type FormEvent } from "react";
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -34,12 +34,13 @@ export function GoalTextButtons({ goal }: { goal: GoalText }) {
     event.preventDefault();
     if (!draft) return;
     setError("");
-    run(() => updateGoalTextAction(draft.id, { title: draft.title, description: draft.description, result: draft.result }, draft.revision), { onError: setError, onSuccess: () => setDraft(null) });
+    // Als Transition schließt der Dialog erst zusammen mit den neuen Daten; sonst begänne der nächste mit dem alten Stand.
+    run(() => updateGoalTextAction(draft.id, { title: draft.title, description: draft.description, result: draft.result }, draft.revision), { onError: setError, onSuccess: () => startTransition(() => setDraft(null)) });
   }
   return <>
     <button type="button" className="btn-secondary" onClick={() => open("result")}><Icon icon={Flag} />{resultLabel}</button>
     <button type="button" className="btn-secondary" onClick={() => open("text")}><Icon icon={Pencil} />Bearbeiten</button>
-    {draft && <Modal portal manageFocus open onClose={() => setDraft(null)} title={mode === "result" ? resultLabel : "Ziel bearbeiten"}>
+    {draft && <Modal portal manageFocus open busy={pending} onClose={() => setDraft(null)} title={mode === "result" ? resultLabel : "Ziel bearbeiten"}>
       <form onSubmit={submit} noValidate>
         <div className="space-y-4">
           {mode === "result"
@@ -50,7 +51,7 @@ export function GoalTextButtons({ goal }: { goal: GoalText }) {
             </>}
           {error && <ConfirmError>{error}</ConfirmError>}
         </div>
-        <ConfirmFooter><button type="button" className="btn-secondary" onClick={() => setDraft(null)}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">Speichern</button></ConfirmFooter>
+        <ConfirmFooter><button type="button" className="btn-secondary" disabled={pending} onClick={() => setDraft(null)}>Abbrechen</button><button type="submit" disabled={pending} className="btn-primary">Speichern</button></ConfirmFooter>
       </form>
     </Modal>}
   </>;
@@ -143,7 +144,9 @@ export function GoalSteps({ goalId, steps: initial, canEdit }: { goalId: number;
   function add(event: FormEvent) {
     event.preventDefault();
     if (pending || !title.trim()) return;
-    run(() => addStepAction(goalId, title), { onSuccess: () => { setTitle(""); field.current?.focus(); } });
+    // Sofort leeren: Wer schon den nächsten Unterpunkt tippt, verliert sonst dessen Anfang.
+    setTitle("");
+    run(() => addStepAction(goalId, title), { onSuccess: () => field.current?.focus(), rollback: () => setTitle((next) => [title, next].filter(Boolean).join(" ")) });
   }
   return (
     <div className="space-y-2">
@@ -165,7 +168,7 @@ export function GoalComments({ goalId, comments, canEdit, canModerate }: { goalI
   }
   return (
     <div className="space-y-4">
-      {canEdit && <form onSubmit={submit} className="space-y-2" data-live-refresh-managed data-live-refresh-dirty={body.trim() !== ""}><textarea className="input" rows={3} maxLength={5000} aria-label="Kommentar" placeholder="Kommentar schreiben …" value={body} onChange={(event) => setBody(event.target.value)} /><button type="submit" className="btn-primary" disabled={pending || !body.trim()}>Kommentieren</button></form>}
+      {canEdit && <form onSubmit={submit} className="space-y-2" data-live-refresh-managed data-live-refresh-dirty={body.trim() !== ""}><textarea className="input" rows={3} maxLength={5000} aria-label="Kommentar" placeholder="Kommentar schreiben …" readOnly={pending} value={body} onChange={(event) => setBody(event.target.value)} /><button type="submit" className="btn-primary" disabled={pending || !body.trim()}>Kommentieren</button></form>}
       {!comments.length && <p className="text-sm text-muted">Noch keine Kommentare.</p>}
       {comments.map((comment) => (
         <div key={comment.id} className="flex gap-3 border-t border-subtle pt-3">

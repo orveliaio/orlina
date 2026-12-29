@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,readFile,rm} from "node:fs/promises";
+import {mkdtemp,readFile,readdir,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createRequire} from "node:module";
@@ -17,4 +17,9 @@ test("protected SSE rechecks heartbeats and events, closes on denial, and keeps 
   for(const kind of ["heartbeat","event"]){let allowed=true;const response=cardChangeSSE(new AbortController().signal,()=>true,async()=>allowed);const reader=response.body.getReader();await reader.read();await reader.read();allowed=false;if(kind==="heartbeat")t.mock.timers.tick(25000);else state.__streamListener!({boardId:1});assert.equal((await reader.read()).done,true);}
   const controller=new AbortController();const response=cardChangeSSE(controller.signal,()=>true);const reader=response.body.getReader();await reader.read();await reader.read();state.__streamListener!({boardId:1});assert.equal(new TextDecoder().decode((await reader.read()).value),"data: change\n\n");controller.abort();assert.equal((await reader.read()).done,true);assert.equal(state.__streamUnsubscribes,3);
  }finally{t.mock.timers.reset();await rm(dir,{recursive:true,force:true});}
+});
+test("jede Stream-Route beantwortet HEAD selbst, damit Next.js dafür keinen Stream öffnet",async()=>{
+ const routes=(await readdir("app",{recursive:true})).filter(file=>file.endsWith("route.ts"));let streams=0;
+ for(const file of routes){const source=await readFile(join("app",file),"utf8");if(!/ChangeSSE\(/.test(source))continue;streams++;assert.match(source,/export \{ HEAD \} from "@\/lib\/sse"/,file);}
+ assert.equal(streams,6);
 });

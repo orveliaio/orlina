@@ -51,6 +51,13 @@ const LOAN_RETURNED_COLUMN = "Zurückgegeben"; // → Gegenstand wieder verfügb
 export const LOAN_CONTRACT_PROVIDED_COLUMN = "Vertrag bereitgestellt"; // Quelle
 export const LOAN_CONTRACT_SIGNED_COLUMN = "Vertrag unterschrieben"; // Ziel
 
+/** Das Inventar hat bereits ein Leihvorgang-Board (oder besteht nicht mehr). */
+export class LoanTrackingActiveError extends Error {
+  constructor() {
+    super("Aufgabentracking ist bereits aktiv.");
+  }
+}
+
 /**
  * Legt das dedizierte Leihvorgang-Board („System-Board") eines Inventars an:
  * eigenes Kanban-Board mit fester Leih-Spaltenstruktur, als System-Board
@@ -61,45 +68,54 @@ export async function createLoanBoardForInventory(
   inventoryBoard: InventoryBoard,
   name: string,
 ): Promise<number> {
-  // Grundgerüst (Kartenfelder/Archiv/Nummerierung) wie ein normales Board.
-  const boardId = await createBoardFromTemplate(
-    inventoryBoard.ownerId,
-    name,
-    `Leihvorgänge – ${inventoryBoard.name}`,
-    null,
-  );
-  for (let i = 0; i < LOAN_BOARD_COLUMNS.length; i++) {
-    await db
-      .insert(boardStatuses)
-      .values({ boardId, name: LOAN_BOARD_COLUMNS[i], position: i });
-  }
-  const cols = await db
-    .select({ id: boardStatuses.id, name: boardStatuses.name })
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)));
-  const activeCol = cols.find((c) => c.name === LOAN_ACTIVE_COLUMN);
-  const returnedCol = cols.find((c) => c.name === LOAN_RETURNED_COLUMN);
+  return db.transaction(async (tx) => {
+    // Gleichzeitige Aktivierungen: Ein zweites System-Board bliebe unverknüpft
+    // zurück und ließe sich nirgends mehr entfernen.
+    const [current] = await tx
+      .select()
+      .from(inventoryBoards)
+      .where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, inventoryBoard.id)))
+      .for("update");
+    if (!current || current.loanBoardId != null) throw new LoanTrackingActiveError();
 
-  await db
-    .update(boards)
-    .set({ inventoryBoardId: inventoryBoard.id })
-    .where(eq(boards.id, boardId));
-  await db
-    .update(inventoryBoards)
-    .set({
-      loanBoardId: boardId,
-      loanActiveStatusId: activeCol?.id ?? null,
-      loanReturnedStatusId: returnedCol?.id ?? null,
-    })
-    .where(eq(inventoryBoards.id, inventoryBoard.id));
-  return boardId;
+    // Grundgerüst (Kartenfelder/Archiv/Nummerierung) wie ein normales Board.
+    const boardId = await createBoardFromTemplate(
+      current.ownerId,
+      name,
+      `Leihvorgänge – ${current.name}`,
+      null,
+      undefined,
+      tx,
+    );
+    const cols = await tx
+      .insert(boardStatuses)
+      .values(LOAN_BOARD_COLUMNS.map((column, position) => ({ boardId, name: column, position })))
+      .returning({ id: boardStatuses.id, name: boardStatuses.name });
+    const activeCol = cols.find((c) => c.name === LOAN_ACTIVE_COLUMN);
+    const returnedCol = cols.find((c) => c.name === LOAN_RETURNED_COLUMN);
+
+    await tx
+      .update(boards)
+      .set({ inventoryBoardId: current.id })
+      .where(eq(boards.id, boardId));
+    await tx
+      .update(inventoryBoards)
+      .set({
+        loanBoardId: boardId,
+        loanActiveStatusId: activeCol?.id ?? null,
+        loanReturnedStatusId: returnedCol?.id ?? null,
+      })
+      .where(eq(inventoryBoards.id, current.id));
+    return boardId;
+  });
 }
 
 /**
  * Neues Board aus einem Template: kopiert dessen Spalten (inkl. Archiv-Trigger),
  * setzt aktuelle Kartenfelder sichtbar (ohne alte Einzelfelder für Finanzen)
  * und legt die (deaktivierte) Archiv-Zeile an.
- * Ohne (gültige) templateId entsteht ein Board ohne Spalten.
+ * Ohne (gültige) templateId entsteht ein Board ohne Spalten. `outer` legt das
+ * Board innerhalb einer bereits offenen Transaktion an.
  */
 export async function createBoardFromTemplate(
   ownerId: number,
@@ -107,6 +123,7 @@ export async function createBoardFromTemplate(
   description: string | null,
   templateId: number | null,
   application?: { attachmentFields: string[]; fiscalYearId?: number | null; roles?: TemplateRoleAssignment },
+  outer: Pick<typeof db, "transaction"> = db,
 ): Promise<number> {
   if (application) {
     const [creator] = await db.select().from(users).where(eq(users.id, ownerId));
@@ -122,7 +139,7 @@ export async function createBoardFromTemplate(
         .orderBy(asc(boardTemplateStatuses.position))
     : [];
 
-  return db.transaction(async (tx) => {
+  return outer.transaction(async (tx) => {
     // Haushaltsjahr (Migration 0119): nur offene, nicht archivierte Jahre.
     if (application?.fiscalYearId != null) {
       const [year] = await tx.select().from(fiscalYears).where(eq(fiscalYears.id, application.fiscalYearId)).for("share");

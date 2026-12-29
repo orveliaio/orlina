@@ -4,11 +4,12 @@
 "use client";
 
 import { SaveState } from "@/components/ui/SaveState";
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 
 type State = { error?: string; success?: string };
+const FIELDS = ["haushaltstitel", "title", "plannedAmount"] as const;
 
 /**
  * Eine Position im Haushaltsplan-Editor (Finanzübersicht und Finanz-Vorlage),
@@ -50,6 +51,24 @@ export function PlanItemRow({
   const davon = variant === "davon";
   const legacyCode = davon ? item.haushaltstitel.trim() : "";
 
+  // Zuletzt bekannter Serverstand je Feld: Gesendet wird nur, was davon abweicht, und unberührte Felder
+  // folgen Änderungen anderer Personen. Das Feld mit dem Cursor bleibt bis zum Verlassen unangetastet.
+  const known = useRef({ ...item });
+  const latest = useRef(item);
+  latest.current = item;
+  const postponed = useRef(false);
+  const sync = useCallback(() => {
+    postponed.current = false;
+    for (const name of FIELDS) {
+      const input = formRef.current?.elements.namedItem(name) as HTMLInputElement | null, value = latest.current[name];
+      if (input && input.value !== known.current[name] && input.value !== value) continue;
+      if (input && input.value !== value && input === document.activeElement) { postponed.current = true; continue; }
+      if (input) input.value = value;
+      known.current[name] = value;
+    }
+  }, []);
+  useEffect(sync, [sync, item.haushaltstitel, item.title, item.plannedAmount]);
+
   const flush = useCallback(async () => {
     if (timer.current) {
       clearTimeout(timer.current);
@@ -63,14 +82,19 @@ export function PlanItemRow({
     setSaveStatus("saving");
     setError("");
     let failed = false;
+    const changes = new FormData();
+    for (const [name, value] of new FormData(form)) if (value !== known.current[name as (typeof FIELDS)[number]]) changes.set(name, value);
     try {
-      const res = await editAction({}, new FormData(form));
+      const res = [...changes].length ? await editAction({}, changes) : {};
       if (res?.error) {
         failed = true;
         dirty.current = true;
         setSaveStatus("error");
         setError(res.error);
-      } else setSaveStatus(dirty.current ? "pending" : "saved");
+      } else {
+        Object.assign(known.current, Object.fromEntries(changes));
+        setSaveStatus(dirty.current ? "pending" : "saved");
+      }
       // Server berechnet den Ansatz des Titels (Summe der davon-Beträge) neu → Seite aktualisieren.
       if (!res?.error) router.refresh();
     } catch {
@@ -87,13 +111,14 @@ export function PlanItemRow({
 
   const schedule = useCallback(() => {
     dirty.current = true;
+    postponed.current = false;
     setSaveStatus("pending");
     setError("");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 700);
   }, [flush]);
 
-  const field = { onChange: schedule, onBlur: () => void flush() };
+  const field = { onChange: schedule, onBlur: () => { if (postponed.current) setTimeout(sync); void flush(); } };
 
   return (
     <div className={`flex items-start gap-2 ${davon ? "ml-4 border-l-2 border-subtle pl-3 sm:ml-6 sm:pl-4" : ""}`}>

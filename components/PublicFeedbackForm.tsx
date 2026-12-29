@@ -3,8 +3,10 @@
 
 "use client";
 
-import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { startTransition, useState, type FormEvent } from "react";
 import { Select } from "@/components/Select";
+import { useFormAction } from "@/components/useFormAction";
+import { useRevealAlert } from "@/components/reveal-alert";
 import {
   submitFeedbackAction,
   type FeedbackState,
@@ -27,11 +29,12 @@ export function PublicFeedbackForm({
   areas: { id: number; name: string }[];
   guard: { ts: string; sig: string };
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending] = useFormAction(
     submitFeedbackAction,
     {} as FeedbackState,
   );
   const [missing, setMissing] = useState<string[]>([]);
+  const formRef = useRevealAlert(state, missing);
   const aktuellerGuard = state.guard ?? guard;
 
   // Wie im Antragsformular bewusst KEIN <form action={action}>: React 19 setzt
@@ -66,7 +69,7 @@ export function PublicFeedbackForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-5">
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-5">
       {/* Zeitfalle (signiert). Nach einem abgelaufenen Token liefert die Action
           ein frisches mit — sonst scheiterte der zweite Versuch genauso. */}
       <input type="hidden" name="ts" value={aktuellerGuard.ts} />
@@ -81,7 +84,7 @@ export function PublicFeedbackForm({
 
       <div>
         <label className="label">Bereich *</label>
-        <Select
+        <Select ariaLabel="Bereich"
           name="areaId"
           placeholder="Bitte wählen…"
           defaultValue={state.values?.areaId ?? ""}

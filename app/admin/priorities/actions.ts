@@ -13,6 +13,7 @@ import { db } from "@/lib/db";
 import { priorities } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { PRIORITY_COLOR_OPTIONS } from "@/lib/constants";
+import { sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
 
@@ -22,7 +23,7 @@ const colorValues = PRIORITY_COLOR_OPTIONS.map((o) => o.value) as [
 ];
 
 const schema = z.object({
-  label: z.string().min(1, "Bezeichnung erforderlich.").max(40),
+  label: z.preprocess(sanitizeSingleLine, z.string().min(1, "Bezeichnung erforderlich.").max(40, "Die Bezeichnung darf höchstens 40 Zeichen haben.")),
   color: z.enum(colorValues),
 });
 

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 test("meeting management upgrade preserves all existing data and grants no delegated rights automatically", { skip: !process.env.TEST_MEETING_MANAGEMENT_MIGRATION_DATABASE_URL }, async () => {
   const url=process.env.TEST_MEETING_MANAGEMENT_MIGRATION_DATABASE_URL!; assert.match(new URL(url).pathname,/^\/orlina_workflows_upgrade_test_/);
   const pool=new Pool({connectionString:url}),temporary=await mkdtemp(join(tmpdir(),"orlina-area-manager-upgrade-"));
@@ -25,8 +26,9 @@ test("meeting management upgrade preserves all existing data and grants no deleg
     await pool.query("insert into meeting_topics(meeting_id,created_by,title,motion) values($1,$2,'Original TOP','Original motion')",[meeting,writer]);
     const tables=(await pool.query("select tablename from pg_tables where schemaname='public' order by tablename")).rows.map(r=>r.tablename);
     const snapshot=async()=>Promise.all(tables.map(async (table:string)=>[table,(await pool.query(`select md5(coalesce(string_agg(to_jsonb(t)::text,'' order by to_jsonb(t)::text),'')) as hash from ${table} t`)).rows[0].hash]));
-    const before=await snapshot();await migrate(drizzle(pool),{migrationsFolder:"drizzle"});
+    const before=await snapshot();await migrateThrough(pool, 112);
     assert.deepEqual(await snapshot(),before);assert.equal((await pool.query("select count(*) from meeting_area_managers")).rows[0].count,"0");
-    await migrate(drizzle(pool),{migrationsFolder:"drizzle"});assert.deepEqual(await snapshot(),before);
+    await migrateThrough(pool, 112);assert.deepEqual(await snapshot(),before);
+    await migrateToLatest(pool);
   } finally {await pool.end();await rm(temporary,{recursive:true,force:true});}
 });

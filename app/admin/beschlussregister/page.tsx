@@ -78,7 +78,7 @@ export default async function AdminResolutionsPage() {
                   <span className="min-w-0">
                     <span className="block break-words font-medium text-primary">{register.name}</span>
                     <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-small text-muted">
-                      <span>Nächste Nummer <span className="whitespace-nowrap font-medium tabular-nums text-secondary">{formatResolutionNumber(register, register.next)}</span></span>
+                      <span>Nächste Nummer <span className="font-medium tabular-nums text-secondary [overflow-wrap:anywhere]">{formatResolutionNumber(register, register.next)}</span></span>
                       <span className="whitespace-nowrap tabular-nums">{decisionCounts.get(register.id) ?? 0} {decisionCounts.get(register.id) === 1 ? "Beschluss" : "Beschlüsse"}</span>
                       <span className="whitespace-nowrap tabular-nums">{grants.get(register.id) ?? 0} {grants.get(register.id) === 1 ? "Freigabe" : "Freigaben"}</span>
                     </span>

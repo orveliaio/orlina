@@ -13,11 +13,13 @@ import { parseAccessLevel } from "@/lib/access-level";
 import { revalidatePath } from "next/cache";
 import { and, eq, inArray, max } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { accounts, boardStatuses, financeBoards, financeBoardAccess, financeBoardAccounts, financeBoardExpenseAccounts, financeBoardSources, financePlanItems, groups, userFinanceBoardOrder, users } from "@/lib/db/schema";
+import { accounts, boardStatuses, financeBoards, financeBoardAccess, financeBoardAccounts, financeBoardExpenseAccounts, financeBoardSources, financePlanItems, groups, users } from "@/lib/db/schema";
 import { requireAdmin, requireUser } from "@/lib/auth";
+import { savePersonalOrder } from "@/lib/board-order";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
 import { getAccessibleFinanceBoards, requireFinanceManage, requireFinanceWrite, resolveSourceBoards } from "@/lib/finance";
 import { parseEuroToCents } from "@/lib/money";
+import { sanitizeSingleLine } from "@/lib/text";
 import { canCarryYearEndReserve, davonSum, davonSumWithinLimit, parseYearEndReserveInput } from "@/lib/finance-plan";
 
 export type State = { error?: string; success?: string };
@@ -36,24 +38,8 @@ export async function reorderFinanceBoardsAction(
   orderedIds: number[],
 ): Promise<void> {
   const user = await requireUser();
-  const accessible = new Set(
-    (await getAccessibleFinanceBoards(user)).map((b) => b.id),
-  );
-  const valid = orderedIds.filter((id) => accessible.has(id));
-  await db.transaction(async (tx) => {
-    for (let i = 0; i < valid.length; i++) {
-      await tx
-        .insert(userFinanceBoardOrder)
-        .values({ userId: user.id, financeBoardId: valid[i], position: i })
-        .onConflictDoUpdate({
-          target: [
-            userFinanceBoardOrder.userId,
-            userFinanceBoardOrder.financeBoardId,
-          ],
-          set: { position: i },
-        });
-    }
-  });
+  const visible = (await getAccessibleFinanceBoards(user)).map((board) => board.id);
+  await savePersonalOrder("finance_board", user.id, orderedIds, visible);
   revalidatePath("/finanzen");
 }
 
@@ -179,21 +165,23 @@ export async function removeFinanceExpenseAccountAction(
 
 export async function addFinanceSourceAction(
   id: number,
+  _prev: State,
   formData: FormData,
-): Promise<void> {
+): Promise<State> {
   const { user, fb } = await requireFinanceManage(id);
   const boardId = Number(formData.get("boardId"));
-  if (!boardId) return;
+  if (!boardId) return { error: "Bitte ein Board auswählen." };
   const board = await getBoardById(boardId);
-  if (!board || !(await canAccessBoard(user, board))) return; // nur eigene Boards
+  if (!board || !(await canAccessBoard(user, board))) return { error: "Das Board ist nicht verfügbar." }; // nur eigene Boards
   const accountId = Number(formData.get("accountId")) || null;
-  if (fb.cashbookId && (!board.isApplicationBoard || !accountId)) throw new Error("Bitte ein Antragsboard und ein zugehöriges Konto auswählen.");
-  if (accountId && !(await db.select({id:accounts.id}).from(accounts).where(trashAnd(activeRows.accounts, eq(accounts.id,accountId)))).length) throw new Error("Das Konto ist nicht verfügbar.");
+  if (fb.cashbookId && (!board.isApplicationBoard || !accountId)) return { error: "Bitte ein Antragsboard und ein zugehöriges Konto auswählen." };
+  if (accountId && !(await db.select({id:accounts.id}).from(accounts).where(trashAnd(activeRows.accounts, eq(accounts.id,accountId)))).length) return { error: "Das Konto ist nicht verfügbar." };
   await db
     .insert(financeBoardSources)
     .values({ financeBoardId: id, boardId, accountId })
     .onConflictDoNothing();
   rev(id);
+  return { success: "Quell-Board hinzugefügt." };
 }
 
 export async function removeFinanceSourceAction(
@@ -385,10 +373,12 @@ export async function editPlanItemAction(
   const fbId = await planItemBoardId(itemId);
   if (!fbId) return { error: "Position nicht gefunden." };
   await requireFinanceWrite(fbId);
-  const title = String(formData.get("title") ?? "").slice(0, 200);
+  // Der Editor sendet nur geänderte Felder: Ein fehlendes Feld bleibt, wie es (evtl. inzwischen von einer anderen Person) gespeichert ist.
+  const title = formData.has("title") ? String(formData.get("title")).slice(0, 200) : undefined;
   const rawAmount = String(formData.get("plannedAmount") ?? "").trim();
   const parsedAmount = parseEuroToCents(rawAmount);
   const invalidAmount = rawAmount !== "" && parsedAmount === null;
+  const plannedAmount = formData.has("plannedAmount") ? parsedAmount : undefined;
   try {
     await db.transaction(async (tx) => {
       const [item] = await tx
@@ -405,12 +395,13 @@ export async function editPlanItemAction(
         // davon-Position: nur Bezeichnung + Betrag. Eine gesendete Titelnummer
         // wird ignoriert; eine bisherige (Alt-)Nummer bleibt unverändert gespeichert.
         if (invalidAmount) throw new PlanItemError("Betrag ungültig oder zu groß (max. 20.000.000,00 €).");
-        await tx.update(financePlanItems).set({ title, plannedAmount: parsedAmount }).where(eq(financePlanItems.id, itemId));
+        await tx.update(financePlanItems).set({ title, plannedAmount }).where(eq(financePlanItems.id, itemId));
         const error = await syncPlanTitleAmount(tx, titleId);
         if (error) throw new PlanItemError(error);
         return;
       }
-      const haushaltstitel = String(formData.get("haushaltstitel") ?? "").slice(0, 60);
+      // Ohne äußere Leerzeichen: Buchungen und Einplanungen speichern die Titelnummer ebenso.
+      const haushaltstitel = formData.has("haushaltstitel") ? sanitizeSingleLine(formData.get("haushaltstitel")).slice(0, 60).trim() : undefined;
       const sum = await planDavonSum(tx, item.id);
       if (sum != null) {
         // Ansatz = Summe der davon-Beträge; eine manuelle Eingabe wird ignoriert.
@@ -420,7 +411,7 @@ export async function editPlanItemAction(
       }
       // Nicht-leere, aber ungültige/zu große Eingabe NICHT still als „leer" speichern.
       if (invalidAmount) throw new PlanItemError("Betrag ungültig oder zu groß (max. 20.000.000,00 €).");
-      await tx.update(financePlanItems).set({ haushaltstitel, title, plannedAmount: parsedAmount }).where(eq(financePlanItems.id, itemId));
+      await tx.update(financePlanItems).set({ haushaltstitel, title, plannedAmount }).where(eq(financePlanItems.id, itemId));
     });
   } catch (error) {
     if (error instanceof PlanItemError) return { error: error.message };

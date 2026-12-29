@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { saveBoardEmailRuleAction } from "@/app/intern/board/[id]/einstellungen/email-actions";
 export function BoardEmailRuleForm({ boardId, status, enabled, recipients }: { boardId:number;status:{id:number;name:string};enabled:boolean;recipients:string[] }) {
-  const [state, action, pending] = useActionState(saveBoardEmailRuleAction.bind(null,boardId,status.id),{} as {error?:string;success?:string});
-  return <form action={action} className="space-y-3 rounded-lg border border-slate-200 p-3">
+  const [state, action, pending, formRef] = useFormAction(saveBoardEmailRuleAction.bind(null,boardId,status.id),{} as {error?:string;success?:string});
+  return <form ref={formRef} action={action} className="space-y-3 rounded-lg border border-slate-200 p-3">
     <h3 className="font-semibold">{status.name}</h3>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={enabled} disabled={pending} />E-Mail beim Erreichen dieser Spalte versenden</label>
     <label className="block text-sm">Empfangsadressen<textarea name="recipients" className="input mt-1" rows={2} defaultValue={recipients.join("\n")} placeholder="person@example.org" /></label>

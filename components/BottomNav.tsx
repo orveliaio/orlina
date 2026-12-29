@@ -3,13 +3,14 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
 import { ChevronRight, Ellipsis, LogOut } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { Icon } from "./ui/Icon";
+import { useDialog } from "./ui/use-dialog";
 import { logoutAction } from "@/lib/auth/actions";
 import { NavIcon } from "./shell/NavIcon";
 import { isNavActive, navGroups, type NavKey, type NavRole } from "./shell/nav-items";
@@ -64,15 +65,8 @@ export function BottomNav({
     setMoreOpen(false);
   }, [pathname]);
 
-  // Escape schließt das Sheet.
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [moreOpen]);
+  const sheet = useRef<HTMLDivElement>(null);
+  useDialog(moreOpen, sheet, () => setMoreOpen(false));
 
   const tabKeys = new Set(TABS.map((tab) => tab.key));
   const moreGroups = navGroups({ role, hasCashbook, hasFinance, hasArchive })
@@ -95,10 +89,13 @@ export function BottomNav({
         <div className="fixed inset-0 z-modal" onClick={() => setMoreOpen(false)} role="presentation">
           <div className="absolute inset-0 animate-fade-in bg-overlay backdrop-blur-[2px]" />
           <div
+            ref={sheet}
             role="dialog"
+            aria-modal="true"
             aria-label="Weitere Bereiche"
             className="absolute inset-x-0 bottom-0 max-h-[85vh] animate-sheet-in overflow-y-auto rounded-t-2xl border-t border-subtle bg-surface pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] shadow-xl"
-            onClick={(e) => e.stopPropagation()}
+            // Auch der Link zur gerade offenen Seite schließt das Sheet: Der Pfad ändert sich dabei nicht.
+            onClick={(e) => { e.stopPropagation(); if ((e.target as Element).closest("a")) setMoreOpen(false); }}
           >
             <div className="flex justify-center pb-1.5 pt-3" aria-hidden>
               <span className="h-1 w-10 rounded-full bg-neutral-300" />

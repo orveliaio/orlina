@@ -84,7 +84,7 @@ const { PDFDocument, AFRelationship } = require('pdf-lib');
       await q('update board_statuses set is_lock_column=true where id=$1', [status]); await q('update cards set locked_at=now(),locked_by=$2 where id=$1', [card, owner]);
       const book = await one("insert into cashbooks(name,year,owner_id,finance_board_id,config) values($1,2026,$2,$3,$4) returning id", [`Kassenbuch ${suffix}`, owner, finance, JSON.stringify({ speakerId: owner, financeId: null, officeId: null, bookingNumbering: { prefix: 'B', digits: 4 }, numbering: { prefix: 'G', year: '', code: '', separator: '_', padding: 3 }, sourceBoardIds: [board], templatePath: null, mapping: {}, purposeTemplate: '{{purpose}} {{number}} / HT{{budgetTitle}}' })]);
       await page.goto(`${base}/intern/kassenbuch/${book}/neu`);
-      await page.getByRole('button', { name: 'Bitte Antrag auswählen', exact: true }).click(); await page.getByRole('option').filter({ hasText: 'A03' }).click();
+      await page.getByRole('button', { name: 'Antrag auswählen', exact: true }).click(); await page.getByRole('option').filter({ hasText: 'A03' }).click();
       await page.getByRole('checkbox', { name: /A03_Q1\.pdf/ }).check();
       await page.getByRole('button', { name: /^Rechnungsdaten übernehmen/ }).click();
       assert.equal(await page.getByLabel(/^IBAN/).inputValue().then((value) => value.replace(/\s/g, '')), 'DE79000000001234567890');

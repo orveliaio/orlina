@@ -32,22 +32,34 @@ export function LiveRefresh({ src }: { src: string }) {
       }, 250);
     };
 
-    const es = new EventSource(src);
-    es.onmessage = () => refresh(true);
-
     // Bei jeder (Wieder-)Verbindung nachziehen: EventSource verbindet nach
     // Abbrüchen selbst neu, aber der Server sendet dabei kein „change" — ohne
     // dies blieben Änderungen, die WÄHREND des Abbruchs passierten (Netzwechsel,
     // Hintergrund, Deploy, Proxy-Timeout), bis zur nächsten Änderung unsichtbar.
     // Der allererste Connect ist nicht nötig (SSR ist bereits aktuell).
     let firstOpen = true;
-    es.onopen = () => {
-      if (firstOpen) {
+    let es: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      es = new EventSource(src);
+      es.onmessage = () => refresh(true);
+      es.onopen = () => {
+        if (firstOpen) {
+          firstOpen = false;
+          return;
+        }
+        refresh(false);
+      };
+      // Bei einer abgelehnten Verbindung (z. B. 503, wenn alle Plätze belegt sind)
+      // verbindet EventSource nicht von selbst neu.
+      es.onerror = () => {
+        if (es.readyState !== EventSource.CLOSED) return;
         firstOpen = false;
-        return;
-      }
-      refresh(false);
+        clearTimeout(retry);
+        retry = setTimeout(connect, 30_000);
+      };
     };
+    connect();
 
     // App/Tab kommt zurück in den Vordergrund (iOS suspendiert Hintergrund-Tabs
     // inkl. SSE, ohne dass zwingend ein reconnect/onopen feuert) → Stand holen.
@@ -59,6 +71,7 @@ export function LiveRefresh({ src }: { src: string }) {
     return () => {
       if (timer.current) clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", onVisible);
+      clearTimeout(retry);
       es.close();
     };
   }, [src, router]);

@@ -4,12 +4,15 @@
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { join } from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   inventoryAttachments,
+  inventoryLoans,
   type InventoryAttachment,
 } from "@/lib/db/schema";
+import { parseDbId } from "@/lib/ids";
+import { isLoanContractOpen } from "@/lib/inventory-loans";
 import { deleteStoredFile, saveNamedFile } from "@/lib/attachments";
 import { inventoryFileFields, logFileEvent, prehashStoredFile, PUBLIC_ACTOR, userActor } from "@/lib/file-audit";
 import {
@@ -52,7 +55,7 @@ export async function listInventoryAttachments(
 export async function listLoanAttachments(
   loanId: number,
 ): Promise<InventoryAttachment[]> {
-  if (!Number.isInteger(loanId)) return [];
+  if (parseDbId(loanId) == null) return [];
   return db
     .select()
     .from(inventoryAttachments)
@@ -63,7 +66,7 @@ export async function listLoanAttachments(
 export async function getInventoryAttachmentById(
   id: number,
 ): Promise<InventoryAttachment | undefined> {
-  if (!Number.isInteger(id)) return undefined;
+  if (parseDbId(id) == null) return undefined;
   const [row] = await db
     .select()
     .from(inventoryAttachments)
@@ -72,11 +75,14 @@ export async function getInventoryAttachmentById(
   return row;
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 /**
  * Datei speichern + Anhang-Zeile anlegen. Gibt die Anhang-ID zurück.
  * Ohne `uploadedBy` stammt die Datei aus dem öffentlichen Status-Link
  * (Protokoll: „Antragsteller (öffentlich)"). Anhang und Dateiprotokoll werden
- * gemeinsam gespeichert.
+ * gemeinsam gespeichert. `check` läuft davor in derselben Transaktion; wirft es,
+ * wird auch die Datei wieder entfernt.
  */
 export async function addInventoryAttachment(
   itemId: number,
@@ -85,10 +91,12 @@ export async function addInventoryAttachment(
   uploadedBy: number | null,
   loanId: number | null = null,
   details: Record<string, unknown> = {},
+  check?: (tx: Tx) => Promise<void>,
 ): Promise<number> {
   const saved = await saveNamedFile(join("inventory", String(itemId)), file);
   try {
     return await db.transaction(async (tx) => {
+      await check?.(tx);
       const [row] = await tx
         .insert(inventoryAttachments)
         .values({
@@ -111,6 +119,27 @@ export async function addInventoryAttachment(
     await deleteStoredFile(saved.relPath);
     throw e;
   }
+}
+
+/** Verständliche Ablehnung eines öffentlichen Vertragsuploads. */
+export class LoanContractError extends Error {}
+
+const MAX_SIGNED_UPLOADS = 5;
+
+/**
+ * Unterschriebenen Leihvertrag aus dem öffentlichen Status-Link anhängen. Stand
+ * und Anzahl werden unter der Zeilensperre des Vorgangs geprüft: Die Dateien sind
+ * für den Entleiher unlöschbar, parallele Uploads dürfen die Grenze nicht umgehen.
+ */
+export async function addSignedLoanContract(loanId: number, itemId: number, file: File): Promise<number> {
+  return addInventoryAttachment(itemId, "loan_contract", file, null, loanId, { publicContract: "Unterschriebener Leihvertrag über den Status-Link" }, async (tx) => {
+    const [loan] = await tx.select({ status: inventoryLoans.status, cardId: inventoryLoans.cardId }).from(inventoryLoans)
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId))).for("update");
+    if (!loan || !(await isLoanContractOpen(loan, tx))) throw new LoanContractError("Für diesen Vorgang sind derzeit keine Uploads möglich.");
+    const [signed] = await tx.select({ count: sql<number>`count(*)::int` }).from(inventoryAttachments)
+      .where(and(eq(inventoryAttachments.loanId, loanId), eq(inventoryAttachments.kind, "loan_contract"), isNull(inventoryAttachments.uploadedBy)));
+    if (signed.count >= MAX_SIGNED_UPLOADS) throw new LoanContractError("Maximale Anzahl erreicht.");
+  });
 }
 
 /**

@@ -4,6 +4,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { callAction } from "@/components/callAction";
 import { useRetainedForm } from "@/components/useRetainedForm";
 
 type State = { error?: string; success?: string };
@@ -21,7 +22,7 @@ export function ArchiveTriggerForm({
   statuses: { id: number; name: string }[];
   initial: number[];
 }) {
-  const [state, formAction, pending] = useActionState(action, {} as State);
+  const [state, formAction, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => action(previous, form)), {});
   const [selected, setSelected] = useState(initial);
   const formRef = useRetainedForm();
 

@@ -148,6 +148,14 @@ test("parallel changes neither lose goals nor deadlock", async () => {
   assert.ok(rows.every((row) => row.sectionId === section));
 });
 
+test("settings never overwrite a newer state", async () => {
+  const id = await service.createRoadmap(owner, plan({ name: `Stand ${suffix}`, description: "" }));
+  const loaded = plan({ name: ` Stand  ${suffix}`, description: "" });
+  await service.updateRoadmap(admin, id, { ...loaded, description: "Neu" }, loaded);
+  await assert.rejects(service.updateRoadmap(owner, id, { ...loaded, name: `Alt ${suffix}` }, loaded), /zwischenzeitlich geändert/);
+  assert.equal((await db.select().from(s.roadmaps).where(eq(s.roadmaps.id, id)))[0].description, "Neu");
+});
+
 test("duplicates start fresh, shift dates and belong to the copying person", async () => {
   const id = await service.createRoadmap(owner, plan({ name: `Vorlage ${suffix}` }));
   await service.grantRoadmapAccess(owner, id, { userId: reader.id }, "read");

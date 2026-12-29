@@ -4,6 +4,7 @@ import { PDFDocument, PDFHexString, PDFName, StandardFonts, rgb, type PDFFont, t
 import { tablesToPdf, type Table } from "@/lib/export";
 import { formatDateTime } from "@/lib/dates";
 import { pdfRgb } from "@/lib/pdf-render/document";
+import { assertPdfWithinLimits } from "@/lib/pdf-guard";
 
 // App-Tokens wie im Chromium-Weg (lib/pdf-render/document.ts).
 const ink = rgb(...pdfRgb("ink")), secondary = rgb(...pdfRgb("secondary")), muted = rgb(...pdfRgb("muted")), brand = rgb(...pdfRgb("brand")), danger = rgb(...pdfRgb("danger"));
@@ -24,6 +25,24 @@ export function wrapText(value: string, font: PDFFont, size: number, width: numb
   }
   if (line) lines.push(line); return lines.length ? lines : ["-"];
 }
+/** Fremdes PDF als einfügbare Kopie mit eingefrorenen Formularfeldern; null, wenn es beschädigt, geschützt oder zu umfangreich ist. */
+export async function openForeignPdf(bytes: Uint8Array): Promise<PDFDocument | null> {
+  try {
+    await assertPdfWithinLimits(bytes);
+    const source = await PDFDocument.load(bytes);
+    // Flatten interactive fields on the in-memory export copy, preserving their appearance.
+    const form = source.getForm();
+    if (form.getFields().length) form.flatten({ updateFieldAppearances: false });
+    if (!source.getPageCount()) return null;
+    // Manche Schäden fallen erst beim Kopieren der Seiten auf; der Report soll dann eine Hinweisseite erhalten.
+    await (await PDFDocument.create()).copyPages(source, source.getPageIndices());
+    return source;
+  } catch {
+    return null;
+  }
+}
+/** Ersatzseite für eine Datei, die sich nicht einfügen lässt: Der übrige Report bleibt vollständig. */
+export const unreadableFacts = (title: string) => ({ title: `Nicht eingefügt: ${title}`, subtitle: "Diese Datei fehlt im Report", facts: [["Hinweis", "Die Datei ist beschädigt, geschützt oder zu umfangreich und konnte nicht eingefügt werden. Bitte lade sie in Orlina einzeln herunter."]] as [string, string][] });
 type Bookmark = { title: string; page: number; level: number };
 // Gemeinsame Ausweich-Geometrie: 18 mm Rand, Titel 20 pt (Deckblatt 28 pt, Abschnittsdeckblatt 22 pt wie im Chromium-Weg).
 const W = 595.28, M = 51, R = W - M, INNER = R - M;
@@ -73,12 +92,10 @@ export class LegacyReportPdf {
   async append(bytes: Uint8Array, title: string|null, level=2) {
     this.importedBytes+=bytes.length;
     if(this.importedBytes>300*1024*1024)throw new Error("Die Unterlagen überschreiten 300 MB. Bitte einen kleineren Zeitraum auswählen.");
-    let source:PDFDocument;
-    try { source=await PDFDocument.load(bytes); } catch { throw new Error(`Die PDF-Datei „${title??"Tabelle"}“ konnte nicht gelesen werden. Bitte die Quelldatei prüfen.`); }
+    const source=title==null?await PDFDocument.load(bytes):await openForeignPdf(bytes);
+    if(!source){const notice=unreadableFacts(title!);return this.facts(notice.title,notice.subtitle,notice.facts,level);}
     if(this.doc.getPageCount()+source.getPageCount()>2500)throw new Error("Der Report überschreitet 2.500 Seiten. Bitte einen kleineren Zeitraum auswählen.");
     if(title)this.bookmark(title,level);
-    // Flatten interactive fields on the in-memory export copy, preserving their appearance.
-    const form=source.getForm(); if(form.getFields().length) { try { form.flatten({updateFieldAppearances:false}); } catch { throw new Error(`Das PDF „${title??"Unterlage"}“ enthält nicht exportierbare Formularfelder.`); } }
     for(const page of await this.doc.copyPages(source,source.getPageIndices()))this.doc.addPage(page);
   }
   async image(bytes: Uint8Array, mime: string, title: string) {

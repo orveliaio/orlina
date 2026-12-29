@@ -32,6 +32,8 @@ async function lockedWorkflow(tx: Tx, cardId: number) {
   const [board] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, identity.boardId))).for("share");
   const [card] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).for("update");
   if (!card) throw new PublicWorkflowError("Antrag nicht gefunden.");
+  // Übertrag ins Folgejahr während der Einreichung: Gates und Zielspalte stammten vom bisherigen Board.
+  if (card.boardId !== identity.boardId) throw new PublicWorkflowError("Dein Antrag wird gerade bearbeitet. Bitte lade die Seite neu und versuche es erneut.");
   const statuses = await tx.select().from(boardStatuses).where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, card.boardId))).for("share");
   const status = statuses.find((s) => s.id === card.publicStatusId);
   if (!board || !statuses.some(s => s.id === card.statusId) || board.inventoryBoardId != null) throw new PublicWorkflowError("Antrag nicht gefunden.");
@@ -108,6 +110,12 @@ export async function submitPublicWorkflow(cardId: number, purpose: "receipt" | 
     // abgeschlossen“) oder ohne Zielspalte: Quittung bestätigen, aber keinen Spaltenwechsel auslösen.
     if (card.lockedAt && gates.canReceipt && (board.receiptToStatusId == null || !inReceiptSource)) return {boardId:board.id,target:null};
     if (!gates.canReceipt || board.receiptToStatusId == null) throw new PublicWorkflowError("Quittungseinreichung ist aktuell nicht freigeschaltet.");
+    // Steht die Karte intern schon in einer noch unbestätigten Sperrspalte, bleibt sie dort: Die
+    // Quittung ist eingereicht, darf aber die laufende Entscheidung nicht zurückdrehen.
+    if (card.statusId !== card.publicStatusId) {
+      await tx.update(cards).set({ updatedAt: new Date() }).where(eq(cards.id, cardId));
+      return { boardId: board.id, target: null };
+    }
     const target = board.receiptToStatusId;
     const [row] = await tx.select({ m: max(cards.position) }).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId, board.id), eq(cards.statusId, target))));
     await tx.update(cards).set({ statusId: target, position: (row?.m ?? -1) + 1, ...(card.lockedAt ? {} : { resubmittedAt: null }), doneSince: doneSinceForStatus(effectiveDoneStatusId(board), target, card.doneSince), updatedAt: new Date() }).where(eq(cards.id, cardId));

@@ -205,13 +205,18 @@ export default function PdfEditor({
   const width = Math.round(baseWidth * zoom);
 
   useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
     const measure = () => {
-      const w = containerRef.current?.clientWidth;
-      if (w) setBaseWidth(Math.max(320, Math.min(1100, w - 24)));
+      const style = getComputedStyle(container);
+      const w = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (w > 0) setBaseWidth(Math.max(320, Math.min(1100, Math.floor(w))));
     };
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    // Nicht nur das Fenster ändert die Breite: Das Seitenpanel erscheint erst nach dem Laden.
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, []);
 
   // Formularfelder laden (nur im Editier-Modus).
@@ -685,7 +690,7 @@ export default function PdfEditor({
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* Seiten */}
-        <div ref={containerRef} className="min-h-0 flex-1 overflow-auto bg-neutral-800 p-4 sm:p-6">
+        <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-auto bg-neutral-800 p-4 [scrollbar-gutter:stable] sm:p-6">
           {loadError ? (
             <p className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-secondary">
               PDF konnte nicht geladen werden.{" "}
@@ -752,14 +757,14 @@ export default function PdfEditor({
                     ? `Signaturfeld „${sign.slotLabel}“ auf Seite ${sign.page + 1} ausgewählt.`
                     : `Bereich auf Seite ${sign.page + 1} aufgezogen.`}
                 </p>
-                <label className="label">Grund (optional)</label>
+                <label className="block"><span className="label">Grund (optional)</span>
                 <input
                   className="input mb-2"
                   value={sigReason}
                   onChange={(e) => setSigReason(e.target.value)}
                   placeholder="z. B. Freigabe"
                   maxLength={120}
-                />
+                /></label>
                 <button
                   type="button"
                   className="btn-secondary btn-sm text-red-600"
@@ -829,6 +834,7 @@ function FieldInput({
           {field.name}
         </label>
         <select
+          aria-label={field.name}
           className="input"
           value={typeof value === "string" ? value : ""}
           disabled={field.readOnly}
@@ -854,6 +860,7 @@ function FieldInput({
       </label>
       {field.multiline ? (
         <textarea
+          aria-label={field.name}
           className="input min-h-20"
           value={text}
           disabled={field.readOnly}
@@ -862,6 +869,7 @@ function FieldInput({
         />
       ) : (
         <input
+          aria-label={field.name}
           className="input"
           value={text}
           disabled={field.readOnly}
@@ -1078,6 +1086,8 @@ function PageLayer({
                   // Einzeilige PDF-Felder können keinen Umbruch speichern.
                   if (e.key === "Enter" && !tw.multiline) e.preventDefault();
                 }}
+                // Einzeilige Felder brechen auch im PDF nicht um.
+                wrap={tw.multiline ? undefined : "off"}
                 maxLength={Math.min(tw.maxLength ?? MAX_FIELD_TEXT, MAX_FIELD_TEXT)}
                 className="resize-none bg-transparent px-1 py-0 leading-none outline-none"
                 style={
@@ -1243,7 +1253,7 @@ function PageLayer({
         {/* Signatur-Bereich */}
         {sign && (
           <div
-            className="absolute z-10 flex flex-col items-center justify-center gap-0.5 overflow-hidden rounded border-2 border-brand-600 bg-brand-50/80 px-1.5 text-center text-[10px] text-brand-800"
+            className="absolute z-10 rounded border-2 border-brand-600 bg-brand-50/80 text-center text-[10px] text-brand-800"
             style={{
               left: `${sign.xRatio * 100}%`,
               top: `${sign.yRatio * 100}%`,
@@ -1253,15 +1263,17 @@ function PageLayer({
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span className="flex items-center gap-1 font-semibold">
-              <Icon icon={PenLine} size={12} className="shrink-0" />
-              <span>Signatur</span>
-            </span>
-            {sign.slotLabel && (
-              <span className="max-w-full truncate text-[9px] text-brand-700">
-                {sign.slotLabel}
+            <div className="flex h-full flex-col items-center justify-center gap-0.5 overflow-hidden px-1.5">
+              <span className="flex items-center gap-1 font-semibold">
+                <Icon icon={PenLine} size={12} className="shrink-0" />
+                <span>Signatur</span>
               </span>
-            )}
+              {sign.slotLabel && (
+                <span className="max-w-full truncate text-[9px] text-brand-700">
+                  {sign.slotLabel}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={onRemoveSign}
@@ -1382,6 +1394,7 @@ function FreeTextBox({
       </span>
       <textarea
         ref={taRef}
+        aria-label="Freitext"
         value={item.text}
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => {
@@ -1407,7 +1420,7 @@ function FreeTextBox({
           transformOrigin: "top left",
         }}
       />
-      <div className="absolute -top-6 right-0 hidden items-center gap-0.5 rounded bg-white px-0.5 text-[10px] shadow ring-1 ring-slate-200 group-focus-within:flex">
+      <div className="absolute bottom-full right-0 mb-1 hidden w-max items-center gap-0.5 whitespace-nowrap rounded bg-white px-0.5 text-[10px] shadow ring-1 ring-slate-200 group-focus-within:flex">
         <button
           type="button"
           onPointerDown={keepFocus}

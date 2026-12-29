@@ -121,7 +121,13 @@ test("application portal review: approved amounts, decision, lock gate, public v
     // Sperre: veralteter Bescheid blockiert, unsignierter Bescheid braucht Bestätigung.
     await db.update(s.cards).set({ statusId: status("Angenommen").id }).where(eq(s.cards.id, cardId));
     await assert.rejects(lockApplicationCard(admin, cardId, status("Angenommen").id), /veraltet/);
+    // Bescheid und Spalte dürfen sich nicht widersprechen: Die Sperre veröffentlicht beides endgültig.
+    await generateDecision(admin, cardId, "rejected", true);
+    await assert.rejects(lockApplicationCard(admin, cardId, status("Angenommen").id, { acknowledgeUnsigned: true }), /Antragsablehnung, die Karte steht aber in „Angenommen“/);
     await generateDecision(admin, cardId, "approved", true);
+    await db.update(s.cards).set({ statusId: status("Abgelehnt").id }).where(eq(s.cards.id, cardId));
+    await assert.rejects(lockApplicationCard(admin, cardId, status("Abgelehnt").id, { acknowledgeUnsigned: true }), /in „Abgelehnt“, der Bescheid ist aber eine Antragsannahme/);
+    await db.update(s.cards).set({ statusId: status("Angenommen").id }).where(eq(s.cards.id, cardId));
     // Vor der Sperre ist der Bescheid nicht öffentlich, genehmigte Beträge ebenso nicht.
     let view = (await portalPublicView(submitted.statusToken))!;
     assert.equal(view.decision, null);

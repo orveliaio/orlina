@@ -10,7 +10,7 @@ export default async function NewIncome({ params }: { params: Promise<{ id: stri
     const user = await requireUser();
     let access;
     try { access = await requireCashbook(user, Number((await params).id), "write"); }
-    catch { return <p className="card p-5">Sie haben nicht die nötigen Rechte, um in diesem Kassenbuch Einnahmen zu buchen.</p>; }
+    catch { return <div className="card space-y-2 p-5"><h1 className="text-base font-semibold text-primary">Kein Zugriff</h1><p className="text-sm text-secondary">Sie haben nicht die nötigen Rechte, um in diesem Kassenbuch Einnahmen zu buchen.</p></div>; }
     const { book } = access;
     return <div className="mx-auto max-w-4xl space-y-5">
         <div><BackLink href={`/intern/kassenbuch/${book.id}`}>{book.name}</BackLink><h1 className="text-2xl font-bold text-primary">Einnahme buchen</h1></div>

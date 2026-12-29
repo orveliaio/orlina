@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { CircleCheck, Upload } from "lucide-react";
 import { Icon } from "./ui/Icon";
@@ -14,6 +14,7 @@ export function FileInput({
   required,
   className,
   label = "Datei auswählen",
+  ariaLabel,
   disabled,
   onSelect,
   hideStatus,
@@ -26,6 +27,8 @@ export function FileInput({
   required?: boolean;
   className?: string;
   label?: string;
+  /** Wofür die Datei ist, wenn die Überschrift daneben nur sichtbar steht. */
+  ariaLabel?: string;
   disabled?: boolean;
   onSelect?: () => void;
   hideStatus?: boolean;
@@ -37,12 +40,23 @@ export function FileInput({
   const id = useId();
   const [fileName, setFileName] = useState("");
 
+  // Ein Zurücksetzen des Formulars leert das native Feld ohne `change`-Ereignis.
+  // Danach wird die Anzeige am tatsächlichen Inhalt ausgerichtet.
+  useEffect(() => {
+    const form = ref.current?.form;
+    if (!form) return;
+    const sync = () => queueMicrotask(() => setFileName(ref.current?.files?.[0]?.name ?? ""));
+    form.addEventListener("reset", sync);
+    return () => form.removeEventListener("reset", sync);
+  }, []);
+
   return (
     <div className={clsx("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2", className)}>
       <button
         type="button"
         disabled={disabled}
         onClick={() => ref.current?.click()}
+        aria-label={ariaLabel ? `${ariaLabel}: ${fileName ? "Andere Datei" : label}` : undefined}
         className={triggerClassName ?? "btn-secondary shrink-0"}
       >
         {!triggerClassName && <Icon icon={Upload} />}
@@ -66,6 +80,9 @@ export function FileInput({
         required={required}
         disabled={disabled}
         className="sr-only"
+        // Bedient wird die Schaltfläche davor; ein zweiter, unsichtbarer Tabstopp verwirrt nur.
+        tabIndex={-1}
+        aria-label={ariaLabel ?? label}
         onChange={(e) => {
           if (onFiles) {
             const files = Array.from(e.target.files ?? []);

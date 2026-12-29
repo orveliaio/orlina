@@ -4,11 +4,12 @@ import { isSystemOwned } from "@/lib/system-user";
 import { and, asc, eq, isNull, isNotNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { z } from "zod";
-import { db, pool, schema } from "@/lib/db";
+import { db, schema, withConnection } from "@/lib/db";
 import { cashbookArchive, cashbookArchiveJobs, cashbookActivity, cashbookEntries, cashbooks, cashbookSupplementArchives, cashbookSupplements, users, type User } from "@/lib/db/schema";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
-import { isSafeExternalUrl } from "@/lib/url-guard";
+import { isSafeExternalUrl, sameOrigin } from "@/lib/url-guard";
 import { uploadAntragArchive, testConnection } from "@/lib/nextcloud";
+import { withDeliverySlot } from "@/lib/nextcloud-delivery";
 import { sanitizeSegment } from "@/lib/attachment-organization";
 import { requireCashbook } from "./access";
 import { verifyCashbookFiles } from "./source-files";
@@ -50,6 +51,7 @@ export async function saveCashbookArchive(user: User, bookId: number, revision: 
   if(book.ownerId!==person.id&&!(person.role==="admin"&&await isSystemOwned(book,tx)))throw new Error("Nur der Eigentümer kann die Nextcloud-Archivierung verwalten.");
   const [current] = await tx.select().from(cashbookArchive).where(eq(cashbookArchive.cashbookId,bookId));
   if ((current?.revision ?? 0) !== revision) throw new Error("Die Archiv-Einstellungen wurden geändert. Bitte neu laden.");
+  if (!input.ncPassword && current?.ncPasswordEnc && !sameOrigin(input.ncUrl || null, current.ncUrl)) throw new Error("Bei einer anderen Nextcloud-Adresse bitte das App-Passwort erneut eingeben.");
   const password = input.ncPassword ? encryptSecret(input.ncPassword) : current?.ncPasswordEnc ?? null;
   if (input.enabled && (!input.ncUrl || !input.ncUsername || !password || !input.targetFolder)) throw new Error("Zum Aktivieren bitte WebDAV-URL, Benutzername, Passwort und Stammordner angeben.");
   const config = { enabled:input.enabled,ncUrl:input.ncUrl||null,ncUsername:input.ncUsername||null,ncPasswordEnc:password,targetFolder:input.targetFolder||null,revision:revision+1 };
@@ -72,8 +74,11 @@ export function cashbookArchiveFolder(bookingNumber:string, number:string) { ret
 export async function maybeArchiveCashbookEntry(entryId:number) {
  if (!Number.isSafeInteger(entryId)||entryId<1||entryId>2147483647) return;
  await syncCashbookDocuments(entryId);
- const client=await pool.connect();
- try {
+ // Nur mit offenem Auftrag und eingeschalteter Archivierung einen Übertragungsplatz belegen.
+ const [open]=await db.select({id:cashbookArchiveJobs.entryId}).from(cashbookArchiveJobs).innerJoin(cashbookArchive,eq(cashbookArchive.cashbookId,cashbookArchiveJobs.cashbookId))
+  .where(and(eq(cashbookArchiveJobs.entryId,entryId),isNull(cashbookArchiveJobs.archivedAt),eq(cashbookArchive.enabled,true)));
+ if(!open)return;
+ await withDeliverySlot(()=>withConnection(async client => {
   const lock=await client.query<{locked:boolean}>("select pg_try_advisory_lock($1,$2) as locked",[LOCK_NS,entryId]);
   if (!lock.rows[0]?.locked) return;
   try {
@@ -111,7 +116,7 @@ export async function maybeArchiveCashbookEntry(entryId:number) {
     });
    }
   } finally { await client.query("select pg_advisory_unlock($1,$2)",[LOCK_NS,entryId]); }
- } finally { client.release(); }
+ }));
 }
 export async function retryCashbookArchives() {
  const jobs=await db.select({id:cashbookArchiveJobs.entryId}).from(cashbookArchiveJobs)
@@ -130,16 +135,15 @@ export async function archiveSupplementDocuments() {
  .innerJoin(cashbookSupplements,eq(cashbookSupplements.entryId,cashbookEntries.id))
  .where(and(activeRows.cashbooks,isNull(cashbookSupplementArchives.archivedAt),isNotNull(cashbookArchiveJobs.archivedAt),eq(cashbookArchive.enabled,true)));
  for(const row of jobs){
-  const file=row.supplement.files.find(f=>f.id===row.job.fileId);if(!file||!row.entry.bookingDate||!row.config.ncUrl||!row.config.ncUsername||!row.config.ncPasswordEnc||!row.config.targetFolder)continue;
-  const client=await pool.connect();
-  try{const locked=await client.query<{locked:boolean}>("select pg_try_advisory_lock($1,$2) locked",[LOCK_NS,row.entry.id]);if(!locked.rows[0]?.locked)continue;
+  const file=row.supplement.files.find(f=>f.id===row.job.fileId),{ncUrl,ncUsername,ncPasswordEnc,targetFolder}=row.config;if(!file||!row.entry.bookingDate||!ncUrl||!ncUsername||!ncPasswordEnc||!targetFolder)continue;
+  await withDeliverySlot(()=>withConnection(async client=>{const locked=await client.query<{locked:boolean}>("select pg_try_advisory_lock($1,$2) locked",[LOCK_NS,row.entry.id]);if(!locked.rows[0]?.locked)return;
    try{
     const [fresh]=await db.select().from(cashbookSupplementArchives).where(and(eq(cashbookSupplementArchives.entryId,row.entry.id),eq(cashbookSupplementArchives.fileId,file.id)));
-    if(fresh?.archivedAt)continue;await verifyCashbookFiles([{...file,obsolete:false}]);
+    if(fresh?.archivedAt)return;await verifyCashbookFiles([{...file,obsolete:false}]);
     const target=row.main.archivePath!;const slash=target.lastIndexOf("/");
-    await uploadAntragArchive({creds:{url:row.config.ncUrl,username:row.config.ncUsername,password:decryptSecret(row.config.ncPasswordEnc)},targetFolder:slash<0?"/":target.slice(0,slash)||"/",subfolder:target.slice(slash+1),folders:[],files:[{id:1,relPath:file.path,filename:file.filename,folderId:null}]});
+    await uploadAntragArchive({creds:{url:ncUrl,username:ncUsername,password:decryptSecret(ncPasswordEnc)},targetFolder:slash<0?"/":target.slice(0,slash)||"/",subfolder:target.slice(slash+1),folders:[],files:[{id:1,relPath:file.path,filename:file.filename,folderId:null}]});
     await db.transaction(async tx=>{await tx.update(cashbookSupplementArchives).set({archivedAt:new Date()}).where(and(eq(cashbookSupplementArchives.entryId,row.entry.id),eq(cashbookSupplementArchives.fileId,file.id)));await tx.insert(cashbookActivity).values({cashbookId:row.book.id,entryId:row.entry.id,userId:row.book.ownerId,type:"nextcloud_archived",detail:{comment:`Unterlage nacharchiviert: ${file.filename}`,sha256:file.sha256}});});
    }finally{await client.query("select pg_advisory_unlock($1,$2)",[LOCK_NS,row.entry.id]);}
-  }catch(error){console.error("[cashbook-archive] Supplement delivery remains queued",error instanceof Error?error.name:"Error");}finally{client.release();}
+  })).catch(error=>console.error("[cashbook-archive] Supplement delivery remains queued",error instanceof Error?error.name:"Error"));
  }
 }

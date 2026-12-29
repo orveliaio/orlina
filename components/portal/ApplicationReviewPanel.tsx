@@ -13,7 +13,10 @@ import { ArrowLeftRight, ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Fi
 import { Callout } from "@/components/ui/Callout";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
+import { callAction } from "@/components/callAction";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Modal } from "@/components/Modal";
+import { ConfirmFooter, ConfirmLead } from "@/components/ui/ConfirmParts";
 import { Select } from "@/components/Select";
 import { BudgetTitleSelect } from "@/components/BudgetTitleSelect";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
@@ -104,20 +107,23 @@ function ApprovedInput({ cardId, item, disabled, onSaved }: { cardId: number; it
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
   const [message, setMessage] = useState("");
   const saved = useRef(item.approvedCents);
-  useEffect(() => { if (item.approvedCents !== saved.current) { saved.current = item.approvedCents; setText(centsToInput(item.approvedCents)); } }, [item.approvedCents]);
+  useEffect(() => { if (item.approvedCents !== saved.current) { saved.current = item.approvedCents; show(centsToInput(item.approvedCents)); } }, [item.approvedCents]);
+  const typed = useRef(text);
+  const show = (value: string) => { typed.current = value; setText(value); };
   const commit = async () => {
-    const cents = text.trim() === "" ? null : parseEuroToCents(text);
+    const sent = text, cents = text.trim() === "" ? null : parseEuroToCents(text);
     if (text.trim() !== "" && cents == null) { setState("error"); setMessage("Ungültiger Betrag"); return; }
     if (cents === saved.current) return;
     setState("saving");
-    const result = await setApprovedAmountAction(cardId, item.id, cents);
+    const result = await callAction(() => setApprovedAmountAction(cardId, item.id, cents));
     if ("error" in result && result.error) { setState("error"); setMessage(result.error); return; }
     saved.current = cents; setState("idle"); setMessage("");
     if ("totals" in result && result.totals) onSaved(result.totals, cents);
-    setText(centsToInput(cents));
+    // Inzwischen weitergetippt: Die neue Eingabe bleibt stehen und wird beim Verlassen gespeichert.
+    if (typed.current === sent) show(centsToInput(cents));
   };
   return <div className="w-full">
-    <input aria-label={`Genehmigter Betrag ${item.label}`} inputMode="decimal" disabled={disabled} className="input h-9 text-right tabular-nums" placeholder="offen" value={text} onChange={(event) => { setText(event.target.value); setState("idle"); }} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void commit(); } }} />
+    <input aria-label={`Genehmigter Betrag ${item.label}`} inputMode="decimal" disabled={disabled} className="input h-9 text-right tabular-nums" placeholder="offen" value={text} onChange={(event) => { show(event.target.value); setState("idle"); }} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void commit(); } }} />
     {state === "saving" && <span className="mt-0.5 block text-right text-xs text-muted">Speichert …</span>}{state === "error" && <span role="alert" className="mt-0.5 block text-right text-xs text-red-700">{message}</span>}
   </div>;
 }
@@ -161,7 +167,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
   const editable = props.canEdit && !props.locked && !props.withdrawn;
   const planEditable = plan.canPlan && !props.locked;
   const a = items.filter((item) => item.annex === "A"), b = items.filter((item) => item.annex === "B");
-  const run = (action: () => Promise<{ error?: string } | object>) => startTransition(async () => { setError(null); const result = await action(); if ("error" in result && result.error) setError(result.error as string); router.refresh(); });
+  const run = (action: () => Promise<{ error?: string } | object>) => startTransition(async () => { setError(null); const result = await callAction(action); if ("error" in result && result.error) setError(result.error as string); router.refresh(); });
   const fill = () => { const filled = items.some((item) => item.approvedCents != null && item.approvedCents !== item.requestedCents); if (filled) setConfirmFill(true); else run(() => fillApprovedAmountsAction(props.cardId, false)); };
   const decide = (decision: "approved" | "rejected") => { if (props.decision) setConfirmDecision(decision); else run(() => generateDecisionAction(props.cardId, decision, false)); };
 
@@ -247,7 +253,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
       {props.withdrawn && !props.withdrawn.inColumn && <Callout tone="danger" icon={Undo2} role="alert">{notice(<>
         <p className="font-semibold">Antrag zurückgezogen am {date(props.withdrawn.at)}</p>
         <p className="mt-0.5">{props.withdrawn.reason ? `Begründung: ${props.withdrawn.reason}` : "Ohne Begründung."}</p>
-      </>, props.canEdit && props.withdrawn.statusId != null && <button type="button" className="btn-danger btn-wrap" disabled={pending} onClick={() => run(async () => { await moveCardAction(props.cardId, props.withdrawn!.statusId!, []); return {}; })}>In Spalte „Zurückgezogen“ verschieben</button>)}</Callout>}
+      </>, props.canEdit && props.withdrawn.statusId != null && <button type="button" className="btn-danger btn-wrap" disabled={pending} onClick={() => run(() => moveCardAction(props.cardId, props.withdrawn!.statusId!, []))}>In Spalte „Zurückgezogen“ verschieben</button>)}</Callout>}
       {props.withdrawn?.inColumn && <Callout tone="neutral" icon={Undo2}>Vom Antragsteller zurückgezogen am {date(props.withdrawn.at)}{props.withdrawn.reason ? ` – ${props.withdrawn.reason}` : ""}.</Callout>}
       {props.amendment && <Callout tone="info" icon={History}>{notice(<>
         <p className="font-semibold">Neue Fassung {props.version.number} eingegangen am {date(props.amendment.at)}.</p>
@@ -280,7 +286,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-primary"><span className="min-w-0 break-words">{item.label}</span><Badge tone={item.annex === "A" ? "neutral" : "brand"}>{item.annex === "A" ? "Rechnung" : "Quittung"}</Badge></p>
             {item.productName && <p className="break-words text-xs text-muted">{item.productName}</p>}
           </div>
-          <div className="col-start-2 flex items-start justify-between gap-3 sm:contents">
+          <div className="col-start-2 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 sm:contents">
             <span className="whitespace-nowrap pt-1.5 text-sm tabular-nums text-secondary sm:text-right"><span className="text-xs text-muted sm:hidden">Beantragt </span>{formatCents(item.requestedCents)}</span>
             <div className="w-32 shrink-0 sm:w-auto">{editable ? <ApprovedInput cardId={props.cardId} item={item} disabled={pending} onSaved={(next, cents) => { setTotals(next); setItems((list) => list.map((entry) => entry.id === item.id ? { ...entry, approvedCents: cents } : entry)); }} /> : <p className="pt-1.5 text-right text-sm font-medium tabular-nums text-primary"><span className="text-xs font-normal text-muted sm:hidden">Genehmigt </span>{item.approvedCents == null ? "offen" : formatCents(item.approvedCents)}</p>}</div>
           </div>
@@ -345,7 +351,14 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </div>
 
-    <ConfirmDialog open={confirmFill} title="Beträge überschreiben?" message="Einige Positionen haben bereits einen anderen genehmigten Betrag. Sollen diese mit dem beantragten Betrag überschrieben werden? „Abbrechen“ füllt nur die leeren Felder." confirmLabel="Alle überschreiben" onClose={() => { setConfirmFill(false); run(() => fillApprovedAmountsAction(props.cardId, false)); }} onConfirm={() => { setConfirmFill(false); run(() => fillApprovedAmountsAction(props.cardId, true)); }} />
+    <Modal portal manageFocus open={confirmFill} title="Beträge überschreiben?" onClose={() => setConfirmFill(false)}>
+      <ConfirmLead><p>Einige Positionen haben bereits einen anderen genehmigten Betrag. Sollen diese mit dem beantragten Betrag überschrieben werden oder nur die leeren Felder gefüllt werden?</p></ConfirmLead>
+      <ConfirmFooter>
+        <button type="button" className="btn-secondary" onClick={() => setConfirmFill(false)}>Abbrechen</button>
+        <button type="button" className="btn-secondary" onClick={() => { setConfirmFill(false); run(() => fillApprovedAmountsAction(props.cardId, false)); }}>Nur leere füllen</button>
+        <button type="button" className="btn-danger" onClick={() => { setConfirmFill(false); run(() => fillApprovedAmountsAction(props.cardId, true)); }}>Alle überschreiben</button>
+      </ConfirmFooter>
+    </Modal>
     <ConfirmDialog open={confirmDecision != null} title="Bestehenden Bescheid ersetzen?" message={`Der bisherige Bescheid wird endgültig gelöscht${props.decision?.signed ? " (einschließlich seiner Signatur)" : ""} und durch eine ${confirmDecision === "approved" ? "Antragsannahme" : "Antragsablehnung"} ersetzt.`} confirmLabel="Ersetzen" onClose={() => setConfirmDecision(null)} onConfirm={() => { const decision = confirmDecision!; setConfirmDecision(null); run(() => generateDecisionAction(props.cardId, decision, true)); }} />
     <ConfirmDialog open={accountChange != null} title="Konto ändern" message={`Konto dieser Position wirklich von „${accountName(accountChange ? drafts[accountChange.itemId]?.accountId : null)}“ zu „${accountName(accountChange?.accountId)}“ ändern? Der Haushaltstitel wird dabei zurückgesetzt.`} confirmLabel="Konto wechseln" onClose={() => setAccountChange(null)} onConfirm={() => { if (accountChange) setDraft(accountChange.itemId, { accountId: accountChange.accountId, budgetTitle: "", davonId: null }); setAccountChange(null); }} />
     <ConfirmDialog open={removeFlat != null} title="Pauschale Einplanung entfernen" message="Diese Zeile ohne Positionsbezug entfernen? Die Änderung wird erst beim Speichern übernommen." confirmLabel="Entfernen" onClose={() => setRemoveFlat(null)} onConfirm={() => { setKeptFlat((list) => list.map((kept, i) => i === removeFlat ? false : kept)); setDirty(true); setRemoveFlat(null); }} />

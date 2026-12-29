@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
+import { assertPdfWithinLimits } from "@/lib/pdf-guard";
 
 type InstructionTemplateIdentity = {
   path: string;
@@ -25,6 +26,7 @@ export async function isUsableInstructionTemplatePdf(
   bytes: Uint8Array,
 ): Promise<boolean> {
   try {
+    await assertPdfWithinLimits(bytes);
     const pdf = await PDFDocument.load(bytes);
     return pdf.getPageCount() > 0;
   } catch {

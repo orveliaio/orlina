@@ -30,7 +30,7 @@ export function Select({
   searchable = false,
   searchPlaceholder = "Suchen…",
   ariaLabel,
-  portal = false,
+  portal = true,
 }: {
   options: SelectOption[];
   value?: string;
@@ -75,6 +75,7 @@ export function Select({
     };
   }, [open]);
 
+  const q = query.trim().toLowerCase();
   // Beim Öffnen: Suchfeld leeren und fokussieren.
   useEffect(() => {
     if (open && searchable) {
@@ -83,21 +84,32 @@ export function Select({
     }
   }, [open, searchable]);
 
-  // Hervorhebung bei Öffnen/Filtern zurücksetzen und ins Sichtfeld scrollen.
-  useEffect(() => setActive(0), [open, query]);
+  // Beim Öffnen steht die Hervorhebung auf der aktuellen Auswahl (Enter ändert dann nichts), beim Filtern auf dem ersten Treffer.
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    setActive(q ? 0 : Math.max(0, options.findIndex((o) => o.value === current)));
+    // Nur Öffnen und Filtern setzen zurück, nicht jede neue Optionsliste.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, q]);
+  // Nur die Liste selbst scrollen; `scrollIntoView` verschöbe beim Öffnen auch die Seite.
+  useEffect(() => {
+    const item = activeRef.current?.parentElement, list = item?.parentElement;
+    if (!item || !list) return;
+    const above = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (above < 0) list.scrollTop += above;
+    else if (above + item.offsetHeight > list.clientHeight) list.scrollTop += above + item.offsetHeight - list.clientHeight;
+  }, [active, open]);
 
   function choose(val: string) {
     if (!isControlled) setInternal(val);
     onChange?.(val);
+    close();
+  }
+  function close() {
     setOpen(false);
     ref.current?.querySelector("button")?.focus({ preventScroll: true });
   }
 
   const selectedLabel = options.find((o) => o.value === current)?.label;
-  const q = query.trim().toLowerCase();
   const visibleOptions =
     searchable && q
       ? options.filter((o) => o.label.toLowerCase().includes(q))
@@ -118,11 +130,14 @@ export function Select({
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
+      close();
+    } else if (e.key === "Tab") {
+      // Ohne preventDefault: Vom Auswahlfeld aus geht es normal zum nächsten Element.
+      close();
     }
   }
 
-  const menu = <div ref={menuRef} id={menuId} className={`${portal ? "" : "absolute z-popover mt-1.5 "}w-full animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-sm shadow-lg`} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); ref.current?.querySelector("button")?.focus(); } }}>
+  const menu = <div ref={menuRef} id={menuId} className={`${portal ? "" : "absolute z-popover mt-1.5 "}w-full animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-sm shadow-lg`} onKeyDown={e => { if (e.key === "Escape" || e.key === "Tab") handleKey(e); }}>
     {searchable && <div className="-mx-1.5 -mt-1.5 mb-1.5 border-b border-subtle bg-surface-hover p-2"><input ref={searchRef} autoFocus={portal} type="text" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={handleKey} placeholder={searchPlaceholder} aria-label={searchPlaceholder} className="h-8 w-full rounded-lg border border-strong bg-surface px-2.5 text-sm text-primary placeholder:text-disabled focus:border-brand-500 focus:outline-none" /></div>}
     <ul role="listbox" aria-label={ariaLabel} className="max-h-60 overflow-auto">
       {visibleOptions.length === 0 ? <li className="px-2.5 py-2 text-small text-muted">Keine Treffer</li> : visibleOptions.map((o, idx) => <li key={o.value}><button ref={idx === active ? activeRef : null} type="button" role="option" aria-selected={o.value === current} onClick={() => choose(o.value)} onMouseEnter={() => setActive(idx)} className={clsx("flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-fast", idx === active && "bg-neutral-50", o.value === current ? "bg-selected font-medium text-brand-800" : "text-primary")}><span className="min-w-0 break-words">{o.label}</span>{o.value === current && <Icon icon={Check} size={14} className="text-brand-600" />}</button></li>)}
@@ -135,6 +150,8 @@ export function Select({
         type="button"
         id={id}
         aria-label={ariaLabel}
+        // Der Name ersetzt den sichtbaren Text; die aktuelle Auswahl bleibt so trotzdem hörbar.
+        aria-describedby={ariaLabel ? `${menuId}-value` : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -162,10 +179,11 @@ export function Select({
         className={clsx(
           "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-strong bg-surface px-3 text-left text-sm text-primary shadow-xs transition-[border-color,box-shadow] duration-fast hover:border-neutral-400 focus:outline-none focus-visible:border-brand-500 focus-visible:shadow-focus",
           open && "border-brand-500 shadow-focus",
-          disabled && "cursor-not-allowed border-subtle bg-neutral-50 text-secondary hover:border-subtle",
+          // Als Variante statt über `disabled`: gilt so auch in einem gesperrten <fieldset>.
+          "disabled:cursor-not-allowed disabled:border-subtle disabled:bg-neutral-50 disabled:text-secondary disabled:hover:border-subtle",
         )}
       >
-        <span className={clsx("truncate", !selectedLabel && "text-disabled")}>
+        <span id={`${menuId}-value`} className={clsx("truncate", !selectedLabel && "text-disabled")}>
           {selectedLabel ?? placeholder}
         </span>
         <Icon icon={ChevronsUpDown} className="text-muted" />

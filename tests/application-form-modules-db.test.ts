@@ -48,6 +48,13 @@ test("application boards are admin-created with immutable attachment areas; publ
  await db.insert(s.boardCardFields).values(["applicant","submitter_email","finance_request","student_card"].map(fieldKey=>({boardId:oldBoard.id,fieldKey,visible:true})));
  const [oldLocation]=await db.insert(s.locations).values({name:`Campus ${suffix}`,enabled:true,targetBoardId:oldBoard.id,targetStatusId:oldStatus.id}).returning();
  const [newLocation]=await db.insert(s.locations).values({name:oldLocation.name,module:"finance",enabled:true,targetBoardId:appId,targetStatusId:appStatus.id}).returning();
+ // Einschalten lässt sich das Finanzmodul nur mit einem Board, das auch das Antragsportal annimmt (beide Pflichtbereiche und alle Pflichtspalten).
+ const [portalTemplate]=await db.insert(s.boardTemplates).values({name:`Portal ${suffix}`}).returning();
+ const portalColumns:Omit<typeof s.boardTemplateStatuses.$inferInsert,"templateId"|"position">[]=[{name:"Inbox"},{name:"Approved",isLockColumn:true,isReceiptTrigger:true},{name:"Rejected",isLockColumn:true,role:"rejected"},{name:"Receipts",role:"receipt_target"},{name:"Completed",role:"completed"},{name:"Expired",role:"expired"},{name:"Withdrawn",role:"withdrawn"}];
+ await db.insert(s.boardTemplateStatuses).values(portalColumns.map((column,position)=>({...column,position,templateId:portalTemplate.id})));
+ const portalBoardId=await createBoardFromTemplate(admin.id,"Portal",null,portalTemplate.id,{attachmentFields:["finance_request","student_card","receipts"]});
+ const [portalStatus]=await db.select().from(s.boardStatuses).where(and(eq(s.boardStatuses.boardId,portalBoardId),eq(s.boardStatuses.name,"Inbox")));
+ await db.insert(s.locations).values({name:`Portal ${suffix}`,module:"finance",enabled:true,targetBoardId:portalBoardId,targetStatusId:portalStatus.id});
  await assert.rejects(db.insert(s.locations).values({name:`Forbidden ${suffix}`,module:"finance",targetBoardId:normalId,targetStatusId:normalStatus.id}));
  const pdf=await PDFDocument.create();pdf.addPage();const bytes=await pdf.save(),file=()=>new File([Uint8Array.from(bytes).buffer],"test.pdf",{type:"application/pdf"});
  const raw={email:"synthetic@example.org",title:"Module submission",applicant:"Synthetic",files:{finance_request:file()}};

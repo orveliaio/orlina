@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 
 import { NextResponse } from "next/server";
+import { annotateBodyCors } from "@/lib/cors";
 import { allowRequestDetailed } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 
@@ -11,9 +12,9 @@ import { env } from "@/lib/env";
  *
  * Diese Endpunkte sind unauthentifiziert und für direkte native Android-/
  * iOS-Clients gedacht. Native Apps unterliegen keinem Browser-CORS, deshalb
- * setzen die Handler selbst KEINE CORS-Header (insbesondere nie
- * `Access-Control-Allow-Origin: *`). Eine optionale Freigabe exakter Origins
- * per `CORS_ALLOWED_ORIGINS` übernimmt zentral `middleware.ts` / `lib/cors.ts`.
+ * gibt es nie `Access-Control-Allow-Origin: *`. Eine optionale Freigabe exakter
+ * Origins per `CORS_ALLOWED_ORIGINS` übernehmen zentral `middleware.ts` und für
+ * Anfragen mit Body `withPublicApi500` (beide über `lib/cors.ts`).
  */
 
 // --- Rate-Limit-Scopes ------------------------------------------------------
@@ -203,7 +204,8 @@ export function withPublicApi500<A extends unknown[]>(
 ): (...args: A) => Promise<Response> {
   return async (...args: A): Promise<Response> => {
     try {
-      return await handler(...args);
+      const response = await handler(...args);
+      return args[0] instanceof Request ? annotateBodyCors(args[0], response) : response;
     } catch (e) {
       const name = e instanceof Error ? e.name : typeof e;
       const code = (e as { cause?: { code?: string } })?.cause?.code;
@@ -213,7 +215,8 @@ export function withPublicApi500<A extends unknown[]>(
           (code ? ` (SQLSTATE ${code})` : "") +
           (frame ? ` · ${frame}` : ""),
       );
-      return publicApiError(500, message);
+      const response = publicApiError(500, message);
+      return args[0] instanceof Request ? annotateBodyCors(args[0], response) : response;
     }
   };
 }
@@ -230,7 +233,7 @@ export function appBaseUrl(): string {
  * der Status-Link auf eine fremde Domain umbiegen).
  */
 export function publicBaseUrl(): string {
-  return (env.PUBLIC_BASE_URL ?? env.APP_BASE_URL).replace(/\/+$/, "");
+  return (env.PUBLIC_BASE_URL || env.APP_BASE_URL).replace(/\/+$/, "");
 }
 
 /** Öffentliche Links eines Antrags — identisch zu Formular und PDF-Bestätigung. */

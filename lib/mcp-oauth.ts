@@ -371,6 +371,12 @@ export async function pruneMcpCredentials() {
   await db
     .delete(mcpCodes)
     .where(lt(mcpCodes.expiresAt, new Date(Date.now() - 86400_000)));
+  // Registrierungen ohne je erteilte Freigabe: Sie sind ohne Anmeldung möglich und
+  // würden sonst die Obergrenze dauerhaft füllen.
+  await db.execute(sql`
+    DELETE FROM mcp_clients client
+    WHERE client.created_at < now() - interval '6 hours'
+      AND NOT EXISTS (SELECT 1 FROM mcp_grants WHERE client_id = client.id)`);
 }
 
 export function startMcpCredentialSweeper() {

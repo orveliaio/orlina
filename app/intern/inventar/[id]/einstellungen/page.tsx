@@ -156,7 +156,7 @@ export default async function InventoryBoardSettingsPage({
           >
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <label className="label">Nutzer freigeben</label>
-              <Select
+              <Select ariaLabel="Nutzer freigeben"
                 name="userId"
                 placeholder="Nutzer…"
                 searchable
@@ -180,7 +180,7 @@ export default async function InventoryBoardSettingsPage({
           >
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <label className="label">Gruppe freigeben</label>
-              <Select
+              <Select ariaLabel="Gruppe freigeben"
                 name="groupId"
                 placeholder="Gruppe…"
                 searchable
@@ -308,7 +308,7 @@ export default async function InventoryBoardSettingsPage({
           confirmName={board.name}
           buttonLabel="Inventar löschen"
           title={`Inventar „${board.name}" löschen`}
-          message="Das Inventar wird inkl. aller Gegenstände, Vorgänge und Dateien unwiderruflich gelöscht."
+          message="Das Inventar verschwindet mit allen Gegenständen, Leihvorgängen, Dateien und seinem Leihvorgang-Board. Auch die öffentliche Inventarliste und die Status-Links der Entleiher sind dann nicht mehr erreichbar."
         />
       </CollapsibleSection>}
       {managementPeople && <CollapsibleSection group="Zugriff" title="Verwaltungsrechte vergeben">

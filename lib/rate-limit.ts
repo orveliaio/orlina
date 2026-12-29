@@ -3,6 +3,7 @@
 
 import { clientIpHmac } from "@/lib/client-ip";
 import { deriveKey } from "@/lib/crypto";
+import { processState } from "@/lib/process-state";
 
 // Zweckgebundener HMAC-Schlüssel (nicht das rohe AUTH_SECRET) zur IP-Pseudonymisierung.
 const IP_HMAC_KEY = deriveKey("rate-limit-ip");
@@ -27,7 +28,7 @@ type Bucket = { count: number; resetAt: number };
  * `pdf-save`, `oidc-login:‹hmac›` → `oidc-login`. Die Menge der Familien stammt
  * ausschließlich aus dem Code und kann nicht wachsen.
  */
-const stores = new Map<string, Map<string, Bucket>>();
+const stores = processState("rate-limit", () => new Map<string, Map<string, Bucket>>());
 
 /**
  * Deckel je Familie. Öffentliche Flächen sehen viele verschiedene IPs und

@@ -151,22 +151,45 @@ export function presentInvoice(invoice: ParsedInvoice, summary: InvoiceSummary):
 
 // Weit über jeder echten Rechnung; ohne Grenze ließe sich der Server mit einer präparierten Datei lahmlegen.
 const MAX_VALUE = 20_000, MAX_ROWS = 500, MAX_LINES = 2_000, MAX_TEXT = 600_000;
+/** Ein Umbruch belegt im PDF eine ganze Zeile und zählt deshalb wie rund 80 Zeichen. */
+const LINE_COST = 80;
+/** Text bis zum erlaubten Umfang; mehr als eine Leerzeile am Stück entfällt. */
+function cutLines(value: string, allowed: number): { text: string; cost: number; complete: boolean } {
+  let text = "", cost = 0, breaks = 0;
+  for (let at = 0; at < value.length; at++) {
+    let char = value[at];
+    if (/[\n\r\u0085\u2028\u2029]/.test(char)) {
+      if (char === "\r" && value[at + 1] === "\n") continue;
+      if (++breaks > 2) continue;
+      char = "\n";
+    } else if (char !== " " && char !== "\t") breaks = 0;
+    cost += char === "\n" ? LINE_COST : 1;
+    if (cost > allowed) return { text: cutText(text, text.length), cost: allowed, complete: false };
+    text += char;
+  }
+  return { text, cost, complete: true };
+}
 /** Begrenzt den Umfang der lesbaren Fassung und sagt es, wenn etwas fehlt. */
 export function limitView(view: InvoiceView): InvoiceView {
   let left = MAX_TEXT, shortened = false;
   const cut = <T>(value: T): T => {
     if (Array.isArray(value)) {
       const kept: unknown[] = [];
-      for (const entry of value) { if (kept.length >= MAX_ROWS || left <= 0) { shortened = true; break; } kept.push(cut(entry)); }
+      for (const entry of value) {
+        if (kept.length >= MAX_ROWS || left <= 0) { shortened = true; break; }
+        // Einzelne Angaben einer Position stehen auch dann in einer eigenen Zeile, wenn sie kurz sind.
+        if (typeof entry === "string") left -= Math.max(0, LINE_COST - entry.length);
+        kept.push(cut(entry));
+      }
       return kept as T;
     }
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, key === "base64" ? entry : cut(entry)])) as T;
     if (typeof value !== "string") return value;
-    const allowed = Math.max(0, Math.min(MAX_VALUE, left));
-    left -= Math.min(value.length, allowed);
-    if (value.length <= allowed) return value;
+    const limited = cutLines(value, Math.max(0, Math.min(MAX_VALUE, left)));
+    left -= limited.cost;
+    if (limited.complete) return limited.text as T;
     shortened = true;
-    return `${cutText(value, allowed)} …` as T;
+    return `${limited.text} …` as T;
   };
   // Eckdaten zuerst, damit umfangreiche Positionen oder Zusatzangaben sie nie verdrängen.
   const { lines, extras, notes, files, ...facts } = view;

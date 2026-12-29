@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 
 test("application-board upgrade preserves complete existing cards, accounting positions and settings", { skip: !process.env.TEST_APPLICATION_BOARD_MIGRATION_DATABASE_URL }, async () => {
   const url = process.env.TEST_APPLICATION_BOARD_MIGRATION_DATABASE_URL!;
@@ -34,7 +35,7 @@ test("application-board upgrade preserves complete existing cards, accounting po
     const before = new Map<string, unknown>();
     for (const table of tables) before.set(table, (await pool.query(`select * from ${table} t order by to_jsonb(t)::text`)).rows);
     const originalBoard = (await pool.query("select * from boards where id=$1", [board])).rows[0];
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+    await migrateThrough(pool, 94);
     for (const table of tables) {
       const rows=(await pool.query(`select * from ${table} t order by to_jsonb(t)::text`)).rows;
       for(const row of rows) {if(table==="cards"){assert.equal(row.public_status_id,row.status_id);delete row.locked_at;delete row.locked_by;delete row.public_status_id;}if(table==="board_statuses")delete row.is_lock_column;}
@@ -46,8 +47,9 @@ test("application-board upgrade preserves complete existing cards, accounting po
     delete upgradedBoard.completed_status_id;
     assert.deepEqual(upgradedBoard, originalBoard);
     assert.deepEqual((await pool.query("select * from card_budget_plans")).rows, []);
-    await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+    await migrateThrough(pool, 94);
     const repeated=(await pool.query("select * from cards order by id")).rows.map(({locked_at,locked_by,public_status_id,...original})=>original);
     assert.deepEqual(repeated, before.get("cards"), "repeated migration preserves data");
+    await migrateToLatest(pool);
   } finally { await pool.end(); await rm(temporary, { recursive: true, force: true }); }
 });

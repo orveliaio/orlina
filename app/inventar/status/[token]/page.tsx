@@ -8,6 +8,7 @@ import {
   getConfirmedQuantity,
   getLoanByToken,
   getLoanCardProgress,
+  isLoanContractOpen,
   PENDING_LOAN_STATUSES,
 } from "@/lib/inventory-loans";
 import { getInventoryItemById } from "@/lib/inventory-items";
@@ -282,6 +283,7 @@ export default async function InventoryRequestStatusPage({
         <PublicContractSection
           token={token}
           status={loan.status}
+          canSubmit={await isLoanContractOpen(loan)}
           provided={provided}
           signed={signed}
         />

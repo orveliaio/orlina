@@ -8,7 +8,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, eq, isNotNull, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { db, pool, schema } from "@/lib/db";
+import { db, schema, withConnection } from "@/lib/db";
 import {
   nextcloudArchiveJobs,
   cardActivity,
@@ -22,6 +22,7 @@ import {
 } from "@/lib/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 import { uploadAntragArchive } from "@/lib/nextcloud";
+import { waitForDelivery, withDeliverySlot } from "@/lib/nextcloud-delivery";
 import { loadBudgetPositions } from "@/lib/card-budget-db";
 import { budgetTitles } from "@/lib/card-budget";
 import { isBoardTriggerAvailable } from "@/lib/board-trigger-policy";
@@ -94,10 +95,14 @@ export async function maybeArchive(cardId: number): Promise<void> {
   // Save before trying the nonblocking delivery lock. A skipped call must leave
   // work behind; card/status database triggers already cover the commit gap.
   await db.execute(sql`select queue_nextcloud_archive(${cardId})`);
+  // Ohne offenen Auftrag keinen Übertragungsplatz belegen: Sonst wartete jeder Kartenumzug
+  // auf jedem Board, solange andere Übertragungen an einer langsamen Nextcloud hängen.
+  const open = await db.execute(sql`select 1 from cards c where c.id = ${cardId}
+    and (c.archive_pending or exists (select 1 from nextcloud_archive_jobs j where j.card_id = c.id))`);
+  if (!open.rows.length) return;
   // Lock auf einer fest ausgecheckten Verbindung halten (session-scoped), damit
   // Erwerb und Freigabe garantiert auf demselben pg-Client laufen.
-  const client = await pool.connect();
-  try {
+  await withDeliverySlot(() => withConnection(async (client) => {
     const res = await client.query<{ locked: boolean }>(
       "SELECT pg_try_advisory_lock($1, $2) AS locked",
       [ARCHIVE_LOCK_NS, cardId],
@@ -111,9 +116,17 @@ export async function maybeArchive(cardId: number): Promise<void> {
         cardId,
       ]);
     }
-  } finally {
-    client.release();
-  }
+  }));
+}
+
+/**
+ * Beschleunigt die Archivierung nach einem gespeicherten Statuswechsel. Der Wechsel
+ * selbst ist da schon festgeschrieben: Eine langsame oder nicht erreichbare Nextcloud
+ * darf ihn weder aufhalten noch als Fehler melden. Offene Aufträge holt der Worker nach.
+ */
+export async function archiveAfterCommit(cardId: number): Promise<void> {
+  await waitForDelivery(maybeArchive(cardId).catch((error) =>
+    console.error(`[archive] Karte #${cardId}: Auftrag bleibt offen`, error instanceof Error ? error.name : "Error")));
 }
 
 /** Cancel only after a fresh check under the card lock. A concurrent move
@@ -270,16 +283,23 @@ export async function retryPendingArchives(): Promise<number> {
 
 // --- Retry-Scheduler (eine Instanz je Prozess) -----------------------------
 const g = globalThis as unknown as { __archiveRetryStarted?: boolean };
+let retryRunning = false;
 
 /** Starts the durable archive worker after startup, then every ten minutes. */
 export function startArchiveRetryScheduler(): void {
   if (g.__archiveRetryStarted) return;
   g.__archiveRetryStarted = true;
-  const tick = () => {
-    retryCashbookDocuments().then(()=>retryCashbookArchives()).catch(error=>console.error("[cashbook-archive] Worker failed",error instanceof Error?error.name:"Error"));
-    retryPendingArchives().catch((e) =>
-      console.error("[archive-retry] Lauf fehlgeschlagen:", e),
-    );
+  const tick = async () => {
+    // Bei einer langsamen Gegenstelle kann ein Lauf länger als das Intervall dauern.
+    if (retryRunning) return;
+    retryRunning = true;
+    await Promise.all([
+      retryCashbookDocuments().then(()=>retryCashbookArchives()).catch(error=>console.error("[cashbook-archive] Worker failed",error instanceof Error?error.name:"Error")),
+      retryPendingArchives().catch((e) =>
+        console.error("[archive-retry] Lauf fehlgeschlagen:", e),
+      ),
+    ]);
+    retryRunning = false;
   };
   // Kurz nach Start einmal laufen (offene Fälle nach Neustart), dann alle 10 min.
   setTimeout(tick, 30 * 1000);

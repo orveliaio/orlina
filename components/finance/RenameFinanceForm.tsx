@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { renameFinanceBoardAction, type State } from "@/app/finanzen/actions";
 
 export function RenameFinanceForm({
@@ -15,24 +15,24 @@ export function RenameFinanceForm({
   name: string;
   description: string | null;
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     renameFinanceBoardAction.bind(null, id),
     {} as State,
   );
   return (
-    <form action={action} noValidate className="space-y-3">
+    <form ref={formRef} action={action} noValidate className="space-y-3">
       <div>
-        <label className="label">Name</label>
-        <input name="name" defaultValue={name} className="input" required />
+        <label className="block"><span className="label">Name</span>
+        <input name="name" defaultValue={name} className="input" required /></label>
       </div>
       <div>
-        <label className="label">Beschreibung</label>
+        <label className="block"><span className="label">Beschreibung</span>
         <textarea
           name="description"
           defaultValue={description ?? ""}
           className="input"
           rows={2}
-        />
+        /></label>
       </div>
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className="btn-primary">

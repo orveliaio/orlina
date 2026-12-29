@@ -28,6 +28,9 @@
 /** Zero-Width-Zeichen, die optisch leer sind, aber `trim()` überleben. */
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 
+/** In XML unzulässig (U+FFFE/U+FFFF, halbe Surrogatpaare): Excel und Word melden sonst eine beschädigte Datei. */
+const NOT_XML = /[\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 /**
  * Einzeiliger Text (Titel, Namen): Alle Whitespace-Folgen — auch Umbrüche und
  * Tabulatoren — werden zu einem einfachen Leerzeichen zusammengezogen, danach
@@ -39,6 +42,7 @@ export function sanitizeSingleLine(raw: unknown): string {
   return (
     raw
       .replace(ZERO_WIDTH, "")
+      .replace(NOT_XML, "")
       // C0 ohne TAB/LF/CR — die drei erledigt die \s-Zusammenfassung darunter.
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
       .replace(/\s+/g, " ")
@@ -61,8 +65,23 @@ export function sanitizeMultiLine(raw: unknown): string {
       .replace(/\r\n?/g, "\n")
       .replace(/\t/g, " ")
       .replace(ZERO_WIDTH, "")
+      .replace(NOT_XML, "")
       // C0 ohne LF — TAB und CR sind oben bereits ersetzt.
       .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "")
       .trim()
   );
+}
+
+/**
+ * Begrenzt die Umbrüche öffentlicher Freitexte für erzeugte PDFs: Jeder Umbruch belegt dort eine
+ * ganze Zeile, wenige Kilobyte ergäben sonst hunderte Seiten. Mehr als eine Leerzeile am Stück
+ * entfällt; ab `max` Umbrüchen läuft der Text als Fließtext weiter. Es geht kein Text verloren.
+ */
+export function limitLineBreaks(text: string, max: number): string {
+  let breaks = -1; // vor der ersten Zeile steht kein Umbruch
+  return text
+    .split(/\r\n|[\n\r\u0085\u2028\u2029]/)
+    .filter((line, index, lines) => line.trim() || (index > 0 && lines[index - 1].trim()))
+    .reduce((result, line) => result + (++breaks <= max ? "\n" : " ") + line, "")
+    .slice(1);
 }

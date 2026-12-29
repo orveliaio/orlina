@@ -4,7 +4,7 @@
 
 // Statusseite eines Portal-Antrags: eingereichte Angaben, Fassungen, Bescheid und die
 // Aktionen Änderung einreichen / Zurückziehen / Neu stellen (docs/ANTRAGSPORTAL_PLAN.md).
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { FileCheck2, FileX2, History, ReceiptText, Undo2 } from "lucide-react";
 import { Callout } from "@/components/ui/Callout";
 import { RECEIPT_TITLE_NOTICE } from "@/lib/application-portal/item-plan";
@@ -13,6 +13,8 @@ import { Modal } from "@/components/Modal";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
 import { formatCents } from "@/lib/money";
+import { callAction } from "@/components/callAction";
+import { useFormAction } from "@/components/useFormAction";
 import { startAmendmentAction, startReplacementAction, withdrawAction } from "@/app/antrag/actions";
 
 type View = {
@@ -35,8 +37,8 @@ export function PortalStatusSection({ token, view }: { token: string; view: View
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const [withdrawState, withdrawFormAction, withdrawing] = useActionState(withdrawAction.bind(null, token), {} as { error?: string });
-  const run = (action: () => Promise<{ error?: string }>) => startTransition(async () => { setError(null); const result = await action(); if (result?.error) setError(result.error); });
+  const [withdrawState, withdrawFormAction, withdrawing, withdrawFormRef] = useFormAction(withdrawAction.bind(null, token), {} as { error?: string });
+  const run = (action: () => Promise<{ error?: string }>) => startTransition(async () => { setError(null); const result = await callAction(action); if (result?.error) setError(result.error); });
   const showApproved = view.locked && view.decision?.kind === "approved";
   const withTitles = view.items.some((item) => item.budgetTitle);
   const span = withTitles ? 3 : 2;
@@ -69,7 +71,7 @@ export function PortalStatusSection({ token, view }: { token: string; view: View
       {view.items.some((item) => item.annex === "B") && <Callout tone="warning" icon={ReceiptText} title="Wichtig für deine Quittungen">{RECEIPT_TITLE_NOTICE}{withTitles ? " Achte beim Einkauf auf die Haushaltstitel bei den Kostenpositionen und lass dir für jeden Titel eine eigene Quittung geben." : " Das Gremium plant die Haushaltstitel je Position ein; sie erscheinen dann in der Tabelle."}</Callout>}
       {view.payee && <dl className="grid gap-2 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3"><div><dt className="text-xs text-muted">Kontoinhaber</dt><dd>{view.payee.holder}</dd></div><div><dt className="text-xs text-muted">IBAN</dt><dd className="font-mono">{view.payee.iban}</dd></div><div><dt className="text-xs text-muted">Bank</dt><dd>{view.payee.bank}</dd></div></dl>}
       <div className="space-y-1 border-t border-subtle pt-3 text-sm"><p className="text-xs font-medium text-muted">Antrags-PDF</p>
-        {view.pdfPending && <p className="text-muted">Das Antrags-PDF wird gerade erstellt. Lade die Seite gleich neu.</p>}
+        {view.pdfPending && <p className="text-muted">Das Antrags-PDF wird gerade erstellt und erscheint gleich hier. Falls nicht, lade die Seite neu.</p>}
         <ul className="space-y-1">{view.versions.filter((entry) => entry.pdf).map((entry) => <li key={entry.version} className="flex flex-wrap items-center gap-2">{!entry.current && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs">veraltet</span>}<AttachmentLink id={entry.pdf!.id} filename={entry.pdf!.filename} mime="application/pdf" src={`/api/status/${token}/attachment/${entry.pdf!.id}`} className="text-brand-600 hover:underline" /><span className="text-xs text-muted">Fassung {entry.version}</span></li>)}</ul>
       </div>
     </div>
@@ -83,13 +85,13 @@ export function PortalStatusSection({ token, view }: { token: string; view: View
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </div>}
 
-    <Modal portal manageFocus open={withdrawOpen} title="Antrag zurückziehen" onClose={() => setWithdrawOpen(false)}>
-      <form action={withdrawFormAction} className="space-y-4">
+    <Modal portal manageFocus open={withdrawOpen} busy={withdrawing} title="Antrag zurückziehen" onClose={() => setWithdrawOpen(false)}>
+      <form ref={withdrawFormRef} action={withdrawFormAction} className="space-y-4">
         <p className="text-sm">Dein Antrag wird verbindlich zurückgezogen. Das lässt sich nicht rückgängig machen; danach kannst du nur einen neuen Antrag stellen.</p>
         <label className="block text-sm">Begründung (freiwillig)<textarea name="reason" className="input mt-1 min-h-20" maxLength={1000} /></label>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="accepted" className="mt-0.5 h-4 w-4 accent-brand-600" required />Ich ziehe meinen Antrag verbindlich zurück.</label>
         {withdrawState.error && <p role="alert" className="text-sm text-red-700">{withdrawState.error}</p>}
-        <ConfirmFooter><button type="button" className="btn-secondary" onClick={() => setWithdrawOpen(false)}>Abbrechen</button><button className="btn-danger" disabled={withdrawing}>{withdrawing ? "Wird zurückgezogen …" : "Verbindlich zurückziehen"}</button></ConfirmFooter>
+        <ConfirmFooter><button type="button" className="btn-secondary" disabled={withdrawing} onClick={() => setWithdrawOpen(false)}>Abbrechen</button><button className="btn-danger" disabled={withdrawing}>{withdrawing ? "Wird zurückgezogen …" : "Verbindlich zurückziehen"}</button></ConfirmFooter>
       </form>
     </Modal>
   </div>;

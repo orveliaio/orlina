@@ -15,7 +15,7 @@ export const financeMotionFields = [
  {key:"actual_amount",label:"Tatsächliche Ausgaben",field:"actual_amount",example:"950,00 €"},
  {key:"decision_ref",label:"Beschlussreferenz",field:"decision_ref",example:"Beschluss 12/2026"},
  {key:"deadline",label:"Frist",field:"deadline",example:"11.11.2026"},
- {key:"meeting",label:"Geplant für Sitzung",field:"meeting",example:"11.11.2026"},
+ {key:"meeting",label:"Sitzung",field:"meeting",example:"11.11.2026"},
  {key:"instruction_date",label:"Anweisungsdatum",field:"instruction_date",example:"12.11.2026"},
  {key:"transfer_date",label:"Überweisungsdatum",field:"transfer_date",example:"13.11.2026"},
  {key:"notes",label:"Interne Notizen",field:"notes",example:"Beispielnotiz"},

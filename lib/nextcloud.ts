@@ -66,6 +66,10 @@ function guardedLookup(hostname: string, options: any, cb: any): void {
 const guardedHttpAgent = new HttpAgent({ lookup: guardedLookup } as any);
 const guardedHttpsAgent = new HttpsAgent({ lookup: guardedLookup } as any);
 
+/** Höchstdauer einer einzelnen Nextcloud-Anfrage; Uploads bis 25 MB bekommen mehr Zeit. */
+const NEXTCLOUD_TIMEOUT_MS = 30_000;
+const NEXTCLOUD_UPLOAD_TIMEOUT_MS = 120_000;
+
 /**
  * Redirect-Schutz: Der DNS-`lookup`-Guard oben greift NUR bei Hostnamen — bei
  * IP-Literalen (z.B. http://127.0.0.1/) ruft Node keinen DNS-Lookup auf, der
@@ -83,7 +87,11 @@ function installRedirectGuard(): void {
     if (typeof url !== "string" || !isSafeExternalUrl(url)) {
       return Promise.reject(new Error("SSRF-Schutz: Ziel-URL nicht erlaubt."));
     }
-    return nodeFetch(url, { ...opts, redirect: "error" });
+    // Ohne Frist hinge ein Upload an einem nicht antwortenden Server unbegrenzt fest
+    // und hielte Datenbankverbindung und Sperre der Karte.
+    const deadline = AbortSignal.timeout(opts?.method === "PUT" ? NEXTCLOUD_UPLOAD_TIMEOUT_MS : NEXTCLOUD_TIMEOUT_MS);
+    const signal = opts?.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
+    return nodeFetch(url, { ...opts, redirect: "error", signal });
   }) as any);
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

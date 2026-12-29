@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { FolderPlus, Milestone, Plus } from "lucide-react";
 import { Select } from "@/components/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -22,7 +22,8 @@ export function RoadmapView({ roadmap, userId, sections, goals, members, activit
   const storageKey = `orlina:roadmap-view:${userId}:${roadmap.id}`;
   const [view, setView] = useState<View>("list"), [filter, setFilter] = useState("all"), [dialog, setDialog] = useState<"goal" | "section" | null>(null);
   // Gespeichert werden nur Liste und Zeitstrahl; der Verlauf ist ein kurzer Blick.
-  useEffect(() => { try { if (localStorage.getItem(storageKey) === "timeline") setView("timeline"); } catch { /* Speicher gesperrt */ } }, [storageKey]);
+  // Vor dem ersten Zeichnen, damit beim Wechsel zum Vorhaben nichts umspringt.
+  useLayoutEffect(() => { try { if (localStorage.getItem(storageKey) === "timeline") setView("timeline"); } catch { /* Speicher gesperrt */ } }, [storageKey]);
   function choose(next: View) {
     setView(next);
     if (next !== "history") try { localStorage.setItem(storageKey, next); } catch { /* Speicher gesperrt */ }

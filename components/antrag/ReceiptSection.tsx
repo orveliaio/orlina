@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { callAction } from "@/components/callAction";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
+import { useFormAction } from "@/components/useFormAction";
 import { deleteAttachmentAction } from "@/app/intern/card/[id]/actions";
 import { FileInput } from "@/components/FileInput";
 import { UPLOAD_ROW } from "@/components/ui/action-row";
@@ -28,7 +30,7 @@ function ReceiptItems({ cardId, receipt, options, canAssign }: { cardId: number;
   const assigned = options.filter((item) => saved.includes(item.id));
   const save = () => startTransition(async () => {
     setError(null);
-    const result = await setReceiptItemsAction(cardId, receipt.id, draft);
+    const result = await callAction(() => setReceiptItemsAction(cardId, receipt.id, draft));
     if (result.error) { setError(result.error); return; }
     setEditing(false);
     router.refresh();
@@ -62,7 +64,7 @@ export function ReceiptSection({ cardId, canUpload, canEdit = false, canAssign =
   itemOptions?: ItemOption[];
   items: Receipt[];
 }) {
-  const [state, action, pending] = useActionState(uploadReceiptAction.bind(null, cardId), {} as { error?: string; success?: string });
+  const [state, action, pending, formRef] = useFormAction(uploadReceiptAction.bind(null, cardId), {} as { error?: string; success?: string });
   return <section className="card space-y-4 p-5">
     <h2 className="text-lg font-semibold">Quittungen</h2>
     {items.map((a) => <div key={a.id} className="rounded-lg border border-subtle p-3">
@@ -72,7 +74,7 @@ export function ReceiptSection({ cardId, canUpload, canEdit = false, canAssign =
       {canEdit && <div className="mt-2"><DeleteConfirm action={deleteAttachmentAction.bind(null, cardId, a.id)} requireWord={false} buttonLabel="Quittung entfernen" title="Quittung entfernen" message="Diese Quittung für 30 Tage in den Papierkorb des Boards verschieben? Du kannst sie dort wiederherstellen." /></div>}
     </div>)}
     {!items.length && <p className="text-sm text-muted">Noch keine Quittungen vorhanden.</p>}
-    {canUpload && <form noValidate action={action} className={UPLOAD_ROW}><FileInput name="file" accept={RECEIPT_ACCEPT} required /><button disabled={pending} className="btn-secondary shrink-0">{pending ? "Wird hochgeladen …" : "Neue Quittung hinzufügen"}</button></form>}
+    {canUpload && <form ref={formRef} noValidate action={action} className={UPLOAD_ROW}><FileInput name="file" accept={RECEIPT_ACCEPT} required /><button disabled={pending} className="btn-secondary shrink-0">{pending ? "Wird hochgeladen …" : "Neue Quittung hinzufügen"}</button></form>}
     {canUpload && <p className="text-xs text-muted">PDF oder E-Rechnung (XML). Aus einer XML-Rechnung erzeugt Orlina eine lesbare PDF-Fassung; das Original bleibt gespeichert.</p>}
     {state.error && <p role="alert" className="text-sm text-red-700">{state.error}</p>}
     {state.success && <p role="status" className="text-sm text-success-700">{state.success}</p>}

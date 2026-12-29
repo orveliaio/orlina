@@ -11,7 +11,7 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   applicationItems, applicationReplacements, applicationVersions, attachments, cardActivity, cards, decisionHashes, sealCertificates,
-  type Board, type Card, type User,
+  boards, boardStatuses, type Board, type Card, type User,
 } from "@/lib/db/schema";
 import { canAccessBoard, canEditBoard, getBoardById } from "@/lib/authz";
 import { absPath, deleteStoredFile, saveAntragBuffer } from "@/lib/attachments";
@@ -212,15 +212,33 @@ export async function generateDecision(user: User, cardId: number, decision: "ap
 
 export type LockGate = { blocking: string[]; unsigned: boolean };
 
-/** Voraussetzungen der Kartensperre für Portal-Anträge (aktueller Bescheid, fertiges PDF). */
-export async function portalLockGate(card: Pick<Card, "id" | "applicationDecision" | "decisionDataHash" | "applicantNote">, reader: Reader = db): Promise<LockGate | null> {
+/**
+ * Widerspruch zwischen Bescheid und Spalte: Die Sperre veröffentlicht beides, und danach lässt sich der Bescheid
+ * nicht mehr ersetzen. Verfallene Anträge dürfen jeden Bescheid tragen.
+ */
+async function decisionMismatch(card: Pick<Card, "boardId" | "statusId" | "applicationDecision">, reader: Reader): Promise<string | null> {
+  const [row] = await reader.select({ name: boardStatuses.name, rejectedId: boards.rejectedStatusId, expiredId: boards.expiredStatusId })
+    .from(boardStatuses).innerJoin(boards, eq(boards.id, boardStatuses.boardId)).where(and(eq(boardStatuses.id, card.statusId), eq(boards.id, card.boardId)));
+  if (!row?.rejectedId || card.statusId === row.expiredId) return null;
+  if (card.statusId === row.rejectedId) return card.applicationDecision === "rejected" ? null : `Die Karte steht in „${row.name}“, der Bescheid ist aber eine Antragsannahme. Bitte den Bescheid ersetzen oder die Karte verschieben.`;
+  return card.applicationDecision === "rejected" ? `Der Bescheid ist eine Antragsablehnung, die Karte steht aber in „${row.name}“. Bitte den Bescheid ersetzen oder die Karte verschieben.` : null;
+}
+
+/** Voraussetzungen der Kartensperre für Portal-Anträge (aktueller, zur Spalte passender Bescheid, fertiges PDF). */
+export async function portalLockGate(card: Pick<Card, "id" | "boardId" | "statusId" | "applicationDecision" | "decisionDataHash" | "applicantNote" | "withdrawnAt">, reader: Reader = db): Promise<LockGate | null> {
   const version = await currentVersion(card.id, reader);
   if (!version) return null;
   const blocking: string[] = [];
+  if (card.withdrawnAt) blocking.push("Der Antrag wurde zurückgezogen und kann nicht mehr gesperrt werden. Bitte in die Spalte „Zurückgezogen“ verschieben.");
   if (version.pdfState !== "ready") blocking.push("Das Antrags-PDF wird noch erzeugt. Bitte kurz warten.");
   const decision = await decisionAttachment(card.id, reader);
   if (!decision) blocking.push("Bitte zuerst den Antragsbescheid erzeugen (Antrag annehmen oder ablehnen).");
-  else if (await decisionStale(card, reader)) blocking.push("Der Antragsbescheid ist veraltet. Bitte neu erzeugen.");
+  // Ohne festgehaltene Entscheidung stammt die Datei nicht aus „Antrag annehmen/ablehnen".
+  else if (!card.applicationDecision || !card.decisionDataHash || await decisionStale(card, reader)) blocking.push("Der Antragsbescheid ist veraltet. Bitte neu erzeugen.");
+  else {
+    const mismatch = await decisionMismatch(card, reader);
+    if (mismatch) blocking.push(mismatch);
+  }
   return { blocking, unsigned: !!decision && !(await pdfSigned(decision.path)) };
 }
 

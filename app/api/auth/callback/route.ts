@@ -28,7 +28,8 @@ export async function GET(req: NextRequest) {
 
   const code = sp.get("code");
   const state = sp.get("state");
-  if (!oauth || !code || !state || state !== oauth.state) {
+  const expired = !!oauth?.startedAt && Date.now() - oauth.startedAt > 10 * 60_000;
+  if (!oauth || expired || !code || !state || state !== oauth.state) {
     return fail("state");
   }
 

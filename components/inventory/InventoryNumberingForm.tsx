@@ -4,6 +4,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { callAction } from "@/components/callAction";
 import {
   updateInventoryNumberingAction,
   type LoanBoardState,
@@ -49,14 +50,23 @@ export function InventoryNumberingForm({
     next: number;
   };
 }) {
-  const [c, setC] = useState<FormCfg>({
-    enabled: config.enabled,
-    prefix: config.prefix,
-    year: config.year,
-    separator: config.separator,
-    padding: String(config.padding),
-    next: String(config.next),
-  });
+  const now: FormCfg = { enabled: config.enabled, prefix: config.prefix, year: config.year, separator: config.separator, padding: String(config.padding), next: String(config.next) };
+  const incoming = JSON.stringify(now);
+  const [c, setC] = useState<FormCfg>(now);
+  const [saved, setSaved] = useState(incoming);
+  const [seen, setSeen] = useState(incoming);
+  const dirty = JSON.stringify(c) !== saved;
+  // Wie bei den Antragsnummern: Der Zähler läuft mit jedem neuen Gegenstand weiter; was hier
+  // nicht selbst geändert wurde, folgt dem neuen Stand. Sonst setzte das Speichern ihn zurück.
+  if (incoming !== seen) {
+    const before = JSON.parse(saved) as FormCfg;
+    setSeen(incoming);
+    setSaved(incoming);
+    setC((current) => Object.fromEntries(Object.entries(now).map(([key, value]) => {
+      const own = current[key as keyof FormCfg];
+      return [key, own === before[key as keyof FormCfg] ? value : own];
+    })) as FormCfg);
+  }
   const set = (patch: Partial<FormCfg>) => setC((p) => ({ ...p, ...patch }));
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<LoanBoardState>({});
@@ -69,16 +79,19 @@ export function InventoryNumberingForm({
     fd.set("year", c.year);
     fd.set("separator", c.separator);
     fd.set("padding", c.padding);
-    fd.set("next", c.next);
+    // Nur ein selbst geänderter Zähler wird geschrieben; sonst läuft der aktuelle Stand auf dem Server weiter.
+    if (c.next !== (JSON.parse(saved) as FormCfg).next) fd.set("next", c.next);
     startTransition(async () => {
       setMsg({});
-      const res = await updateInventoryNumberingAction({} as LoanBoardState, fd);
+      const res = await callAction(() => updateInventoryNumberingAction({} as LoanBoardState, fd));
       setMsg(res);
+      // Ist der neue Stand schon eingetroffen, gilt er.
+      if (!res.error) setSaved((current) => (current === saved ? JSON.stringify(c) : current));
     });
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-live-refresh-managed data-live-refresh-dirty={dirty || pending}>
       <p className="text-sm text-slate-500">
         Automatisch vergebene Nummer beim Anlegen eines Gegenstands. Format:
         Präfix {c.separator || "_"} Jahr {c.separator || "_"} Ziffer (leere Teile
@@ -97,51 +110,51 @@ export function InventoryNumberingForm({
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div>
-          <label className="label">Präfix</label>
+          <label className="block"><span className="label">Präfix</span>
           <input
             value={c.prefix}
             onChange={(e) => set({ prefix: e.target.value })}
             className="input"
             placeholder="INV"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Jahr</label>
+          <label className="block"><span className="label">Jahr</span>
           <input
             value={c.year}
             onChange={(e) => set({ year: e.target.value })}
             className="input"
             placeholder="2026"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Trennzeichen</label>
+          <label className="block"><span className="label">Trennzeichen</span>
           <input
             value={c.separator}
             onChange={(e) => set({ separator: e.target.value })}
             className="input"
             placeholder="_"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Stellen (Auffüllen)</label>
+          <label className="block"><span className="label">Stellen (Auffüllen)</span>
           <input
             value={c.padding}
             onChange={(e) => set({ padding: e.target.value.replace(/[^0-9]/g, "") })}
             inputMode="numeric"
             className="input"
             placeholder="0"
-          />
+          /></label>
         </div>
         <div>
-          <label className="label">Nächste Nummer</label>
+          <label className="block"><span className="label">Nächste Nummer</span>
           <input
             value={c.next}
             onChange={(e) => set({ next: e.target.value.replace(/[^0-9]/g, "") })}
             inputMode="numeric"
             className="input"
             placeholder="1"
-          />
+          /></label>
         </div>
       </div>
 

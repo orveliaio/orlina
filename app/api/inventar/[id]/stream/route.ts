@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { clientIp } from "@/lib/client-ip";
 import { getPublicInventoryBoardById } from "@/lib/inventory-public";
 import { inventoryChangeSSE } from "@/lib/sse";
 
+export { HEAD } from "@/lib/sse";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -17,5 +19,5 @@ export async function GET(
   const board = await getPublicInventoryBoardById(boardId);
   if (!board) return new Response("Not found", { status: 404 });
 
-  return inventoryChangeSSE(request.signal, (c) => c.boardId === boardId);
+  return inventoryChangeSSE(request.signal, (c) => c.boardId === boardId, undefined, await clientIp());
 }

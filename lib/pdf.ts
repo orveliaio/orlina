@@ -4,6 +4,7 @@ import { receiptCopy } from "@/lib/receipt-copy";
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, PDFString } from "pdf-lib";
 import { formatDateTime } from "@/lib/dates";
+import { limitLineBreaks } from "@/lib/text";
 import QRCode from "qrcode";
 import { renderPdf, withPdfFallback } from "@/lib/pdf-render/chromium";
 import { esc, factsHtml, FOOTER_LIFT_MM, htmlDocument, PDF_COLORS, pdfRgb, pngDataUrl, safeHref } from "@/lib/pdf-render/document";
@@ -218,4 +219,4 @@ async function chromiumReceipt(data:ReceiptData):Promise<Uint8Array>{
 }
 
 export async function buildConfirmationPdf(data:{kind?:"application"|"inventory";title:string;applicant:string;eingang:Date;statusLink:string;number?:string|null;branding?:ReceiptBranding}):Promise<Uint8Array>{return buildReceipt({...data,kind:data.kind??"application"});}
-export async function buildFeedbackConfirmationPdf(data:{areaName:string;submitterName:string;feedbackText:string;eingang:Date;statusLink:string;number?:string|null;branding?:ReceiptBranding}):Promise<Uint8Array>{return buildReceipt({...data,kind:"feedback",title:data.areaName,applicant:data.submitterName});}
+export async function buildFeedbackConfirmationPdf(data:{areaName:string;submitterName:string;feedbackText:string;eingang:Date;statusLink:string;number?:string|null;branding?:ReceiptBranding}):Promise<Uint8Array>{return buildReceipt({...data,feedbackText:limitLineBreaks(data.feedbackText,300),kind:"feedback",title:data.areaName,applicant:data.submitterName});}

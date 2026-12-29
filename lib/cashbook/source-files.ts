@@ -34,13 +34,14 @@ export async function copyAttachment(bookId:number,cardId:number,source:typeof a
  const matches=await db.select({files:cashbookEntries.files}).from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, and(eq(cashbookEntries.cashbookId,bookId),sql`exists(select 1 from jsonb_array_elements(${cashbookEntries.files}) f where f->>'sourceAttachmentId'=${String(source.id)} and f->>'sourceCardId'=${String(cardId)})`))).limit(1);
  const existing=matches[0]?.files.find(f=>f.sourceAttachmentId===source.id&&f.sourceCardId===cardId&&f.kind===kind);
  if(existing){
-  if(!existing.path.startsWith(`cashbooks/${bookId}/`))throw new Error("Die gespeicherte Datei liegt nicht im Kassenbuchbereich.");
   await verifyCashbookFiles([{...existing,obsolete:false}]);
-  return {...existing,obsolete:false};
+  if(existing.path.startsWith(`cashbooks/${bookId}/`))return {...existing,obsolete:false};
  }
- const bytes=await readFile(absPath(source.path)),sha256=digest(bytes);
+ // Aus einem früheren Jahr übernommene Vorgänge verweisen noch auf das alte Kassenbuch; dieses Buch erhält daraus eine eigene Kopie.
+ const bytes=await readFile(absPath(existing?.path??source.path)),sha256=digest(bytes);
  const path=`cashbooks/${bookId}/${kind==="receipt"?"receipts":kind==="decision"?"decisions":"applications"}/${cardId}/${source.id}/${sha256}.pdf`;
  await publishCopy(path,bytes,sha256);
+ if(existing)return {...existing,path,obsolete:false};
  return {id:`source-${source.id}-${sha256}`,filename:source.filename,path,mime:source.mime,sha256,kind,sourceCardId:cardId,sourceAttachmentId:source.id,...(kind==="receipt"&&source.invoice?{invoice:source.invoice}:{})};
 }
 

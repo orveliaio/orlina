@@ -6,6 +6,7 @@ import { startApplicationPortalScheduler } from "@/lib/application-portal/schedu
 import { startMcpCredentialSweeper } from "@/lib/mcp-oauth";
 import { join } from "node:path";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import {
@@ -71,6 +72,45 @@ function assertSecureSsoInProduction(): void {
   check("OIDC_INTERNAL_ISSUER", env.OIDC_INTERNAL_ISSUER);
 }
 
+const DB_WAIT_MS = 120_000, DB_RETRY_MS = 2_000;
+const UNREACHABLE = new Set(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EPIPE",
+  "57P03" /* cannot_connect_now: PostgreSQL startet noch */, "57P01", "08001", "08006"]);
+function databaseUnreachable(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (UNREACHABLE.has(String((cause as { code?: unknown }).code)) || /timeout|terminated unexpectedly/i.test(cause.message)) return true;
+    if (cause instanceof AggregateError && cause.errors.some(databaseUnreachable)) return true;
+  }
+  return false;
+}
+
+/**
+ * Nach einem Neustart des Rechners oder von Docker starten App und Datenbank gleichzeitig
+ * (`depends_on` gilt nur für `docker compose up`). Die App wartet deshalb auf die Datenbank.
+ */
+export async function waitForDatabase(limitMs = DB_WAIT_MS, retryMs = DB_RETRY_MS): Promise<void> {
+  const deadline = Date.now() + limitMs;
+  for (let attempt = 1; ; attempt++) {
+    try { await db.execute(sql`select 1`); return; }
+    catch (error) {
+      if (!databaseUnreachable(error) || Date.now() + retryMs > deadline) throw error;
+      if (attempt === 1) console.warn("[bootstrap] Datenbank noch nicht erreichbar, warte …");
+      await new Promise((resolve) => setTimeout(resolve, retryMs));
+    }
+  }
+}
+
+/**
+ * Next.js merkt sich einen gescheiterten Start und beantwortete danach jede Anfrage dauerhaft mit
+ * Fehler 500. Der Prozess endet deshalb, damit ihn die Neustartregel des Containers neu startet.
+ */
+export async function runStartupBootstrapOrExit(): Promise<void> {
+  try { await runStartupBootstrap(); }
+  catch (error) {
+    console.error("[bootstrap] Start fehlgeschlagen, der Prozess wird beendet:", error);
+    process.exit(1);
+  }
+}
+
 /**
  * Beim Produktions-Start werden NUR die Drizzle-Migrationen angewendet (Schema).
  * Es werden bewusst KEINE Stammdaten automatisch angelegt — eine neue Instanz
@@ -90,6 +130,7 @@ export async function runStartupBootstrap(): Promise<void> {
 
   assertNoPlaceholderSecrets();
   assertSecureSsoInProduction();
+  await waitForDatabase();
   await migrate(db, { migrationsFolder: join(process.cwd(), "drizzle") });
   // Realtime: NOTIFY-Trigger auf `cards` + Inventar sicherstellen (idempotent).
   await ensureCardChangeTrigger();

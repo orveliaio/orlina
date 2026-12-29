@@ -5,9 +5,9 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { GripVertical } from "lucide-react";
-import { useActionState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useFormAction } from "@/components/useFormAction";
 import { SubmitButton } from "@/components/SubmitButton";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import {
@@ -23,7 +23,7 @@ export function TemplateStatusRow({
   templateId: number;
   status: { id: number; name: string };
 }) {
-  const [state, action] = useActionState(
+  const [state, action, , formRef] = useFormAction(
     renameTemplateStatusAction.bind(null, templateId, status.id),
     {} as State,
   );
@@ -50,8 +50,8 @@ export function TemplateStatusRow({
       </button>
 
       {/* Mobil: Name in der ersten Zeile, Umbenennen und Löschen darunter gleich breit. */}
-      <form action={action} className="flex min-w-0 flex-1 items-center gap-2 max-sm:contents">
-        <input name="name" defaultValue={status.name} className="input min-w-0 flex-1 max-sm:basis-[calc(100%-2.25rem)]" />
+      <form ref={formRef} action={action} className="flex min-w-0 flex-1 items-center gap-2 max-sm:contents">
+        <input name="name" aria-label="Spaltenname" defaultValue={status.name} className="input min-w-0 flex-1 max-sm:basis-[calc(100%-2.25rem)]" />
         <SubmitButton className="btn-secondary max-sm:flex-1">Umbenennen</SubmitButton>
         {state.error && <span className="text-sm text-red-600 max-sm:order-last max-sm:w-full">{state.error}</span>}
       </form>

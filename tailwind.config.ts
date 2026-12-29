@@ -89,17 +89,27 @@ const danger = {
 // Dauerhaft gesperrt bleibt in Waldgrün (bestätigt, eingefroren) mit Schloss-Icon.
 const locked = success;
 
+/**
+ * Farbe aus einer CSS-Variablen, auf die Tailwind eine Deckkraft anwenden kann.
+ * Als reiner `var(--x)`-Text erzeugten Klassen wie `bg-sunken/50` gar kein CSS.
+ */
+const token = (name: string) =>
+  (({ opacityValue }: { opacityValue?: string } = {}) =>
+    opacityValue === undefined || opacityValue === "1" || opacityValue.startsWith("var(")
+      ? `var(${name})`
+      : `color-mix(in srgb, var(${name}) calc(${opacityValue} * 100%), transparent)`) as unknown as string;
+
 // Tiefes Executive Navy für Navigationsleiste, Login-Fassade und dunkle Akzente.
 const chrome = {
-  bg: "var(--chrome-bg)",
-  deep: "var(--chrome-bg-deep)",
-  elevated: "var(--chrome-bg-elevated)",
-  hover: "var(--chrome-hover)",
-  active: "var(--chrome-active)",
-  border: "var(--chrome-border)",
-  text: "var(--chrome-text)",
-  muted: "var(--chrome-text-muted)",
-  accent: "var(--chrome-accent)",
+  bg: token("--chrome-bg"),
+  deep: token("--chrome-bg-deep"),
+  elevated: token("--chrome-bg-elevated"),
+  hover: token("--chrome-hover"),
+  active: token("--chrome-active"),
+  border: token("--chrome-border"),
+  text: token("--chrome-text"),
+  muted: token("--chrome-text-muted"),
+  accent: token("--chrome-accent"),
 };
 
 const config: Config = {
@@ -126,34 +136,40 @@ const config: Config = {
         red: danger,
         blue: brand,
         // Semantische Flächen
-        app: "var(--bg-app)",
+        app: token("--bg-app"),
         surface: {
-          DEFAULT: "var(--bg-surface)",
-          hover: "var(--bg-surface-hover)",
+          DEFAULT: token("--bg-surface"),
+          hover: token("--bg-surface-hover"),
         },
-        sunken: "var(--bg-sunken)",
-        sidebar: "var(--bg-sidebar)",
-        selected: "var(--bg-selected)",
-        overlay: "var(--bg-overlay)",
+        sunken: token("--bg-sunken"),
+        sidebar: token("--bg-sidebar"),
+        selected: token("--bg-selected"),
+        overlay: token("--bg-overlay"),
       },
       textColor: {
-        primary: "var(--text-primary)",
-        secondary: "var(--text-secondary)",
-        muted: "var(--text-muted)",
-        disabled: "var(--text-disabled)",
-        inverse: "var(--text-inverse)",
-        link: "var(--text-link)",
-        "link-hover": "var(--text-link-hover)",
+        primary: token("--text-primary"),
+        secondary: token("--text-secondary"),
+        muted: token("--text-muted"),
+        disabled: token("--text-disabled"),
+        inverse: token("--text-inverse"),
+        link: token("--text-link"),
+        "link-hover": token("--text-link-hover"),
       },
       borderColor: {
-        subtle: "var(--border-subtle)",
-        DEFAULT: "var(--border-default)",
-        strong: "var(--border-strong)",
-        focus: "var(--border-focus)",
+        subtle: token("--border-subtle"),
+        DEFAULT: token("--border-default"),
+        strong: token("--border-strong"),
+        focus: token("--border-focus"),
+      },
+      ringColor: {
+        subtle: token("--border-subtle"),
+      },
+      backgroundColor: {
+        subtle: token("--border-subtle"),
       },
       divideColor: {
-        subtle: "var(--border-subtle)",
-        DEFAULT: "var(--border-default)",
+        subtle: token("--border-subtle"),
+        DEFAULT: token("--border-default"),
       },
       fontFamily: {
         sans: ["var(--font-sans)"],
@@ -178,6 +194,7 @@ const config: Config = {
         lg: "var(--shadow-lg)",
         xl: "var(--shadow-xl)",
         focus: "var(--focus-ring)",
+        "focus-inset": "var(--focus-ring-inset)",
         "focus-danger": "var(--focus-ring-danger)",
       },
       transitionDuration: {

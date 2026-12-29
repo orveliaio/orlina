@@ -9,17 +9,17 @@ import { AUSWEIS_MIME } from "@/lib/constants";
 import { validateUpload } from "@/lib/attachments";
 import {
   getLoanByToken,
+  isLoanContractOpen,
   submitLoanContract,
   withdrawLoan,
 } from "@/lib/inventory-loans";
 import {
-  addInventoryAttachment,
+  addSignedLoanContract,
   listLoanAttachments,
+  LoanContractError,
 } from "@/lib/inventory-attachments";
 
 export type PublicContractState = { error?: string; ok?: boolean };
-
-const MAX_SIGNED_UPLOADS = 5;
 
 /**
  * Entleiher lädt den unterschriebenen Leihvertrag (Scan/Foto) hoch. Append-only,
@@ -42,9 +42,9 @@ export async function uploadSignedContractAction(
   // laufenden oder zurückgegebenen Vorgang hängen — die Statusseite bleibt über
   // den Token ja dauerhaft erreichbar. Die Uploads landen unlöschbar
   // (append-only) am Gegenstand und wären für das Gremium nicht mehr
-  // zuzuordnen.
-  if (loan.status !== "requested" && loan.status !== "contract_provided") {
-    return { error: "Für diesen Vorgang sind keine Uploads mehr möglich." };
+  // zuzuordnen. Verbindlich geprüft wird es beim Speichern erneut.
+  if (!(await isLoanContractOpen(loan))) {
+    return { error: "Für diesen Vorgang sind derzeit keine Uploads möglich." };
   }
 
   const file = formData.get("file");
@@ -53,15 +53,12 @@ export async function uploadSignedContractAction(
   const err = validateUpload(file, AUSWEIS_MIME);
   if (err) return { error: err };
 
-  const existing = await listLoanAttachments(loan.id);
-  const signed = existing.filter(
-    (a) => a.kind === "loan_contract" && a.uploadedBy === null,
-  );
-  if (signed.length >= MAX_SIGNED_UPLOADS) {
-    return { error: "Maximale Anzahl erreicht." };
+  try {
+    await addSignedLoanContract(loan.id, loan.itemId, file);
+  } catch (e) {
+    if (e instanceof LoanContractError) return { error: e.message };
+    throw e;
   }
-
-  await addInventoryAttachment(loan.itemId, "loan_contract", file, null, loan.id, { publicContract: "Unterschriebener Leihvertrag über den Status-Link" });
   // Nur anhängen — den Status stellt der Entleiher bewusst per „Vertrag
   // einsenden" weiter (submitContractAction), nicht schon beim Hochladen.
   revalidatePath(`/inventar/status/${token}`);
@@ -85,8 +82,8 @@ export async function submitContractAction(
   }
   const loan = await getLoanByToken(token);
   if (!loan) return { error: "Vorgang nicht gefunden." };
-  if (loan.status !== "requested" && loan.status !== "contract_provided") {
-    return { error: "Der Vertrag wurde bereits eingesendet." };
+  if (!(await isLoanContractOpen(loan))) {
+    return { error: loan.status === "requested" ? "Der Vertrag wurde noch nicht bereitgestellt." : "Der Vertrag wurde bereits eingesendet." };
   }
   const existing = await listLoanAttachments(loan.id);
   const uploaded = existing.filter(
@@ -95,7 +92,9 @@ export async function submitContractAction(
   if (uploaded.length === 0) {
     return { error: "Bitte lade zuerst deine unterschriebenen Dokumente hoch." };
   }
-  await submitLoanContract(loan.id);
+  if (!(await submitLoanContract(loan.id))) {
+    return { error: "Der Vorgang wurde zwischenzeitlich geändert. Bitte lade die Seite neu." };
+  }
   revalidatePath(`/inventar/status/${token}`);
   return { ok: true };
 }

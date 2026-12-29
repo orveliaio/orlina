@@ -16,6 +16,7 @@ import {
 import { cardWriteSchema, createCardViaApi } from "@/lib/api-cards";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { serializeApiCardDetail } from "@/lib/api-card-response";
+import { withBodyCors } from "@/lib/cors";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -29,7 +30,7 @@ export async function GET(
   return queryApiCards(req, r.ctx, { boardId: r.board.id });
 }
 
-export async function POST(
+export const POST = withBodyCors(async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -77,4 +78,4 @@ export async function POST(
   return detail
     ? NextResponse.json(detail, { status: 201 })
     : apiError(404, "Karte nicht gefunden.");
-}
+});

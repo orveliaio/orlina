@@ -3,6 +3,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { NextRequest } from "next/server";
 import {
   configuredCorsOrigins,
@@ -158,8 +160,12 @@ test("Preflights werden je API mit festen Methoden und Headern beantwortet", () 
 test("Middleware liest CORS_ALLOWED_ORIGINS zur Laufzeit und setzt die Header", () => {
   // API-Präfixe für CORS; die übrigen Einträge sind öffentliche Seiten für die optionale
   // Beschlussregister-Domain (nur Umleitungen, nie CORS-Header).
-  assert.deepEqual(config.matcher.slice(0, 2), ["/api/public/v1/:path*", "/api/v1/:path*"]);
-  assert.ok(config.matcher.slice(2).every((entry) => !entry.startsWith("/api")));
+  assert.deepEqual(config.matcher.slice(0, 2).map((entry) => entry.source), ["/api/public/v1/:path*", "/api/v1/:path*"]);
+  assert.ok(config.matcher.slice(2).every((entry) => !entry.source.startsWith("/api")));
+  // Anfragen mit Body dürfen die Middleware nie durchlaufen: Next.js kürzt sie dort auf 10 MB.
+  for (const entry of config.matcher) {
+    assert.deepEqual(entry.missing.map((item) => item.key), ["content-length", "transfer-encoding"], entry.source);
+  }
   assert.equal(config.runtime, "nodejs");
   const previous = process.env.CORS_ALLOWED_ORIGINS;
   try {
@@ -223,5 +229,39 @@ test("ungültige CORS_ALLOWED_ORIGINS stoppt die Umgebungsvalidierung", async ()
     console.error = originalError;
     if (previous === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
     else process.env.CORS_ALLOWED_ORIGINS = previous;
+  }
+});
+
+test("Anfragen mit Body erhalten ihre CORS-Header im Handler", async () => {
+  const before = process.env.CORS_ALLOWED_ORIGINS;
+  process.env.CORS_ALLOWED_ORIGINS = "https://portal.example.org";
+  try {
+    const { withBodyCors } = await import("../lib/cors");
+    const handler = withBodyCors(async () => new Response("ok", { status: 201, headers: { Vary: "Accept" } }));
+    const request = (origin: string, headers: Record<string, string> = {}) =>
+      new Request("https://orlina.example.org/api/v1/boards/1/cards", { method: "POST", body: "{}", headers: { origin, "content-length": "2", ...headers } });
+    const allowed = await handler(request("https://portal.example.org"));
+    assert.equal(allowed.status, 201);
+    assert.equal(await allowed.text(), "ok");
+    assert.equal(allowed.headers.get("access-control-allow-origin"), "https://portal.example.org");
+    assert.equal(allowed.headers.get("access-control-allow-credentials"), null);
+    assert.match(allowed.headers.get("vary") ?? "", /Accept.*Origin/);
+    const denied = await handler(request("https://evil.example"));
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    assert.match(denied.headers.get("vary") ?? "", /Origin/);
+  } finally {
+    if (before === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
+    else process.env.CORS_ALLOWED_ORIGINS = before;
+  }
+});
+
+test("jede schreibende Methode der freigebbaren APIs ergänzt CORS im Handler", () => {
+  for (const root of ["app/api/v1", "app/api/public/v1"]) {
+    for (const file of readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith("route.ts"))) {
+      const source = readFileSync(join(root, file), "utf8");
+      for (const [, method] of source.matchAll(/export (?:async function|const) (POST|PUT|PATCH|DELETE)\b/g)) {
+        assert.match(source, new RegExp(`export const ${method} = with(BodyCors|PublicApi500)\\(`), `${root}/${file} ${method}`);
+      }
+    }
   }
 });

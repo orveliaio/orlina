@@ -5,8 +5,8 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { ArrowRight } from "lucide-react";
-import { useActionState } from "react";
 import Link from "next/link";
+import { useFormAction } from "@/components/useFormAction";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import {
   activateLoanTrackingAction,
@@ -27,7 +27,7 @@ export function LoanBoardEditor({
   loanBoard: { id: number; name: string } | null;
   suggestedName: string;
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     activateLoanTrackingAction.bind(null, boardId),
     {} as LoanBoardState,
   );
@@ -70,7 +70,7 @@ export function LoanBoardEditor({
   }
 
   return (
-    <form action={action} className="space-y-3">
+    <form ref={formRef} action={action} className="space-y-3">
       <p className="text-sm text-slate-500">
         Aktiviere das Aufgabentracking: Es wird automatisch ein eigenes
         Kanban-Board für die Leihvorgänge angelegt. Zugriff/Freigaben

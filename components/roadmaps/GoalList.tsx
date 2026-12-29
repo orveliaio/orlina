@@ -79,9 +79,11 @@ function QuickAdd({ roadmapId, sectionId, label }: { roadmapId: number; sectionI
   function submit(event: FormEvent) {
     event.preventDefault();
     if (pending || !title.trim()) return;
-    run(() => createGoalAction(roadmapId, { title, sectionId }), { onSuccess: () => { setTitle(""); field.current?.focus(); } });
+    // Sofort leeren: Wer schon das nächste Ziel tippt, verliert sonst dessen Anfang.
+    setTitle("");
+    run(() => createGoalAction(roadmapId, { title, sectionId }), { onSuccess: () => field.current?.focus(), rollback: () => setTitle((next) => [title, next].filter(Boolean).join(" ")) });
   }
-  if (!open) return <button type="button" onClick={() => setOpen(true)} aria-label={`Ziel hinzufügen: ${label}`} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-primary focus-visible:shadow-focus focus-visible:outline-none"><Icon icon={Plus} />Ziel hinzufügen</button>;
+  if (!open) return <button type="button" onClick={() => setOpen(true)} aria-label={`Ziel hinzufügen: ${label}`} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-primary focus-visible:shadow-focus-inset focus-visible:outline-none"><Icon icon={Plus} />Ziel hinzufügen</button>;
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center gap-2 px-3 py-2.5" data-live-refresh-managed data-live-refresh-dirty={title.trim() !== ""}>
       <input ref={field} autoFocus className="input min-w-0 flex-1 basis-48" maxLength={200} aria-label={`Neues Ziel: ${label}`} placeholder="Ziel eingeben und Enter drücken" value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setTitle(""); setOpen(false); } }} />

@@ -25,6 +25,7 @@ export interface SessionData {
     verifier: string;
     redirectUri: string;
     next: string;
+    startedAt?: number;
   };
 }
 
@@ -96,7 +97,8 @@ export async function getSession() {
 
 /** Preserve the original login deadline when other actions update the cookie. */
 export async function saveSession(session: IronSession<SessionData>): Promise<void> {
-  const ttl = session.oauth ? 10 * 60 : typeof session.authExpiresAt === "number"
+  // Ein begonnener, nicht abgeschlossener Login darf eine bestehende Anmeldung nicht verkürzen.
+  const ttl = session.oauth && !session.userId ? 10 * 60 : typeof session.authExpiresAt === "number"
     ? Math.max(1, Math.ceil((session.authExpiresAt - Date.now()) / 1000)) : SESSION_TTL_SECONDS;
   // The ID token is only a logout hint; reserve room for OAuth metadata.
   // The stable refresh token and verified subject are sufficient for live SSO checks.

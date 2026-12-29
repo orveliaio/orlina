@@ -8,6 +8,10 @@ import { wordStyleRoles, type MeetingWordConfiguration, type WordStyleMapping, t
 const WORD_NS="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const DOCX_TYPE="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const DOTX_TYPE="application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml";
+const MAX_BLOCKS=10_000;
+/** Gesamter XML-Umfang einer Vorlage. Alles hier läuft im Serverprozess; echte Vorlagen liegen weit darunter. */
+const MAX_XML_LENGTH=8*1024*1024;
+const MAX_PLACEHOLDERS=1_000;
 const meta=XMLParser.getMetaDataSymbol() as symbol;
 type Node=Record<string,unknown>;
 type Part={xml:string;nodes:Node[];positions:number[]};
@@ -27,7 +31,7 @@ const PARSER_NORMALIZES_CRLF=(()=>{
   return inner?.[meta]?.startIndex===4;
 })();
 function parse(xml:string):Part{
-  if(xml.length>8*1024*1024||/<!DOCTYPE|<!ENTITY/i.test(xml)||XMLValidator.validate(xml)!==true)throw new Error("Ungültige Word-XML-Struktur.");
+  if(xml.length>MAX_XML_LENGTH||/<!DOCTYPE|<!ENTITY/i.test(xml)||XMLValidator.validate(xml)!==true)throw new Error("Ungültige Word-XML-Struktur.");
   // Older parser versions report offsets in CRLF-normalized text; newer ones in the source.
   // Translate only when needed so element splices always hit the unmodified source.
   const positions:number[]=[];
@@ -43,9 +47,9 @@ function filledText(part:Part,node:Node,value:string){
   return original.endsWith("/>")?original.slice(0,-2)+`>${escaped}</${tag(node)}>`:original.replace(/>[^]*<\//,()=>`>${escaped}</`);
 }
 function patch(part:Part,patches:Patch[]):string{
-  let result=part.xml,last=part.xml.length;
-  for(const change of patches.sort((a,b)=>b.start-a.start)){if(change.end>last||change.start>change.end)throw new Error("Überlappende Word-Ersetzungsbereiche.");result=result.slice(0,change.start)+change.text+result.slice(change.end);last=change.start;}
-  return result;
+  const pieces:string[]=[];let last=part.xml.length;
+  for(const change of patches.sort((a,b)=>b.start-a.start)){if(change.end>last||change.start>change.end)throw new Error("Überlappende Word-Ersetzungsbereiche.");pieces.push(part.xml.slice(change.end,last),change.text);last=change.start;}
+  return part.xml.slice(0,last)+pieces.reverse().join("");
 }
 const root=(part:Part,name:string)=>part.nodes.find(node=>local(tag(node))===name);
 function mainBody(part:Part){const document=root(part,"document"),body=document&&find(document,"body");if(!body)throw new Error("Die Vorlage enthält keinen Word-Dokumentkörper.");return body;}
@@ -55,18 +59,20 @@ function partText(files:{name:string;data:Buffer}[],name:string){const file=file
 function validatePassivePart(part:Part){
   const unsafe=()=>{throw new Error("Bitte eine Wordvorlage ohne aktive Inhalte, eingebettete Objekte oder externe Ressourcen verwenden. Bilder müssen eingebettet sein; normale Weblinks sind erlaubt.");};
   const field=(instruction:string)=>{if(/^\s*(?:DDEAUTO|DDE|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE)\b/i.test(instruction))unsafe();};
-  const fields:string[]=[];
+  const fields:{instruction:string;checked:boolean}[]=[];
   function visit(node:Node){
     const name=local(tag(node));
     if(name==="altChunk")unsafe();
     if(name==="fldSimple")field(attr(node,"instr"));
     if(name==="fldChar"){
       const type=attr(node,"fldCharType");
-      if(type==="begin")fields.push("");
-      else if(type==="separate"){if(fields.length)field(fields.at(-1)!);}
-      else if(type==="end"){if(fields.length)field(fields.pop()!);}
+      const current=fields.at(-1);
+      if(type==="begin")fields.push({instruction:"",checked:false});
+      // Nur der erste Trenner beendet die Anweisung; jeder weitere würde denselben Text erneut durchsuchen.
+      else if(type==="separate"&&current&&!current.checked){current.checked=true;field(current.instruction);}
+      else if(type==="end"&&current){fields.pop();field(current.instruction);}
     }
-    if(name==="instrText"&&fields.length)fields[fields.length-1]+=children(node).map(child=>String(child["#text"]??"")).join("");
+    if(name==="instrText"&&fields.length)fields[fields.length-1].instruction+=children(node).map(child=>String(child["#text"]??"")).join("");
     if(name==="Relationship"&&/\/(?:oleObject|package|control|activeXControlBinary|aFChunk|vbaProject|vbaData)$/i.test(attr(node,"Type")))unsafe();
     if(name==="Relationship"&&(attr(node,"TargetMode").toLowerCase()==="external"||/^[a-z][a-z0-9+.-]*:|^[\\/]{2}/i.test(attr(node,"Target")))){
       if(attr(node,"Type")!=="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink")unsafe();
@@ -75,7 +81,7 @@ function validatePassivePart(part:Part){
     for(const child of children(node))visit(child);
   }
   for(const node of part.nodes)visit(node);
-  for(const instruction of fields)field(instruction);
+  for(const {instruction} of fields)field(instruction);
 }
 function load(buffer:Buffer){
   const files=unzipOffice(buffer);
@@ -88,11 +94,14 @@ function load(buffer:Buffer){
   if(!styleNodes(styles).some(node=>attr(node,"type")==="paragraph"))throw new Error("Die Vorlage enthält keine zuordenbaren Absatzformatvorlagen.");
   // Office XML parts can have arbitrary extensions; the package content type is
   // authoritative. Never fetch external entities or relationships.
-  const contentTypes=children(root(typePart,"Types")??{});
-  for(const file of files){
-    const type=contentTypes.find(node=>local(tag(node))==="Override"&&attr(node,"PartName")==="/"+file.name)??contentTypes.find(node=>local(tag(node))==="Default"&&attr(node,"Extension").toLowerCase()===file.name.split(".").at(-1)?.toLowerCase());
-    if(/\.(xml|rels)$/i.test(file.name)||/(?:\/xml|\+xml)$/i.test(attr(type,"ContentType")))validatePassivePart(parse(file.data.toString("utf8")));
+  const overrides=new Map<string,string>(),defaults=new Map<string,string>();
+  for(const node of children(root(typePart,"Types")??{})){
+    const [target,key]=local(tag(node))==="Override"?[overrides,attr(node,"PartName")]:local(tag(node))==="Default"?[defaults,attr(node,"Extension").toLowerCase()]:[null,""];
+    if(target&&!target.has(key))target.set(key,attr(node,"ContentType"));
   }
+  const xmlFiles=files.filter(file=>/\.(xml|rels)$/i.test(file.name)||/(?:\/xml|\+xml)$/i.test(overrides.get("/"+file.name)??defaults.get(file.name.split(".").at(-1)!.toLowerCase())??""));
+  if(xmlFiles.reduce((sum,file)=>sum+file.data.length,0)>MAX_XML_LENGTH)throw new Error("Die Vorlage ist zu umfangreich. Bitte eine kürzere Wordvorlage verwenden.");
+  for(const file of xmlFiles)validatePassivePart(parse(file.data.toString("utf8")));
   return {files,types,document,styles};
 }
 function styleNodes(part:Part){return children(root(part,"styles")??{}).filter(node=>local(tag(node))==="style");}
@@ -109,7 +118,9 @@ function chooseStyles(styles:Part):WordStyleMapping{
   };
 }
 export function inspectWordTemplate(buffer:Buffer):WordTemplateInfo{
-  const source=load(buffer),body=children(mainBody(source.document)).filter(node=>tag(node)),styles=chooseStyles(source.styles);
+  const source=load(buffer),body=children(mainBody(source.document)).filter(node=>tag(node));
+  if(body.length>MAX_BLOCKS)throw new Error("Die Vorlage enthält zu viele Absätze (höchstens 10.000). Bitte eine kürzere Wordvorlage verwenden.");
+  const styles=chooseStyles(source.styles);
   const topicStyles=new Set([styles.publicTopic,styles.publicSubtopic,styles.nonPublicTopic,styles.nonPublicSubtopic].filter(id=>id!==styles.body));
   const first=body.findIndex(node=>local(tag(node))==="p"&&topicStyles.has(paragraphStyle(node)));
   let last=first;
@@ -119,7 +130,7 @@ export function inspectWordTemplate(buffer:Buffer):WordTemplateInfo{
   const start=first>0&&paragraphStyle(body[first-1])===styles.section?first-1:first;
   const hasPlaceholder=body.some(node=>local(tag(node))==="p"&&text(node).trim()==="{{TAGESORDNUNG}}");
   return {styles:styleNodes(source.styles).filter(node=>attr(node,"type")==="paragraph").map(node=>({id:attr(node,"styleId"),name:attr(find(node,"name"),"val")||attr(node,"styleId")})),
-    blocks:body.filter(node=>local(tag(node))!=="sectPr").map(node=>({index:body.indexOf(node),label:`${body.indexOf(node)+1}: ${local(tag(node))==="tbl"?"Tabelle – ":""}${text(node).trim().slice(0,110)||"Leerer Absatz / Abschnittswechsel"}`})),hasPlaceholder,
+    blocks:body.flatMap((node,index)=>local(tag(node))==="sectPr"?[]:[{index,label:`${index+1}: ${local(tag(node))==="tbl"?"Tabelle – ":""}${text(node).trim().slice(0,110)||"Leerer Absatz / Abschnittswechsel"}`}]),hasPlaceholder,
     configuration:{styles,insertion:hasPlaceholder?"placeholder":first>=0?"replace":"append",start:Math.max(0,start),end},};
 }
 function validateReplacementBoundary(blocks:Node[],start:number,end:number){
@@ -173,12 +184,15 @@ function paragraph(style:string,value:string,props="",bookmark?:{id:number;name:
 /** Derive numbering geometry from the actual mapped styles; never modify their definitions. */
 function numbering(source:ReturnType<typeof load>,mapping:WordStyleMapping,settings:AgendaSettings){
   let xml=source.files.find(file=>file.name==="word/numbering.xml")?.data.toString("utf8")??`<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="${WORD_NS}"></w:numbering>`;
-  xml=ensureWordPrefix(xml,"numbering");const part=parse(xml),nodes=children(root(part,"numbering")??{}),styles=styleNodes(source.styles);
-  const effective=(id:string,seen=new Set<string>()):{numId:string;level:number}|null=>{
-    if(seen.has(id))return null;seen.add(id);const node=styles.find(s=>attr(s,"styleId")===id);if(!node)return null;
-    const props=find(node,"pPr"),num=props&&find(props,"numPr"),numId=num&&attr(find(num,"numId"),"val");
-    if(numId&&numId!=="0")return {numId,level:Number(attr(find(num!,"ilvl"),"val")||0)};
-    const parent=attr(find(node,"basedOn"),"val");return parent?effective(parent,seen):null;
+  xml=ensureWordPrefix(xml,"numbering");const part=parse(xml),nodes=children(root(part,"numbering")??{}),styles=new Map(styleNodes(source.styles).reverse().map(node=>[attr(node,"styleId"),node]));
+  const effective=(id:string):{numId:string;level:number}|null=>{
+    for(const seen=new Set<string>();id&&!seen.has(id);){
+      seen.add(id);const node=styles.get(id);if(!node)return null;
+      const props=find(node,"pPr"),num=props&&find(props,"numPr"),numId=num&&attr(find(num,"numId"),"val");
+      if(numId&&numId!=="0")return {numId,level:Number(attr(find(num!,"ilvl"),"val")||0)};
+      id=attr(find(node,"basedOn"),"val");
+    }
+    return null;
   };
   const level=(style:string,seen=new Set<string>()):Node|undefined=>{
     if(seen.has(style))return;seen.add(style);const info=effective(style);if(!info)return;
@@ -201,15 +215,17 @@ function numbering(source:ReturnType<typeof load>,mapping:WordStyleMapping,setti
     abstracts.push(`<w:abstractNum w:abstractNumId="${abstractId}"><w:multiLevelType w:val="multilevel"/>${levels}</w:abstractNum>`);
     instances.push(`<w:num w:numId="${numId}"><w:abstractNumId w:val="${abstractId}"/></w:num>`);ids[section]=numId++;abstractId++;
   }
-  const firstNum=nodes.find(node=>local(tag(node))==="num"),closing=xml.lastIndexOf("</");
-  xml=patch(part,firstNum?[{start:bounds(part,firstNum).start,end:bounds(part,firstNum).start,text:abstracts.join("")},{start:closing,end:closing,text:instances.join("")}]:[{start:closing,end:closing,text:abstracts.join("")+instances.join("")}]);
+  // Schema order: every abstractNum, then every num, then the optional numIdMacAtCleanup.
+  const nums=nodes.filter(node=>local(tag(node))==="num"),cleanup=nodes.find(node=>local(tag(node))==="numIdMacAtCleanup");
+  const instancesAt=nums.length?bounds(part,nums.at(-1)!).end:cleanup?bounds(part,cleanup).start:xml.lastIndexOf("</"),abstractsAt=nums.length?bounds(part,nums[0]).start:instancesAt;
+  xml=patch(part,abstractsAt===instancesAt?[{start:instancesAt,end:instancesAt,text:abstracts.join("")+instances.join("")}]:[{start:abstractsAt,end:abstractsAt,text:abstracts.join("")},{start:instancesAt,end:instancesAt,text:instances.join("")}]);
   ids.opening=ids.public;
   return {xml,ids};
 }
 function fillMetadata(xml:string,values:Record<string,string>){
   const part=parse(xml),patches:Patch[]=[];const document=root(part,"document");if(!document)return xml;
   const aliases:Record<string,string>={Ort:"ORT",Datum:"DATUM",Beginn:"BEGINN",Sitzungsleitung:"SITZUNGSLEITUNG",Sitzungstitel:"SITZUNGSTITEL",Gremium:"GREMIUM"};
-  const filled=new Set<Node>();
+  const filled=new Set<Node>();let placeholders=0;
   for(const control of descendants(document,"sdt")){
     const props=find(control,"sdtPr"),content=find(control,"sdtContent"),alias=props&&attr(find(props,"alias"),"val");
     const key=alias&&aliases[alias],value=key?values[key]:undefined;
@@ -220,7 +236,7 @@ function fillMetadata(xml:string,values:Record<string,string>){
       patches.push({...bounds(part,showing),text:""});
       for(const style of descendants(content,"rStyle"))if(/placeholder|platzhalter/i.test(attr(style,"val")))patches.push({...bounds(part,style),text:""});
     }
-    const date=find(props,"date");if(date&&values.ISO_DATUM!==undefined){const dateXml=raw(part,date).replace(/\s+(?:\w+:)?fullDate\s*=\s*(?:"[^"]*"|'[^']*')/,"");const updated=values.ISO_DATUM?dateXml.replace(/<[^\s/>]+/,first=>first+` w:fullDate="${wordXmlEscape(values.ISO_DATUM)}"`):dateXml;patches.push({...bounds(part,date),text:updated});}
+    const date=find(props,"date");if(date&&values.ISO_DATUM!==undefined){const dateXml=raw(part,date).replace(/\s(?:\w+:)?fullDate\s*=\s*(?:"[^"]*"|'[^']*')/,"");const updated=values.ISO_DATUM?dateXml.replace(/<[^\s/>]+/,first=>first+` w:fullDate="${wordXmlEscape(values.ISO_DATUM)}"`):dateXml;patches.push({...bounds(part,date),text:updated});}
   }
   for(const node of descendants(document,"p")){
     const texts=descendants(node,"t").filter(t=>!filled.has(t));if(!texts.length)continue;
@@ -229,9 +245,18 @@ function fillMetadata(xml:string,values:Record<string,string>){
     // Patch only text nodes; runs, formatting, controls and surrounding markup survive.
     const matches=[...joined.matchAll(/\{\{(SITZUNGSTITEL|GREMIUM|DATUM|BEGINN|ORT|SITZUNGSLEITUNG)\}\}/g)];
     let offset=0;const ranges=texts.map(t=>{const start=offset;offset+=text(t).length;return {node:t,start,end:offset,value:text(t)};});
-    for(const match of matches.reverse()){
-      const start=match.index!,end=start+match[0].length;
-      for(const range of ranges){if(range.end<=start||range.start>=end)continue;range.value=range.value.slice(0,Math.max(0,start-range.start))+(range.start<=start?values[match[1]]??"":"")+range.value.slice(Math.min(range.value.length,end-range.start));}
+    if((placeholders+=matches.length)>MAX_PLACEHOLDERS)throw new Error("Die Vorlage enthält zu viele Platzhalter.");
+    // Beide Listen sind sortiert: gemeinsam durchlaufen, statt je Platzhalter alle Textstücke neu zusammenzusetzen.
+    let next=0;
+    for(const range of ranges){
+      const pieces:string[]=[];let from=0;
+      while(next<matches.length&&matches[next].index!+matches[next][0].length<=range.start)next++;
+      for(let i=next;i<matches.length&&matches[i].index!<range.end;i++){
+        const start=matches[i].index!;
+        pieces.push(range.value.slice(from,Math.max(from,start-range.start)),start>=range.start?values[matches[i][1]]??"":"");
+        from=Math.min(range.value.length,start+matches[i][0].length-range.start);
+      }
+      if(from||pieces.length)range.value=pieces.join("")+range.value.slice(from);
     }
     for(const range of ranges)patches.push({...bounds(part,range.node),text:filledText(part,range.node,range.value)});
   }
@@ -242,10 +267,11 @@ function sectionProperties(part:Part){
   const inherited=new Map<string,{kind:string;xml:string}>(),result=new Map<Node,string>();
   for(const section of descendants(root(part,"document")!,"sectPr")){
     const references=children(section).filter(node=>["headerReference","footerReference"].includes(local(tag(node))));
-    for(const reference of references){const kind=local(tag(reference));inherited.set(`${kind}:${attr(reference,"type")}`,{kind,xml:raw(part,reference)});}
+    for(const reference of references)if(["default","first","even"].includes(attr(reference,"type"))){const kind=local(tag(reference));inherited.set(`${kind}:${attr(reference,"type")}`,{kind,xml:raw(part,reference)});}
     const original=raw(part,section),base=bounds(part,section).start;
-    let remaining=original;
-    for(const reference of [...references].reverse()){const b=bounds(part,reference);remaining=remaining.slice(0,b.start-base)+remaining.slice(b.end-base);}
+    const kept:string[]=[];let from=0;
+    for(const reference of references){const b=bounds(part,reference);kept.push(original.slice(from,b.start-base));from=b.end-base;}
+    let remaining=kept.join("")+original.slice(from);
     if(remaining.endsWith("/>"))remaining=remaining.slice(0,-2)+`></${tag(section)}>`;
     const ordered=[...inherited.values()].sort((a,b)=>(a.kind==="headerReference"?0:1)-(b.kind==="headerReference"?0:1));
     const opening=remaining.indexOf(">")+1;
@@ -326,7 +352,8 @@ export function buildWordFromTemplate(buffer:Buffer,configuration:MeetingWordCon
     if(tocStart&&fieldDepth===0){
       const field='<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>';
       const tocStyles=styleNodes(source.styles);
-      const tocStyle=(level:number)=>attr(tocStyles.find(style=>attr(find(style,"name"),"val").toLowerCase()===`toc ${level}`),"styleId")||mapping.body;
+      const tocStyleIds=[1,2].map(level=>attr(tocStyles.find(style=>attr(find(style,"name"),"val").toLowerCase()===`toc ${level}`),"styleId")||mapping.body);
+      const tocStyle=(level:number)=>tocStyleIds[level-1];
       const entries=agendaSections(content.settings).flatMap(section=>[
         ...(section==="opening"?[]:[{value:agendaSectionLabels[section],level:1,anchor:""}]),
         ...content.topics.filter(topic=>topic.section===section).map(topic=>({value:`${topic.number} ${topic.title}`,level:topic.parentId==null?1:2,anchor:bookmarks.get(topic.id)!.name})),

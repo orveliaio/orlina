@@ -36,7 +36,7 @@ export async function duplicateRoadmapAction(roadmapId: number, input: service.D
   if (state.error) return state;
   redirect(`/intern/vorhaben/${id}`);
 }
-export async function updateRoadmapAction(id: number, input: service.RoadmapInput) { return run((user) => service.updateRoadmap(user, id, input)); }
+export async function updateRoadmapAction(id: number, input: service.RoadmapInput, previous: service.RoadmapInput) { return run((user) => service.updateRoadmap(user, id, input, previous)); }
 
 export async function grantAccessAction(id: number, subject: { userId?: string; groupId?: string }, level: string) { return run((user) => service.grantRoadmapAccess(user, id, subject, level)); }
 export async function changeAccessAction(id: number, accessId: number, level: string) { return run((user) => service.changeRoadmapAccess(user, id, accessId, level)); }

@@ -312,7 +312,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
       }),
     );
     const tools = await mcpClient.listTools();
-    assert.equal(tools.tools.length, 22);
+    assert.equal(tools.tools.length, 25);
     const call = (name, args = {}) =>
       mcpClient.callTool({ name, arguments: args });
     let result = await call("list_boards");

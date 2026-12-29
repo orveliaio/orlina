@@ -17,6 +17,7 @@ import {
   feedbackSubmissions,
 } from "@/lib/db/schema";
 import { dbErrorWithoutParams } from "@/lib/db-errors";
+import { isTokenShape, MAX_DB_ID } from "@/lib/ids";
 import { assignCardNumberTx } from "@/lib/numbering";
 import { generateToken, isTokenConflict } from "@/lib/token";
 import {
@@ -58,7 +59,7 @@ export {
 
 const schema = z.object({
   email: z.preprocess(value=>value===undefined||typeof value==="string"&&!value.trim()?"":value,z.union([z.literal(""),emailAddressSchema])),
-  areaId: z.coerce.number().int().positive("Bitte einen Bereich wählen."),
+  areaId: z.coerce.number().int().positive("Bitte einen Bereich wählen.").max(MAX_DB_ID, "Bitte einen Bereich wählen."),
   // OPTIONAL: Ohne Angabe wird „Anonym" gespeichert (siehe
   // normalizeSubmitterName). Deshalb kein min(1) — nur die Längenobergrenze,
   // die erst NACH der Normalisierung greift.
@@ -134,6 +135,8 @@ export type FeedbackOptions<T> = {
 
 
 
+class FeedbackRoutingChangedError extends Error {}
+
 /**
  * Validiert Felder und Bereich und legt bei Erfolg die Feedback-Karte an.
  *
@@ -195,11 +198,20 @@ export async function submitPublicFeedback<T = never>(
                 eq(boardStatuses.id, area.targetStatusId),
                 eq(boardStatuses.boardId, area.targetBoardId),
                 isNull(boards.inventoryBoardId),
+                isNull(boards.closedAt),
               )),
             )
             .limit(1)
         )[0]
       : undefined;
+  const unavailable: FeedbackFailure = {
+    ok: false,
+    reason: "area",
+    message: "Der gewählte Bereich ist nicht verfügbar.",
+    issues: [
+      { field: "areaId", message: "Der gewählte Bereich ist nicht verfügbar." },
+    ],
+  };
   if (
     !area ||
     !area.enabled ||
@@ -207,14 +219,7 @@ export async function submitPublicFeedback<T = never>(
     !area.targetStatusId ||
     !routedStatus
   ) {
-    return {
-      ok: false,
-      reason: "area",
-      message: "Der gewählte Bereich ist nicht verfügbar.",
-      issues: [
-        { field: "areaId", message: "Der gewählte Bereich ist nicht verfügbar." },
-      ],
-    };
+    return unavailable;
   }
 
   // --- 3. Zielposition ----------------------------------------------------
@@ -241,6 +246,13 @@ export async function submitPublicFeedback<T = never>(
       aborted = null;
       try {
         await db.transaction(async (tx) => {
+          // Routing unter Sperren erneut prüfen, wie beim Antrag: Board, Bereich oder
+          // Spalte können seit der ersten Prüfung geschlossen oder umgestellt worden sein.
+          const [freshBoard] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, targetBoardId))).for("share");
+          const [freshArea] = await tx.select().from(feedbackAreas).where(trashAnd(activeRows.feedbackAreas, eq(feedbackAreas.id, area.id))).for("share");
+          const [freshStatus] = await tx.select({ id: boardStatuses.id }).from(boardStatuses).where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, targetStatusId), eq(boardStatuses.boardId, targetBoardId)))).for("share");
+          if (!freshBoard || freshBoard.inventoryBoardId != null || freshBoard.closedAt != null || !freshStatus || !freshArea?.enabled || freshArea.targetBoardId !== targetBoardId || freshArea.targetStatusId !== targetStatusId) throw new FeedbackRoutingChangedError();
+
           if (opts.preflightTx) {
             const early = await opts.preflightTx(tx, {
               email: parsed.data.email,
@@ -313,7 +325,8 @@ export async function submitPublicFeedback<T = never>(
         throw e;
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof FeedbackRoutingChangedError) return unavailable;
     return {
       ok: false,
       reason: "internal",
@@ -358,13 +371,14 @@ export type FeedbackView = {
 export async function getFeedbackByToken(
   token: string,
 ): Promise<FeedbackView | undefined> {
-  if (!token) return undefined;
+  if (!isTokenShape(token)) return undefined;
   try {
     const [row] = await db
       .select({
         cardId: cards.id,
         token: cards.token,
-        statusName: boardStatuses.name,
+        // Wie beim Antrag: Eine noch unbestätigte Sperrspalte bleibt öffentlich verborgen.
+        statusName: sql<string>`coalesce(${boardStatuses.name}, 'Bestätigung ausstehend')`,
         createdAt: cards.createdAt,
         updatedAt: cards.updatedAt,
         applicantNote: cards.applicantNote,
@@ -375,7 +389,7 @@ export async function getFeedbackByToken(
       })
       .from(feedbackSubmissions)
       .innerJoin(cards, trashAnd(activeRows.cards, eq(cards.id, feedbackSubmissions.cardId)))
-      .leftJoin(boardStatuses, trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, cards.statusId)))
+      .leftJoin(boardStatuses, trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, sql`${cards.publicStatusId}`)))
       .where(eq(cards.token, token))
       .limit(1);
     return row?.token ? { ...row, token: row.token } : undefined;
@@ -390,7 +404,7 @@ export async function getFeedbackByToken(
  * ANTRAGS-Routen (`/status/{token}` und deren PDF) mit 404 abzuweisen.
  */
 export async function isFeedbackToken(token: string): Promise<boolean> {
-  if (!token) return false;
+  if (!isTokenShape(token)) return false;
   try {
     const [row] = await db
       .select({ id: feedbackSubmissions.id })
@@ -426,7 +440,8 @@ export async function getFeedbackByCardId(
  * Leih-System-Boards (`boards.inventory_board_id`) fallen heraus — genau wie bei
  * den Standorten: Sie tragen nur die Tracking-Karten der Leihvorgänge, und die
  * öffentlichen Kartenrouten weisen Karten von dort mit 404 ab. Ein dorthin
- * gerouteter Bereich lieferte also einen Status-Link ins Leere.
+ * gerouteter Bereich lieferte also einen Status-Link ins Leere. Ebenso Boards
+ * eines abgeschlossenen Haushaltsjahres, die keine Karten mehr annehmen.
  */
 export async function listPublicFeedbackAreas(): Promise<
   { id: number; name: string }[]
@@ -444,6 +459,6 @@ export async function listPublicFeedbackAreas(): Promise<
       )),
     )
     .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, feedbackAreas.targetBoardId)))
-    .where(trashAnd(activeRows.feedbackAreas, and(eq(feedbackAreas.enabled, true), isNull(boards.inventoryBoardId))))
+    .where(trashAnd(activeRows.feedbackAreas, and(eq(feedbackAreas.enabled, true), isNull(boards.inventoryBoardId), isNull(boards.closedAt))))
     .orderBy(feedbackAreas.position, feedbackAreas.id);
 }

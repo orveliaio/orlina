@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 test("archive outbox upgrade recovers missed eligible cards without rewriting content, locks, failures or recorded successes", { skip: !process.env.TEST_ARCHIVE_OUTBOX_MIGRATION_DATABASE_URL }, async () => {
  const url=process.env.TEST_ARCHIVE_OUTBOX_MIGRATION_DATABASE_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_upgrade_test_/);
  const pool=new Pool({connectionString:url}),temporary=await mkdtemp(join(tmpdir(),"orlina-outbox-upgrade-"));
@@ -25,11 +26,12 @@ test("archive outbox upgrade recovers missed eligible cards without rewriting co
   await pool.query("insert into attachments(card_id,kind,filename,path,mime,size) values($1,'finance_request','Original.pdf','original/never-read.pdf','application/pdf',123)",[missedLock]);
   await pool.query("update cards set locked_at=now(),locked_by=$1 where id=$2",[owner,missedLock]);
   const tables=['users','boards','board_statuses','board_archive','cards','attachments','card_activity'];const snapshot=()=>Promise.all(tables.map(async table=>[table,(await pool.query(`select * from ${table} order by ${table==='board_archive'?'board_id':'id'}`)).rows]));
-  const before=await snapshot();await migrate(drizzle(pool),{migrationsFolder:'drizzle'});assert.deepEqual(await snapshot(),before);
+  const before=await snapshot();await migrateThrough(pool, 109);assert.deepEqual(await snapshot(),before);
   const jobs=(await pool.query('select * from nextcloud_archive_jobs order by card_id')).rows;assert.deepEqual(jobs.map(row=>row.card_id),[missed,missedLock,failed].sort((a,b)=>a-b));for(const row of jobs){assert.equal(row.attempts,0);assert.equal(row.last_error,null);}
   for(const id of [waiting,successful,other])assert.ok(!jobs.some(row=>row.card_id===id));
-  await migrate(drizzle(pool),{migrationsFolder:'drizzle'});assert.deepEqual((await pool.query('select * from nextcloud_archive_jobs order by card_id')).rows,jobs);
+  await migrateThrough(pool, 109);assert.deepEqual((await pool.query('select * from nextcloud_archive_jobs order by card_id')).rows,jobs);
   await pool.query('update cards set locked_at=now(),locked_by=$1 where id=$2',[owner,waiting]);assert.equal((await pool.query('select card_id from nextcloud_archive_jobs where card_id=$1',[waiting])).rowCount,1);
   await assert.rejects(pool.query("update cards set title='Changed' where id=$1",[missedLock]));
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(temporary,{recursive:true,force:true});}
 });

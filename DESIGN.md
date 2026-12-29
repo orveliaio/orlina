@@ -255,12 +255,12 @@ Die Admin-konfigurierbaren Prioritätsfarben bleiben erhalten. `priorityBadgeCla
 
 ### 3.4 Typografie
 
-**Schriften:** Die App verwendet die **System-Schrift** wie vor dem Redesign (auf dem Mac SF Pro, unter Windows Segoe UI). Sie wirkt dezenter als eine Hausschrift und bleibt den Nutzerinnen und Nutzern vertraut.
+**Schriften:** Die App verwendet die Hausschrift **IBM Plex Sans** (SIL OFL 1.1, selbst gehostet unter `app/fonts/`, eingebunden in `app/fonts.ts` über `next/font/local`). Die vier lateinischen Grundschnitte werden vorab geladen, die Ersatzschrift „Plex Fallback“ (`app/globals.css`) hat je Schnitt dieselben Maße; dadurch springt beim Laden kein Text um. Erweiterte lateinische Zeichen kommen nur bei Bedarf.
 
-- `--font-sans`: `ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"` (Tailwind-Standard).
+- `--font-sans`: `var(--font-plex-ext), var(--font-plex)`, danach die System-Schriften und Emoji-Schriften.
 - `--font-mono`: zeigt bewusst auf `var(--font-sans)`. **Keine Monospace-Schrift** in App und PDFs; Kennungen und Messwerte (Antragsnummer, Buchungsnummer, Geschäftsbedarfsnummer, Inventarnummer, IBAN, Token-Ausschnitte, Bestätigungswörter, Tastenkürzel) stehen in der normalen Schrift mit `tabular-nums`.
 - `font-feature-settings: "tnum" 1` NICHT global; stattdessen Utility `tabular-nums` auf allen Beträgen, Datumsspalten, Zählern.
-- **PDFs** betten weiterhin **IBM Plex** (SIL OFL 1.1, Quellen unter `app/fonts/`, generiert nach `lib/pdf-render/fonts.generated.ts`) ein, weil Chromium im Container keine verlässliche System-Schrift hat und Dokumente überall gleich aussehen müssen.
+- **PDFs** betten dieselbe Schrift ein (Quellen unter `app/fonts/`, generiert nach `lib/pdf-render/fonts.generated.ts`), weil Chromium im Container keine verlässliche System-Schrift hat und Dokumente überall gleich aussehen müssen.
 
 **Skala** (fest in rem, keine fluiden Größen; Tailwind-Standardnamen bleiben in ihrer Bedeutung, ergänzt um `small` und `2xs`):
 
@@ -447,7 +447,7 @@ Tailwind-Standard bleibt (`sm 640`, `md 768`, `lg 1024`, `xl 1280`, `2xl 1536`).
 - Die Befehlspalette (`components/shell/CommandPalette.tsx`) existiert genau einmal (in der Seitenleiste) und durchsucht clientseitig **nur bereits geladene Navigationsziele** (zugängliche Boards, Finanzübersichten, Kassenbücher, Inventare, Sitzungsbereiche, feste Seiten) und bietet Schnellaktionen. **Keine** Kartensuche und kein neuer Endpunkt. Der Mobilkopf öffnet dieselbe Instanz über das Fensterereignis `orlina:open-search`.
 - **Brotkrumen** stehen im Seitenkopf (§13).
 - Sticky-Elemente im Inhalt (Einstellungsnavigation, Admin-Navigation, Kartendetail-Seitenspalte, Report-Baukasten) kleben ab `lg` bei `top-6`; Sprungziele verwenden `scroll-mt-20 md:scroll-mt-6`, weil nur mobil eine Kopfleiste darüber liegt.
-- `html` reserviert den Platz der Bildlaufleiste immer (`scrollbar-gutter: stable`): kurze und lange Seiten sowie geöffnete Dialoge verschieben den Inhalt nicht seitlich.
+- `html` reserviert den Platz der Bildlaufleiste immer (`scrollbar-gutter: stable`): kurze und lange Seiten sowie geöffnete Dialoge verschieben den Inhalt nicht seitlich. Der Streifen nimmt bei offenem Dialog (`[aria-modal="true"]`) die abgedunkelte Farbe an.
 - Der interne Bereich unterbindet elastisches Überscrollen des Dokuments (`overscroll-behavior-y: none` auf `html`/`body`, solange die App-Shell geladen ist), damit die Seitenleiste nie mitrutscht. Öffentliche Seiten behalten das Browserverhalten.
 
 **Hauptbereich:** `bg-app`, Inhalt in `<main id="main">` mit Seitenrändern aus §3.5. Ein „Zum Inhalt springen“-Link ist das erste fokussierbare Element.
@@ -533,7 +533,7 @@ PageHeader („Board-Einstellungen“, Board-Name als Meta)
 └───────────────┴───────────────────────────────────────────┘
 ```
 
-- Ruhe beim Laden und Scrollen: Die Navigationsspalte ist schon im Server-HTML reserviert (`AutoSettingsLayout` liest die Bereiche erst im Browser, der Inhalt steht trotzdem sofort in der rechten Spalte). Der Seitenkopf hat oben keinen zusätzlichen Abstand, damit Kopf und Navigation beim ersten Scrollen nicht erst ein Stück mitlaufen. Ladeplatzhalter (`loading.tsx`) gelten nur für die Seite, deren Gerüst sie zeigen (Route-Gruppe, z. B. `inventar/[id]/(liste)`), nie für Unterseiten wie Einstellungen.
+- Ruhe beim Laden und Scrollen: Die Navigationsspalte ist schon im Server-HTML reserviert (`AutoSettingsLayout` liest die Bereiche erst im Browser, der Inhalt steht trotzdem sofort in der rechten Spalte). Der Seitenkopf hat oben keinen zusätzlichen Abstand, damit Kopf und Navigation beim ersten Scrollen nicht erst ein Stück mitlaufen. Routen haben keine Ladeplatzhalter (`loading.tsx`), siehe §13 Punkt 9.
 - Linke Spalte 220 px, `sticky top-20`, Gruppen mit Label (12/500 muted), Einträge 34 px hoch. Jeder Eintrag zeigt rechts einen **Zustands-Hinweis** (12 px): `An`/`Aus`, eine Anzahl (Freigaben, Trigger) oder einen Warnpunkt (`danger-600`, z. B. Nextcloud-Fehler, fehlende Pflichtfelder bei verknüpftem Standort). **Das ist die wichtigste Übersichtlichkeitsverbesserung der Einstellungen.**
 - Rechte Spalte max. 720 px: jeder Bereich ist eine `SettingsSection` = `<details open>`-basierte Card mit Kopf (Titel 16/600, Beschreibung 13 muted, Zustandsbadge rechts). **Desktop:** alle Bereiche standardmäßig **offen**, Klick in der Navigation scrollt hin (Anker `#spalten`) und hebt die Section 1,2 s mit `ring-2 ring-brand-200` hervor. **Mobil:** Navigation entfällt, Bereiche sind eingeklappt (bisheriges Verhalten). Die `<details>/<summary>`-Struktur bleibt erhalten (Tests!).
 - Bereiche, für die der Nutzer keine Rechte hat (delegierte Verwaltung), erscheinen **nicht** in der Navigation (Logik unverändert).
@@ -623,7 +623,7 @@ Für Ansichtswechsel (Kanban · Liste · Tabelle · Kalender), Monat/Jahr im Rep
 
 **Label & Hilfe:**
 - `.label`: 13/500 `text-primary`, `mb-1.5`. Optional-Kennzeichnung „(optional)“ in `text-muted` 400 — Pflichtfelder bekommen **kein** Sternchen; im öffentlichen Formular wird stattdessen über der Gruppe „Alle Felder sind Pflicht, außer …“ angegeben.
-- Hilfetext 13 `text-muted` `mt-1.5`. Fehlermeldung 13 `text-danger-700` mit `CircleAlert` 14 px, beginnt mit dem Problem, endet mit der Lösung.
+- Hilfetext 13 `text-muted` `mt-1.5`. Fehlermeldung 13 `text-danger-700` mit `CircleAlert` 14 px, beginnt mit dem Problem, endet mit der Lösung. Formularmeldungen tragen `role="alert"` und werden nach dem Absenden sichtbar gescrollt (`components/reveal-alert.ts`).
 
 **Checkbox / Radio / Switch:**
 - Checkbox 16 px, `rounded`, `accent-color: var(--action-primary)` als Basis, gestaltet über `appearance-none` + Check-Icon. Klickfläche ≥ 32 px durch das umschließende `<label>`.
@@ -706,7 +706,7 @@ Betrifft: Board-Tabellenansicht, Kassenbuch-Hauptbuch, Finanz-Antragsübersicht,
 - Overlay `bg-[var(--bg-overlay)]`, Eintritt Opazität 0→1 (180 ms); Dialog `rounded-2xl bg-surface shadow-xl`, Eintritt `translateY(8px) scale(.98)` → 0 (260 ms, `ease-out`).
 - Aufbau: Kopf `px-6 pt-5 pb-4` (Titel 16/600, optional Beschreibung 13 muted, Schließen-`IconButton` rechts oben) · Körper `px-6 pb-6`, scrollt intern (`max-h-[calc(100vh-10rem)] overflow-y-auto`) · Fuß `px-6 py-4 border-t border-subtle flex justify-end gap-2`, sticky.
 - Mobil (< `sm`): alle Dialoge außer `full` werden **Bottom-Sheets** (`rounded-t-2xl`, volle Breite, max. 92 vh, Griff oben).
-- Fokusfalle, `Escape` schließt (außer während laufender Aktion), Fokus kehrt zum Auslöser zurück. Portale bleiben (`AnchoredPopover`-Regeln unverändert).
+- Fokusfalle, `Escape` schließt (außer während laufender Aktion), Fokus kehrt zum Auslöser zurück. Scrollsperre, Fokus und `Escape` kommen für jeden Dialog aus `useDialog` (`components/ui/use-dialog.ts`). Ein offenes Menü, ein Kalender oder eine Vorschlagsliste schließt bei `Escape` zuerst nur sich selbst. Ein Klick auf den Hintergrund schließt nur, wenn er dort auch begonnen hat. Auswahlmenüs und Kalender öffnen überall als Portal (`AnchoredPopover`): nach oben, wenn unten kein Platz ist, und nie außerhalb des Bildes.
 - **Modal ist nicht die erste Wahl:** Inline-Bearbeitung, Popover oder eigene Seite bevorzugen. Modals nur für: Bestätigungen, kurze fokussierte Formulare, Vorschau/PDF, Spaltenkonfiguration.
 
 **Bestätigungsdialoge mit Tippwort (`DeleteConfirm`, `ConfirmButton`, `ConfirmDialog`) — einheitliches Muster:**
@@ -820,7 +820,7 @@ Position: rechts im Card-Kopf bzw. im PageHeader-Meta. Pro Zeile (Haushaltsplan)
   - Boards: „Noch keine Boards“ · „Boards sammeln Anträge und Aufgaben in Spalten. Lege dein erstes Board an oder lass dir eines freigeben.“ · [Neues Board]
   - Kanban-Spalte leer: nur gestrichelte Fläche 64 px „Karten hierher ziehen“ (12 muted), sichtbar nur während eines Drag-Vorgangs; sonst leere Spalte ohne Text.
   - Gefilterte Ergebnisse leer: „Keine Karten für diese Auswahl“ + [Filter zurücksetzen].
-- **Skeletons** statt Spinner in Inhalten: `bg-neutral-100 rounded-md`, Puls-Opazität 1 → .55 → 1 in 1,4 s (bei reduced motion statisch). Für `loading.tsx` von Board, Kassenbuch, Finanzen, Sitzung, Kartendetail jeweils ein Skeleton in der Form des Layouts.
+- **Skeletons** statt Spinner in Inhalten: `bg-neutral-100 rounded-md`, Puls-Opazität 1 → .55 → 1 in 1,4 s (bei reduced motion statisch). Keine `loading.tsx` je Route, siehe §13 Punkt 9.
 - **Fehlerseiten** (`error.tsx`, `not-found.tsx`): EmptyState-Muster mit Icon `CircleAlert`/`FileQuestion`, Text in Produktsprache, Aktionen „Neu laden“ / „Zur Startseite“.
 
 ### 7.5 Live-Aktualisierung
@@ -1217,10 +1217,13 @@ Keine Gestaltungsänderung über Kopfzeilen-Formatierung hinaus: Kopfzeile fett,
 ## 10. Barrierefreiheit & Browser-Oberflächen
 
 - **Kontrast:** Text ≥ 4,5:1 (auch Platzhalter und `text-muted` — deshalb `neutral-500 = #5F6B7C`), große Schrift/Icons ≥ 3:1. Text auf getönten Flächen nutzt die Stufe 800 derselben Farbe, nie Grau.
+- **Kontrastmodus (Windows):** Schalter, aktive Reiter/Segmente und Balken tragen dort eigene Kennzeichen (`@media (forced-colors: active)` in `app/globals.css`); neue Balken erhalten `meter-track`/`meter-fill`.
+- **Fokus am Rand:** Elemente in scrollenden oder abschneidenden Behältern (Reiterleisten, volle Listenzeilen) verwenden `focus-visible:shadow-focus-inset`, weil der äußere Ring dort abgeschnitten wird.
 - **Fokus:** sichtbarer Fokus auf **allen** interaktiven Elementen über `focus-visible` (Ring `--focus-ring` bzw. `outline-2 outline-brand-500 outline-offset-2` für Elemente ohne Rundung). Nie `outline-none` ohne Ersatz. **Keine Fokusrahmen nach Mausklicks:** Ringe/Outlines ausschließlich über `focus-visible` (bzw. `has-[:focus-visible]` für Container), nie über `focus:` oder `focus-within:`; eine Basisregel `:focus:not(:focus-visible) { outline: none }` unterdrückt Browser-Rahmen bei Maus- und programmatischem Fokus. Einzige Ausnahme sind Textfelder (dünne `border-brand-500`, zeigt die Eingabeposition).
-- **Tastatur:** Kanban-Drag über dnd-kit-KeyboardSensor (vorhanden) beibehalten; Menüs, Tabs, SegmentedControl, Select, Befehlspalette vollständig per Tastatur. `Escape` schließt Overlays.
+- **Tastatur:** Auf Kanban-Karten öffnet `Enter` die Karte, `Leertaste` nimmt sie auf bzw. legt sie ab, die Pfeiltasten verschieben, `Escape` bricht ab. Übrige sortierbare Listen verwenden `useSortSensors` (`components/ui/sortable.ts`) am Griff. Menüs, Tabs, SegmentedControl, Select, Befehlspalette vollständig per Tastatur. `Escape` schließt Overlays.
 - **Semantik:** genau eine `h1` pro Seite, Überschriften ohne Sprünge. Landmarks: `nav` (Sidebar, BottomNav), `header` (Topbar), `main`. Tabellen mit `<th scope>`.
 - **Live-Regionen:** SaveState `aria-live="polite"`, Toasts `role="status"`/`role="alert"`.
+- **Touch:** Kanban-Karten werden nach kurzem Halten (250 ms) verschoben, eine Wischbewegung scrollt.
 - **Zielgrößen:** mindestens 40×40 px auf Desktop, 44×44 px auf Touch (Icon-Buttons im Kanban-Kopf mobil 44 px).
 - **Reduzierte Bewegung:** §3.8.
 - **Browser-Oberflächen gestalten:**
@@ -1308,7 +1311,7 @@ Diese Punkte ersetzen die entsprechenden Vorgaben weiter oben.
 3. **Navigation seitlich, einklappbar:** Nach erneuter Rückmeldung ersetzt eine einklappbare Seitenleiste die Kopfleiste (§4.1). Sie nimmt eingeklappt nur 56 px Breite und keine Höhe weg, gruppiert die Bereiche und zeigt aussagekräftige Icons; Beschriftungen („Admin Panel“ usw.) und Sichtbarkeitsregeln bleiben. Die kompakteren Inhaltsbereiche (Einstellungsnavigation, dichtere Tabellen, Kopfbereiche) bleiben.
 4. **Einstellungsbereiche** bleiben auch auf dem Desktop eingeklappt (`<details>`), weil Tests und Gewohnheit sie per Klick öffnen. Die Abschnittsnavigation öffnet und markiert den gewählten Bereich und zeigt Zustände (An/Aus, Anzahl). Board-Einstellungen bauen die Navigation explizit auf. Kassenbuch, Finanzübersicht, Inventar, Sitzungsbereich und Konto verwenden `AutoSettingsLayout`, das die Navigation aus den `data-settings-*`-Attributen der Bereiche (`CollapsibleSection` mit `id`, `group`, `status`, `hint`) erzeugt und bei Änderungen per MutationObserver aktualisiert.
 5. **Vorlagen** verwenden Reiter (`NavTabs`) statt eines Einstellungs-Layouts, da nur drei Bereiche existieren.
-6. **Schriften** werden per `@font-face` in `app/globals.css` geladen (getrennt nach `latin`/`latin-ext` mit `unicode-range`), nicht über `next/font/local`.
+6. **Schriften** werden über `next/font/local` geladen (`app/fonts.ts`, getrennt nach `latin`/`latin-ext` mit `unicode-range`). Das frühere `@font-face` in `app/globals.css` ließ jede Seite beim Laden kurz in der System-Schrift erscheinen und danach neu umbrechen (29.12.2026).
 7. **Eingabefelder** sind wie die Buttons 36 px hoch (auch Auswahlfelder und DatePicker, `rounded-md`), kleine Buttons 28 px; Labels 13/500. Die 16-px-Schrift gegen iOS-Zoom bleibt mobil. Grund: Rückmeldung „kompakter, professioneller“. Überschriften `h1`–`h3` sind global um −0,011 em gesperrt, Seitentitel zusätzlich `tracking-tight`. Das Admin Panel nutzt eine 12-rem-Bereichsnavigation mit 32-px-Einträgen.
 8. **PDF-Erzeugung:** HTML/CSS-Templates, gerendert mit Chromium über `playwright-core` (Apache-2.0), statt eines reinen pdf-lib-Layoutmoduls; dadurch echte Typografie (Kerning, Umbruch, wiederholte Tabellenköpfe). `@pdf-lib/fontkit` entfällt. Struktur: `lib/pdf-render/` (Renderer, Dokument-Tokens, Zusammensetzen mit gestempelter Kopf-/Fußzeile, generierte Schrift-Einbettung). Fallback auf die bisherigen pdf-lib-Generatoren, falls Chromium fehlt. Text der TOP-Nummern bleibt ein zusammenhängender Textlauf, damit Suche und Textextraktion „TOP 1: Titel“ finden.
 9. **Rückmeldungen:** Ein globaler `Toaster` (`components/ui/Toaster.tsx`, im Root-Layout) zeigt flüchtige Bestätigungen (z. B. „Link kopiert“, „Token kopiert“). Ergebnisse von Server Actions bleiben inline neben dem auslösenden Formular, weil Tests und Bildschirmleser sie dort erwarten. Autosave zeigt einheitlich `SaveState` (Karteneditor, Haushaltsplan) mit den bisherigen Texten. Schalter verwenden die CSS-Klasse `.switch` auf nativen Checkboxen, damit Formulardaten und Server Actions unverändert bleiben. Tabellen (Board-Tabelle, Kassenbuch) bieten eine lokal gespeicherte Dichte-Umschaltung (`useDensity`/`DensityToggle`). Routen erhalten bewusst keine `loading.tsx`: Eine Suspense-Grenze lässt Next.js vor `notFound()`/`redirect()` mit Status 200 streamen, die HTTP-Status 404 und Weiterleitungen sind aber Teil der Zugriffsgrenzen. Einstellungsnavigationen rendern ihre Beschriftungen als generierten Inhalt mit `aria-label`, damit Bereichsnamen im Seitentext eindeutig bleiben.

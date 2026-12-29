@@ -3,10 +3,11 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { FileInput } from "@/components/FileInput";
 import { SubmitButton } from "@/components/SubmitButton";
+import { useFormAction } from "@/components/useFormAction";
 import {
   deleteInstructionFormAction,
   setInstructionFormAction,
@@ -25,10 +26,11 @@ export function InstructionFormSettings({
   };
 }) {
   const [selected, setSelected] = useState(false);
-  const [state, action, pending] = useActionState(
-    setInstructionFormAction.bind(null, boardId),
-    {} as State,
-  );
+  const [state, action, pending, formRef] = useFormAction(async (previous: State, form: FormData) => {
+    const result = await setInstructionFormAction(boardId, previous, form);
+    if (!result.error) setSelected(false);
+    return result;
+  }, {} as State);
   const hasTemplate = !!config.filename;
 
   return (
@@ -69,7 +71,7 @@ export function InstructionFormSettings({
         </div>
       )}
 
-      <form action={action} className="space-y-4">
+      <form ref={formRef} action={action} className="space-y-4">
         <label className="flex items-center gap-3 text-sm font-medium">
           <input
             type="checkbox"

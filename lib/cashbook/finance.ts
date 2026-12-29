@@ -7,6 +7,7 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boards, cards, cardBudgetPlans, cardBudgetPositions, cashbooks, cashbookEntries, financeBoardSources, users, type FinanceBoard } from "@/lib/db/schema";
 import { canAccessBoard } from "@/lib/authz";
+import { noForecastStatusIds } from "@/lib/application-board-roles";
 import { cashbookPermission } from "./access";
 import { effectiveCashbookEntries } from "./projection";
 import type { AntragRow } from "@/lib/finance-data";
@@ -16,8 +17,9 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
     const [ownerRow]=await db.select().from(users).where(eq(users.id,fb.ownerId));
     // System-owned overviews (fiscal years) read all sources; others need the owner's cashbook access.
     const owner=ownerRow?asResourceViewer(ownerRow):undefined;
-    if(!book||!owner||!ownerRow?.isSystem&&!["manage","read","write"].includes(await cashbookPermission(owner,book)??"")) throw new Error("Der Eigentümer der Finanzübersicht benötigt weiterhin Lesezugriff auf das verknüpfte Kassenbuch.");
-    const effective=effectiveCashbookEntries(await db.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.cashbookId,book.id)))).filter(entry=>entry.state==="posted");
+    // Kassenbuch im Papierkorb oder für den Eigentümer nicht mehr lesbar: Buchungen fehlen dann, die Übersicht weist darauf hin.
+    const cashbookReadable=!!book&&!!owner&&(ownerRow.isSystem||["manage","read","write"].includes(await cashbookPermission(owner,book)??""));
+    const effective=!cashbookReadable?[]:effectiveCashbookEntries(await db.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.cashbookId,book.id)))).filter(entry=>entry.state==="posted");
     // Einnahmen zählen nie als Ausgaben; sie werden getrennt je Einnahmetitel summiert.
     const posted=effective.filter(entry=>entry.kind!=="income");
     const received=new Map<string,number>();
@@ -38,7 +40,7 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
     const boardIds=[...new Set(allCards.map(card=>card.boardId))];
     const sourceBoards=boardIds.length?await db.select().from(boards).where(trashAnd(activeRows.boards, inArray(boards.id,boardIds))):[];
     const readableBoards=new Set<number>();
-    for(const board of sourceBoards)if(await canAccessBoard(owner,board))readableBoards.add(board.id);
+    for(const board of sourceBoards)if(owner&&await canAccessBoard(owner,board))readableBoards.add(board.id);
     const cardRows:AntragRow[]=[];
     for(const id of new Set([...cardIds,...linkedIds])){
         const card=allCards.find(row=>row.id===id),config=card?sources.find(row=>row.board.id===card.boardId):undefined;
@@ -56,11 +58,11 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
         for(const row of selectedRows)if(row.budgetTitle)forecast.set(row.budgetTitle,(forecast.get(row.budgetTitle)??0)+row.amount);
         // Live starts from all posted payments. Open applications on configured sources
         // raise each planned title to its plan when less has been paid so far; payments
-        // above the plan stay visible. Completed and expired applications count only
-        // their payments.
+        // above the plan stay visible. Completed, expired, rejected and withdrawn
+        // applications count only their payments.
         if(eligible&&card){
             const expired=config!.source.expiredStatusId===card.statusId;
-            if(!expired&&card.statusId!==config!.board.completedStatusId){
+            if(!expired&&!noForecastStatusIds(config!.board).includes(card.statusId)){
                 for(const [title,value] of forecast){const missing=value-(paid.get(title)??0);if(missing>0)live.set(title,(live.get(title)??0)+missing);}
             }
         }
@@ -70,5 +72,5 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
         const number=readable?card!.number:sourceEntry?.data.number??String(id);
         cardRows.push({id,number,title:readable?card!.title:`Antrag ${number}`,applicant:readable?card!.applicant:"",budgetTitle:titles.join(", "),decisionRef:readable?card!.decisionRef:null,instructionDate:readable?card!.instructionDate:null,transferDate:readable?card!.transferDate:null,accountId:readable?card!.accountId:null,approvedAmount:breakdown.reduce((sum,row)=>sum+row.outstanding,0),actualAmount:breakdown.reduce((sum,row)=>sum+row.paid,0),breakdown,...(!readable&&sourceEntry?{href:`/intern/kassenbuch/vorgang/${sourceEntry.id}`}:{})});
     }
-    return {live,actual,cardRows,income:{received,openingBalance:book.openingBalance,openingBalanceTitle:book.openingBalanceTitle}};
+    return {live,actual,cardRows,cashbookUnreadable:!cashbookReadable,income:cashbookReadable?{received,openingBalance:book.openingBalance,openingBalanceTitle:book.openingBalanceTitle}:null};
 }

@@ -8,12 +8,16 @@ import { Download } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useDialog } from "@/components/ui/use-dialog";
 import type { PdfEditorProps } from "./PdfEditor";
 
 const PdfEditor = dynamic(() => import("./PdfEditor"), {
   ssr: false,
   loading: () => (
-    <p className="p-6 text-sm text-slate-500">Viewer wird geladen…</p>
+    <div className="flex h-full flex-col">
+      <div className="min-h-14 border-b border-subtle bg-surface" />
+      <p role="status" className="flex-1 bg-neutral-800 p-6 text-sm text-neutral-300">Viewer wird geladen…</p>
+    </div>
   ),
 });
 
@@ -69,19 +73,8 @@ export function PdfViewerModal({
     onClose();
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !confirmClose) requestClose();
-    };
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, requestClose, confirmClose]);
+  const panel = useRef<HTMLDivElement>(null);
+  useDialog(open, panel, requestClose);
 
   // Beim erneuten Öffnen ohne alte Markierung starten.
   useEffect(() => {
@@ -103,7 +96,7 @@ export function PdfViewerModal({
         if (e.target === e.currentTarget) requestClose();
       }}
     >
-      <div className="flex h-full w-full max-w-[90rem] animate-dialog-in flex-col overflow-hidden bg-surface shadow-xl sm:h-[calc(100vh-3rem)] sm:rounded-2xl">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={filename} tabIndex={-1} className="outline-none flex h-full w-full max-w-[90rem] animate-dialog-in flex-col overflow-hidden bg-surface shadow-xl sm:h-[calc(100vh-3rem)] sm:rounded-2xl">
         {isPdf ? (
           <PdfEditor
             src={src}

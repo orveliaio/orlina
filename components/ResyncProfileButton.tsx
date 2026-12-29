@@ -5,6 +5,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { callAction } from "@/components/callAction";
 import { resyncProfileAction } from "@/app/intern/konto/actions";
 
 export function ResyncProfileButton() {
@@ -21,8 +22,8 @@ export function ResyncProfileButton() {
         onClick={() =>
           start(async () => {
             setMsg(null);
-            const r = await resyncProfileAction();
-            if (r.ok) {
+            const r = await callAction(() => resyncProfileAction());
+            if ("ok" in r && r.ok) {
               setMsg({ ok: true, text: "Profil aus dem SSO aktualisiert." });
               router.refresh();
             } else {

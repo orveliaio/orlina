@@ -3,22 +3,18 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { createLocationAction, createFinanceLocationAction, type State } from "@/app/admin/standorte/actions";
 
 export function CreateLocationForm({module="locations"}:{module?:"locations"|"finance"}) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useFormAction(
     module==="finance"?createFinanceLocationAction:createLocationAction,
     {} as State,
   );
-  const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (state.success) ref.current?.reset();
-  }, [state.success]);
 
   return (
     <form
-      ref={ref}
+      ref={formRef}
       action={action}
       noValidate
       className="card flex flex-wrap items-end gap-2 p-4"

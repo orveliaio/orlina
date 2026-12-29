@@ -105,7 +105,8 @@ export function MultiSelect({
       e.stopPropagation();
       close();
     } else if (e.key === "Tab") {
-      setOpen(false);
+      // Ohne preventDefault: Vom Auswahlfeld aus geht es normal zum nächsten Element.
+      close();
     }
   }
 
@@ -114,10 +115,7 @@ export function MultiSelect({
       ref={menuRef}
       className={`${portal ? "" : "absolute z-popover mt-1.5 "}w-full animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-sm shadow-lg`}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          close();
-        }
+        if (e.key === "Escape" || e.key === "Tab") handleKey(e);
       }}
     >
       {searchable && (
@@ -174,6 +172,7 @@ export function MultiSelect({
         type="button"
         id={id}
         aria-label={ariaLabel}
+        aria-describedby={ariaLabel ? `${menuId}-value` : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -198,10 +197,11 @@ export function MultiSelect({
         className={clsx(
           "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-strong bg-surface px-3 text-left text-sm text-primary shadow-xs transition-[border-color,box-shadow] duration-fast hover:border-neutral-400 focus:outline-none focus-visible:border-brand-500 focus-visible:shadow-focus",
           open && "border-brand-500 shadow-focus",
-          disabled && "cursor-not-allowed border-subtle bg-neutral-50 text-secondary hover:border-subtle",
+          // Als Variante statt über `disabled`: gilt so auch in einem gesperrten <fieldset>.
+          "disabled:cursor-not-allowed disabled:border-subtle disabled:bg-neutral-50 disabled:text-secondary disabled:hover:border-subtle",
         )}
       >
-        <span className={clsx("truncate", !summary && "text-disabled")}>{summary || placeholder}</span>
+        <span id={`${menuId}-value`} className={clsx("truncate", !summary && "text-disabled")}>{summary || placeholder}</span>
         <span className="flex shrink-0 items-center gap-1.5">
           {selectedLabels.length > 1 && (
             <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-neutral-100 px-1.5 text-2xs font-semibold tabular-nums text-secondary">

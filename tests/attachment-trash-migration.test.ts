@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateThrough, migrateToLatest } from "./helpers/migrations";
 test("file recycle-bin migration preserves all active attachments, frozen cards and existing resource-bin entries", {skip:!process.env.TEST_ATTACHMENT_TRASH_MIGRATION_DATABASE_URL}, async()=>{
  const url=process.env.TEST_ATTACHMENT_TRASH_MIGRATION_DATABASE_URL!;assert.match(new URL(url).pathname,/^\/orlina_workflows_upgrade_test_/);
  const pool=new Pool({connectionString:url}),temporary=await mkdtemp(join(tmpdir(),"orlina-file-trash-upgrade-"));
@@ -26,10 +27,9 @@ test("file recycle-bin migration preserves all active attachments, frozen cards 
   const client=await pool.connect();try{await client.query('BEGIN');const bin=(await client.query("insert into trash_entries(kind,entity_id,label,deleted_by,deleted_at,expires_at) values('board_template',$1,'Prior recycle bin',$2,now(),now()+interval '120 hours') returning id,deleted_at",[template,user])).rows[0];await client.query("select set_config('gremio.trash_move',$1,true)",[String(bin.id)]);await client.query("update board_templates set deleted_at=(select deleted_at from trash_entries where id=$1) where id=$2",[bin.id,template]);await client.query('COMMIT');}finally{client.release();}
   const tables=['users','boards','board_statuses','cards','attachments','board_templates','trash_entries'];const snapshot=()=>Promise.all(tables.map(async table=>[table,(await pool.query(`select * from ${table} order by id`)).rows] as const));
   const before=await snapshot();
-  // Later retention upgrades extend only the pending entry's deadline.
-  for(const [table,rows] of before)if(table==='trash_entries')for(const row of rows)if(row.state==='trashed')row.expires_at=new Date(new Date(row.deleted_at).getTime()+30*86400000);
-  await migrate(drizzle(pool),{migrationsFolder:'drizzle'});assert.deepEqual(await snapshot(),before);await migrate(drizzle(pool),{migrationsFolder:'drizzle'});assert.deepEqual(await snapshot(),before);
+  await migrateThrough(pool, 107);assert.deepEqual(await snapshot(),before);await migrateThrough(pool, 107);assert.deepEqual(await snapshot(),before);
   await assert.rejects(pool.query("delete from attachments where card_id=$1",[card]));
   const kinds=(await pool.query("select pg_get_constraintdef(oid) as definition from pg_constraint where conname='trash_entries_kind_check'")).rows[0].definition;assert.match(kinds,/attachment/);
+  await migrateToLatest(pool);
  }finally{await pool.end();await rm(temporary,{recursive:true,force:true});}
 });

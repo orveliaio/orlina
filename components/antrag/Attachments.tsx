@@ -10,6 +10,8 @@ import type { AttachmentKind } from "@/lib/constants";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { FileInput } from "@/components/FileInput";
 import { UploadQueue } from "@/components/UploadQueue";
+import { callAction } from "@/components/callAction";
+import { useFormAction } from "@/components/useFormAction";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
 import {
   deleteAttachmentAction,
@@ -29,14 +31,15 @@ export type AttachmentInvoice = { invoice?: InvoiceSummary | null; hasOriginal?:
 type Att = { id: number; filename: string; mime: string; folderId?: number | null } & AttachmentInvoice;
 
 export function AttachmentFolders({ cardId, folders, canEdit = true }: { cardId: number; folders: AttachmentFolder[]; canEdit?: boolean }) {
-  const [state, action, pending] = useActionState(createAttachmentFolderAction.bind(null, cardId), {} as State);
+  const [state, action, pending, formRef] = useFormAction(createAttachmentFolderAction.bind(null, cardId), {} as State);
+  if (!canEdit && !folders.length) return null;
   return (
     <div className="space-y-2 rounded-lg border border-subtle p-3">
       <div className="text-sm font-medium text-secondary">Ordner</div>
       {folders.length > 0 && <div className="flex flex-wrap gap-2">{folders.map((folder) => (
         <span key={folder.id} className="max-w-full break-words rounded bg-sunken px-2 py-1 text-sm"><Icon icon={Folder} size={14} className="mr-1 inline align-[-2px] text-muted" />{folder.name}</span>
       ))}</div>}
-      {canEdit && <form action={action} className="flex flex-wrap items-center gap-2">
+      {canEdit && <form ref={formRef} action={action} className="flex flex-wrap items-center gap-2">
         <input aria-label="Neuer Ordnername" name="name" required maxLength={120} placeholder="Neuer Ordnername" className="input min-w-0 flex-1" disabled={pending} />
         <button className="btn-secondary" disabled={pending}>{pending ? "Wird erstellt …" : "Ordner erstellen"}</button>
       </form>}
@@ -47,12 +50,12 @@ export function AttachmentFolders({ cardId, folders, canEdit = true }: { cardId:
 }
 
 function FileOrganization({ cardId, att, folders }: { cardId: number; att: Att; folders: AttachmentFolder[] }) {
-  const [state, action, pending] = useActionState(organizeAttachmentAction.bind(null, cardId, att.id), {} as State);
+  const [state, action, pending, formRef] = useFormAction(organizeAttachmentAction.bind(null, cardId, att.id), {} as State);
   const folder = folders.find((f) => f.id === att.folderId);
   return (
     <details className="mt-2 text-sm">
       <summary className="cursor-pointer break-words text-brand-600">Umbenennen / verschieben{folder ? ` · ${folder.name}` : ""}</summary>
-      <form key={`${att.filename}-${att.folderId}`} action={action} className="mt-2 flex flex-wrap items-end gap-2">
+      <form key={`${att.filename}-${att.folderId}`} ref={formRef} action={action} className="mt-2 flex flex-wrap items-end gap-2">
         <input type="hidden" name="originalFilename" value={att.filename} />
         <input type="hidden" name="originalFolderId" value={att.folderId ?? ""} />
         <label className="min-w-[8rem] flex-1">Dateiname
@@ -88,8 +91,8 @@ function UploadForm({
   triggerClassName?: string;
 }) {
   const [state, action, pending] = useActionState(
-    uploadAttachmentAction.bind(null, cardId, kind),
-    {} as State,
+    (previous: State, form: FormData): Promise<State> => callAction(() => uploadAttachmentAction(cardId, kind, previous, form)),
+    {},
   );
   const formRef = useRef<HTMLFormElement>(null);
   const [resetKey, setResetKey] = useState(0);
@@ -117,6 +120,8 @@ function UploadForm({
         onSelect={() => formRef.current?.requestSubmit()}
       />
       {state.error && <span className="text-sm text-danger-600">{state.error}</span>}
+      {/* Im Dialog „Neue Karte“ wechselt der Bereich nach dem Hochladen nicht zur Dateizeile. */}
+      {state.success && !hideStatus && <span role="status" className="text-sm text-success-700">{state.success}</span>}
     </form>
   );
 }

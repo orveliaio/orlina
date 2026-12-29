@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
 import { saveSmtpAction, verifySmtpAction, type EmailState } from "@/app/admin/email/actions";
 import { ACTION_ROW } from "@/components/ui/action-row";
 export type SmtpFormValues = { enabled: boolean; host: string; port: number; security: string; username: string | null; fromEmail: string; fromName: string; replyTo: string | null; hasPassword: boolean };
 export function SmtpSettingsForm({ initial }: { initial: SmtpFormValues }) {
-  const [state, action, pending] = useActionState(saveSmtpAction, {} as EmailState);
-  const [test, testAction, testing] = useActionState(verifySmtpAction, {} as EmailState);
+  const [state, action, pending, formRef] = useFormAction(saveSmtpAction, {} as EmailState);
+  const [test, testAction, testing, testRef] = useFormAction(verifySmtpAction, {} as EmailState);
   return <div className="space-y-4">
-    <form action={action} className="space-y-4" autoComplete="off">
+    <form ref={formRef} action={action} className="space-y-4" autoComplete="off">
       <label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" name="enabled" className="switch" defaultChecked={initial.enabled} disabled={pending} />E-Mail-Versand für diese Instanz aktivieren</label>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="label">SMTP-Host<input name="host" className="input" defaultValue={initial.host} required maxLength={253} /></label>
@@ -29,7 +29,7 @@ export function SmtpSettingsForm({ initial }: { initial: SmtpFormValues }) {
       </div>
       {state.error && <p role="alert" className="text-sm text-red-700">{state.error}</p>}{state.success && <p role="status" className="text-sm text-green-700">{state.success}</p>}
     </form>
-    <form id="smtp-verify" action={testAction} className="empty:hidden">
+    <form ref={testRef} id="smtp-verify" action={testAction} className="empty:hidden">
       {test.error && <p role="alert" className="text-sm text-red-700">{test.error}</p>}{test.success && <p role="status" className="text-sm text-green-700">{test.success}</p>}
     </form>
   </div>;

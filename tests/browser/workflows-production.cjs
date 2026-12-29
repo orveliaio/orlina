@@ -40,7 +40,7 @@ function readZipEntries(buffer) {
   const sso = await require('./synthetic-sso.cjs').startSyntheticSso();
   const child = spawn(process.execPath, [require.resolve('next/dist/bin/next'),'start','-p',String(port),'-H','127.0.0.1'], { cwd: process.env.ORLINA_TEST_BUILD_DIR || process.cwd(), env: { ...process.env, APP_BASE_URL: base, PUBLIC_BASE_URL: base, OIDC_ISSUER: sso.issuer, UPLOAD_DIR: uploadDir, NODE_ENV:'production' }, stdio:['ignore','pipe','pipe'] });
   let log=''; child.stdout.on('data',data=>{log+=data.toString();}); child.stderr.on('data',data=>{log+=data.toString();});
-  let browser, ownerId, boardId; const accountIds=[];
+  let browser, ownerId, boardId, financeId; const accountIds=[];
   const query = (sql,args=[])=>pool.query(sql,args);
   try {
     let ready=false;
@@ -138,30 +138,37 @@ function readZipEntries(buffer) {
     await attachmentSection.screenshot({path:join(output,'attachments-mobile.png')});
     await page.setViewportSize({width:1400,height:1000});
     assert.equal(await page.getByRole('button',{name:'Weiteren Haushaltstitel hinzufügen',exact:true}).count(),0);
-    await page.goto(`${base}/intern/board/${boardId}/einstellungen`);
-    await page.getByText('Allgemein',{exact:true}).click();
-    const applicationToggle = page.getByRole('checkbox',{name:'Antragsboard: Haushaltstitel auf Karten einplanen',exact:true});
-    await applicationToggle.check();
-    const generalForm = page.locator('form').filter({has:applicationToggle});
-    await generalForm.getByRole('button',{name:'Speichern',exact:true}).click();
-    await generalForm.getByText('Gespeichert.',{exact:true}).waitFor();
-    assert.equal(await applicationToggle.isChecked(),true,'successful action must not reset board toggle');
+    // Boards from before the board types are converted once by an admin (typed confirmation).
+    financeId=(await query("insert into finance_boards(name,owner_id) values ($1,$2) returning id",[suffix+'-catalog',ownerId])).rows[0].id;
+    await query("insert into finance_plan_items(finance_board_id,kind,haushaltstitel,title) values ($1,'expense','Planning-1200','Material'),($1,'expense','Planning-1300','Travel')",[financeId]);
+    await query('update accounts set finance_board_id=$1 where id=any($2::int[])',[financeId,accountIds]);
+    await page.goto(`${base}/admin/antragsboards`);
+    await page.getByText(/Alte Boards umwandeln/).first().click();
+    await page.getByRole('button',{name:'In Antragsboard umwandeln',exact:true}).click();
+    const conversion=page.getByRole('dialog');
+    assert.equal(await conversion.getByRole('button',{name:'Umwandeln',exact:true}).isDisabled(),true);
+    await conversion.getByRole('textbox').fill('UMWANDELN');
+    await conversion.getByRole('button',{name:'Umwandeln',exact:true}).click();
+    await page.waitForURL(url=>url.pathname===`/intern/board/${boardId}/einstellungen`);
+    await page.screenshot({path:join(output,'board-converted.png'),fullPage:true});
     assert.equal((await query('select is_application_board from boards where id=$1',[boardId])).rows[0].is_application_board,true);
     await page.goto(`${base}/intern/card/${card.id}`);
     const plan = page.locator('section').filter({has:page.getByRole('heading',{name:'Haushaltstitel einplanen',exact:true})});
     await plan.getByRole('button',{name:'Haushaltstitel einplanen',exact:true}).click();
-    await plan.getByLabel('Betrag (€)',{exact:true}).fill('100');
-    await plan.getByLabel('Haushaltstitel',{exact:true}).fill('Planning-1200');
+    await plan.getByLabel('Betrag Zeile 1',{exact:true}).fill('100');
+    await plan.getByRole('button',{name:'Haushaltstitel Zeile 1',exact:true}).click();
+    await page.getByRole('option',{name:'Planning-1200 — Material',exact:true}).click();
     await plan.getByRole('button',{name:'Weiteren Titel hinzufügen',exact:true}).click();
-    await plan.getByLabel('Betrag (€)',{exact:true}).nth(1).fill('250,50');
-    await plan.getByLabel('Haushaltstitel',{exact:true}).nth(1).fill('Planning-1300');
+    await plan.getByLabel('Betrag Zeile 2',{exact:true}).fill('250,50');
+    await plan.getByRole('button',{name:'Haushaltstitel Zeile 2',exact:true}).click();
+    await page.getByRole('option',{name:'Planning-1300 — Travel',exact:true}).click();
     await plan.getByRole('button',{name:'Einplanung speichern',exact:true}).click();
-    await plan.getByRole('status').filter({hasText:'Gespeichert.'}).waitFor();
-    assert.deepEqual((await query('select allocations from card_budget_plans where card_id=$1',[card.id])).rows[0].allocations,[{amount:10000,budgetTitle:'Planning-1200'},{amount:25050,budgetTitle:'Planning-1300'}]);
+    await plan.getByRole('status').filter({hasText:'Einplanung gespeichert.'}).waitFor();
+    assert.deepEqual((await query('select allocations from card_budget_plans where card_id=$1',[card.id])).rows[0].allocations,[{amount:10000,budgetTitle:'Planning-1200',accountId:accs[1].id},{amount:25050,budgetTitle:'Planning-1300',accountId:accs[1].id}]);
     const originalAmounts=(await query('select budget_title,account_id,requested_amount,approved_amount,actual_amount from cards where id=$1',[card.id])).rows[0];
     assert.deepEqual(originalAmounts,{budget_title:'12345',account_id:accs[0].id,requested_amount:20000,approved_amount:15000,actual_amount:13000});
     await page.reload();
-    await page.getByText('100,00 € aus Titel Planning-1200 und 250,50 € aus Titel Planning-1300',{exact:true}).waitFor();
+    await plan.getByText('Haushaltstitel Planning-1200',{exact:true}).waitFor();await plan.getByText('Haushaltstitel Planning-1300',{exact:true}).waitFor();await plan.getByText('350,50 €',{exact:true}).waitFor();
     // Synthetic legacy rows simulate an upgraded instance; ordinary app data is untouched.
     await query("insert into card_budget_positions(id,card_id,position,budget_title,account_id,requested_amount,approved_amount,actual_amount) values ($1,$2,0,'12345',$3,20000,15000,13000),($4,$2,1,null,$5,null,null,null)",[randomUUID(),card.id,accs[0].id,randomUUID(),accs[1].id]);
     await query("update cards set budget_mode='positions',budget_title=null,account_id=null,budget_revision=budget_revision+1 where id=$1",[card.id]);
@@ -237,6 +244,7 @@ function readZipEntries(buffer) {
     await new Promise(resolve=>child.exitCode!==null?resolve():child.once('exit',resolve));
     if(boardId)await query('delete from boards where id=$1',[boardId]);
     if(accountIds.length)await query('delete from accounts where id=any($1::int[])',[accountIds]);
+    if(financeId)await query('delete from finance_boards where id=$1',[financeId]);
     if(ownerId)await query('delete from users where id=$1',[ownerId]);
     await pool.end();await sso.close();
   }

@@ -13,7 +13,9 @@ import { lockApplicationCard, LockGateError } from "@/lib/card-lock";
 import { CardFrozenError } from "@/lib/card-freeze";
 import { writeBudgetPlan } from "@/lib/card-budget-plan-db";
 import { BudgetPlanError } from "@/lib/card-budget-plan";
+import { inheritDavonPositions } from "@/lib/application-portal/item-plan";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
+import { sanitizeSingleLine } from "@/lib/text";
 
 export const lockCardSchema = z.object({ confirm: z.literal(true), expectedStatusId: z.number().int().positive().max(2147483647), acknowledgeUnsigned: z.literal(true).optional() }).strict();
 export const budgetPlanWriteSchema = z.object({
@@ -49,7 +51,12 @@ export async function budgetPlanApi(req: Request, id: string) {
     const parsed = budgetPlanWriteSchema.safeParse(body.body);
     if (!parsed.success) return apiError(400, "Ungültige Einplanung; revision und vollständige allocations erforderlich.");
     try {
-      await writeBudgetPlan(r.ctx.user, r.card.id, parsed.data.revision, parsed.data.allocations.map(row => ({ amount: (row.amountCents / 100).toFixed(2), budgetTitle: row.budgetTitle, ...(row.accountId!==undefined?{accountId:row.accountId}:{}) })), {confirmAccountChange:parsed.data.confirmAccountChange,correction:parsed.data.correction});
+      // Die API kennt keine davon-Positionen; ohne Übernahme gingen sie bei jeder Änderung verloren.
+      // Maßgeblich ist der Stand der gesendeten Revision, die writeBudgetPlan unter Sperre prüft.
+      const [current] = await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, r.card.id)));
+      const defaultAccountId = r.board.defaultAccountId ?? (r.board.legacyFinanceFields ? r.card.accountId : null);
+      const inherited = inheritDavonPositions(parsed.data.allocations.map(row => ({ amount: row.amountCents, budgetTitle: sanitizeSingleLine(row.budgetTitle), accountId: row.accountId === undefined ? defaultAccountId : row.accountId })), current?.revision === parsed.data.revision ? current.allocations : []);
+      await writeBudgetPlan(r.ctx.user, r.card.id, parsed.data.revision, parsed.data.allocations.map((row, index) => ({ amount: (row.amountCents / 100).toFixed(2), budgetTitle: row.budgetTitle, ...(row.accountId!==undefined?{accountId:row.accountId}:{}), ...(inherited[index].davonId!=null?{davonId:inherited[index].davonId}:{}) })), {confirmAccountChange:parsed.data.confirmAccountChange,correction:parsed.data.correction});
     } catch (error) {
       if (error instanceof CardFrozenError || error instanceof BudgetPlanError) return apiError(409, error.message);
       throw error;

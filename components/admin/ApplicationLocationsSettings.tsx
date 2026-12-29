@@ -18,6 +18,7 @@ import {ApplicationModuleControl} from "@/components/admin/ApplicationModuleCont
 import {OfferThresholdForm,PortalSettingsForm} from "@/components/admin/PortalSettingsForms";
 import {getApplicationSettings} from "@/lib/application-portal/settings";
 import {applicationRoleIssues} from "@/lib/application-board-roles";
+import {acceptsApplications,NO_APPLICATION_UPLOADS_MESSAGE} from "@/lib/location-board-fields";
 
 export async function ApplicationLocationsSettings({module}:{module:ApplicationModule}) {
   // Nicht nur im Layout: Guard in JEDEM Handler (CLAUDE.md) — Layout-Guards
@@ -43,10 +44,13 @@ export async function ApplicationLocationsSettings({module}:{module:ApplicationM
     .orderBy(boardStatuses.position);
 
   const fieldRows=await db.select().from(boardCardFields);
-  const boardsWithStatuses = allBoards.map((b) => ({
+  // Ungeeignete Boards nur noch zeigen, wenn ein Standort bereits auf sie zeigt.
+  const selectable = allBoards.filter((b) => acceptsApplications(b) || allLocations.some((loc) => loc.targetBoardId === b.id));
+  const boardsWithStatuses = selectable.map((b) => ({
     id: b.id,
     name: b.name,
-    missingRequiredFields:[...(module==="finance"&&applicationRoleIssues(b,allStatuses.filter(s=>s.boardId===b.id)).length?["Pflichtspalten (Board-Einstellungen)"]:[]),...APPLICATION_REQUIRED_CARD_FIELD_KEYS.filter(key=>module!=="finance"||!["finance_request","student_card"].includes(key)||b.attachmentFields==null||b.attachmentFields.includes(key)).filter(key=>!fieldRows.some(field=>field.boardId===b.id&&field.fieldKey===key&&field.visible)).map(key=>CARD_FIELD_LABELS[key as CardFieldKey])],
+    unsuitable: acceptsApplications(b) ? undefined : NO_APPLICATION_UPLOADS_MESSAGE,
+    missingRequiredFields:[...(module==="finance"&&applicationRoleIssues(b,allStatuses.filter(s=>s.boardId===b.id)).length?["Pflichtspalten (Board-Einstellungen)"]:[]),...APPLICATION_REQUIRED_CARD_FIELD_KEYS.filter(key=>!fieldRows.some(field=>field.boardId===b.id&&field.fieldKey===key&&field.visible)).map(key=>CARD_FIELD_LABELS[key as CardFieldKey])],
     statuses: allStatuses
       .filter((s) => s.boardId === b.id)
       .map((s) => ({ id: s.id, name: s.name })),
@@ -69,9 +73,9 @@ export async function ApplicationLocationsSettings({module}:{module:ApplicationM
       {portal&&<section className="card space-y-3 p-5"><h3 className="font-semibold">Antragsportal</h3><p className="text-sm text-slate-500">Finanzanträge werden ausschließlich über den Antragsassistenten gestellt. Orlina erzeugt daraus ein gesiegeltes Antrags-PDF (Siegelzertifikat unter „Antragssiegel“). Ziel-Boards brauchen vollständige Pflichtspalten sowie die Anhangsbereiche Finanzantrag und Studierendenausweis.</p><PortalSettingsForm revision={portal.revision} declarationText={portal.declarationText} declarationVersion={portal.declarationVersion} privacyUrl={portal.privacyUrl}/></section>}
       <CreateLocationForm module={module}/>
 
-      {allBoards.length === 0 && (
+      {selectable.length === 0 && (
         <p className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
-          {module==="finance"?"Es gibt noch keine Antragsboards. Erstelle zuerst ein Antragsboard im Admin Panel.":"Es gibt noch keine Boards. Lege zuerst ein Board an, um Standorte darauf zu routen."}
+          {module==="finance"?"Es gibt noch kein Antragsboard mit den Anhangsbereichen Finanzantrag und Studierendenausweis. Erstelle zuerst eines im Admin Panel.":"Es gibt noch kein Board mit den Anhangsbereichen Finanzantrag und Studierendenausweis. Erstelle zuerst ein Antragsboard im Admin Panel, um Standorte darauf zu routen."}
         </p>
       )}
       {allLocations.map((loc) => (

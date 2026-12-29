@@ -256,6 +256,7 @@ export function InventoryBoardView({
         {showAvail && (
           <Select
             className="w-auto"
+            ariaLabel="Verfügbarkeit"
             placeholder="Verfügbarkeit: alle"
             value={fAvail}
             onChange={setFAvail}
@@ -586,6 +587,7 @@ function FilterSelect({
   return (
     <Select
       className="w-auto"
+      ariaLabel={label}
       placeholder={`${label}: alle`}
       searchable={options.length > 8}
       value={value == null ? "" : String(value)}

@@ -4,6 +4,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { callAction } from "@/components/callAction";
 import { Modal } from "@/components/Modal";
 import { ConfirmError, ConfirmFooter, ConfirmInput, ConfirmLead, Kbd } from "@/components/ui/ConfirmParts";
 
@@ -72,14 +73,14 @@ export function DeleteConfirm({
           />
         ) : (
           <div>
-            <label className="label">Zum Löschen „{word}" eingeben</label>
+            <label className="block"><span className="label">Zum Löschen „{word}" eingeben</span>
             <ConfirmInput
               matched={armed}
               className="w-48"
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder={word}
-            />
+            /></label>
           </div>
         ))}
       <button
@@ -96,8 +97,9 @@ export function DeleteConfirm({
         {buttonLabel}
       </button>
 
-      <Modal open={open} onClose={() => setOpen(false)} title={title}>
+      <Modal open={open} busy={pending} onClose={() => setOpen(false)} title={title}>
         <ConfirmLead>
+          {requireWord && recycleBin && message && <p className="mb-3">{message}</p>}
           <p>
             {requireWord && recycleBin ? recycleBinMessage ?? "Dieser Eintrag wird mit seinen zugehörigen Inhalten und Dateien für 30 Tage in den Papierkorb verschoben. Nur Admins können ihn dort wiederherstellen oder sofort endgültig löschen. Nach Ablauf der Frist erfolgt die endgültige Löschung automatisch bei der täglichen Bereinigung." : message ?? "Diese Aktion kann nicht rückgängig gemacht werden."}
           </p>
@@ -124,6 +126,7 @@ export function DeleteConfirm({
           <button
             type="button"
             onClick={() => setOpen(false)}
+            disabled={pending}
             className="btn-secondary"
           >
             Abbrechen
@@ -133,10 +136,11 @@ export function DeleteConfirm({
             disabled={disabled || pending || !armed || (confirmName !== undefined && name !== confirmName)}
             onClick={() =>
               startTransition(async () => {
-                const r = confirmName !== undefined ? await action(requireWord ? text : undefined, name) : requireWord ? await action(text) : await action();
+                const r = await callAction(() => confirmName !== undefined ? action(requireWord ? text : undefined, name) : requireWord ? action(text) : action());
                 if (r && "error" in r && r.error) {
                   setError(r.error);
                 } else {
+                  setText("");
                   setOpen(false);
                 }
               })

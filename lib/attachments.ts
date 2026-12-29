@@ -146,13 +146,15 @@ export function contentDisposition(
   filename: string,
   type: "inline" | "attachment" = "attachment",
 ): string {
+  // Ein beim Kürzen halbiertes Emoji ließe encodeURIComponent werfen.
+  const name = filename.replace(/\p{Surrogate}/gu, "");
   const ascii =
-    filename
+    name
       .normalize("NFKD")
       .replace(/[^\x20-\x7E]/g, "") // alles außerhalb druckbarem ASCII raus
       .replace(/["\\]/g, "_")
       .trim() || "datei";
-  return `${type}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
 /** Upload validieren. Gibt Fehlermeldung zurück oder null. */

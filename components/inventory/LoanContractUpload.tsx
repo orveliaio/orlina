@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -34,19 +34,12 @@ export function LoanContractUpload({
   docs: InventoryAttachment[];
   hasCert?: boolean;
 }) {
-  const [state, action] = useActionState(
+  const [state, action, , formRef] = useFormAction(
     uploadLoanContractAction,
     {} as AttachmentState,
   );
-  const formRef = useRef<HTMLFormElement>(null);
-  const [resetKey, setResetKey] = useState(0);
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
-    }
-  }, [state.ok]);
 
+  if (!canEdit && !docs.length) return null;
   return (
     <div className="mt-3 rounded-lg border border-subtle bg-sunken/40 p-3">
       <p className="mb-1.5 text-xs font-medium text-muted">
@@ -87,6 +80,7 @@ export function LoanContractUpload({
         <input type="hidden" name="loanId" value={loanId} />
         <Select
           name="kind"
+          ariaLabel="Art der Datei"
           defaultValue="loan_contract"
           className="w-full sm:w-44"
           options={[
@@ -94,7 +88,7 @@ export function LoanContractUpload({
             { value: "loan_request", label: "Leihantrag" },
           ]}
         />
-        <FileInput key={resetKey} name="file" accept=".pdf" required />
+        <FileInput name="file" accept=".pdf" required />
         <SubmitButton className="btn-secondary shrink-0">
           Hochladen
         </SubmitButton>

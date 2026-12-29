@@ -16,5 +16,6 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string}>}
  const accounts=view==="live"||view==="actual"?data.expenseAccountNames:data.accountNames;
  table.subtitle=`${board.name} · ${accounts.length>1?"Konten":"Konto"}: ${accounts.length?accounts.join(", "):"nicht festgelegt"}`;
  if(data.inaccessible.length)table.notes=[...(table.notes??[]),`Datenumfang: ${data.inaccessible.length} Quellboards wegen fehlender Rechte nicht berücksichtigt.`];
+ if(data.cashbookUnreadable)table.notes=[...(table.notes??[]),"Datenumfang: Das Kassenbuch ist nicht verfügbar oder für den Eigentümer der Finanzübersicht nicht lesbar. Buchungen sind nicht berücksichtigt."];
  return exportDownload(request,table,`${board.name}_${VIEW_TITLES[view]}`);
 }

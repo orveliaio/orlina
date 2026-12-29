@@ -65,6 +65,13 @@ export async function accessibleMeetings(user: User) {
   const rows=await db.select().from(meetings).where(trashAnd(activeRows.meetings, inArray(meetings.areaId,areas.map(a=>a.id)))).orderBy(desc(meetings.startsAt),desc(meetings.id));
   return rows.map(meeting=>{const area=areas.find(a=>a.id===meeting.areaId)!;return {...meeting,ownerId:area.ownerId,committee:area.name,publicNumbering:area.publicNumbering,nonPublicNumbering:area.nonPublicNumbering,firstSection:area.firstSection};});
 }
+/** Nicht abgeschlossene Sitzungen samt eigener Zugriffsstufe; die Stufe hängt nur am Bereich und wird je Bereich einmal ermittelt. */
+export async function openMeetings(user: User, rows?: Awaited<ReturnType<typeof accessibleMeetings>>) {
+  const open=(rows??await accessibleMeetings(user)).filter(meeting=>meeting.state!=="closed");
+  const levels=new Map<number,"read"|"write"|null>();
+  for(const meeting of open)if(!levels.has(meeting.areaId))levels.set(meeting.areaId,await meetingAccessLevel(user,meeting));
+  return open.map(meeting=>({...meeting,accessLevel:levels.get(meeting.areaId)??null}));
+}
 export async function requireTopic(user: User, id: number, edit = false) {
   if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw new MeetingError("Kein Zugriff.");
   const [topic] = await db.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.id, id)));
@@ -92,7 +99,7 @@ export async function personalTopics(user: User,view:"active"|"past"="active") {
   if(!user.isActive)return [];
   const own=await db.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(isNull(meetingTopics.meetingId), eq(meetingTopics.createdBy, user.id), view==="past"?or(eq(meetingTopics.state,"treated"),sql`${meetingTopics.resolvedAt} is not null`):and(sql`${meetingTopics.state} <> 'treated'`,isNull(meetingTopics.resolvedAt))))).orderBy(desc(meetingTopics.id));
   if(view==="past")return own;
-  const untracked=await db.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(eq(meetingTopics.createdBy,user.id),sql`${meetingTopics.meetingId} is not null`,isNull(meetingTopics.originTopicId),eq(meetingTopics.state,"withdrawn"))));
+  const untracked=await db.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(eq(meetingTopics.createdBy,user.id),sql`${meetingTopics.meetingId} is not null`,isNull(meetingTopics.originTopicId),eq(meetingTopics.isFinanceItem,false),eq(meetingTopics.state,"withdrawn"))));
   for(const row of untracked){try{await requireTopic(user,row.id);own.push(row);}catch{/* No source content without current session access. */}}
   return own.sort((a,b)=>b.id-a.id);
 }

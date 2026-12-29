@@ -42,6 +42,7 @@ export default async function AdminRegisterPage({ params }: { params: Promise<{ 
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader
+        level="h2"
         title={register.name}
         breadcrumbs={[{ label: "Beschlussregister", href: "/admin/beschlussregister" }, { label: register.name }]}
         description="Einstellungen dieses Unterregisters. Nur Admins können sie ändern."

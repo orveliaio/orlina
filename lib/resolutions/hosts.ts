@@ -30,7 +30,7 @@ export function resolutionsOrigin(): string | null {
 }
 
 function portalOrigin(): string | null {
-  return origin(process.env.PUBLIC_BASE_URL ?? process.env.APP_BASE_URL)?.origin ?? null;
+  return origin(process.env.PUBLIC_BASE_URL || process.env.APP_BASE_URL)?.origin ?? null;
 }
 
 /** Link auf das öffentliche Beschlussregister (absolut, sobald eine eigene Domain gesetzt ist). */
@@ -55,7 +55,7 @@ function isPortalPath(pathname: string): boolean {
  */
 export function planResolutionHostRedirect(host: string | null, pathname: string, search: string): string | null {
   const own = origin(process.env.RESOLUTIONS_BASE_URL);
-  const portal = origin(process.env.PUBLIC_BASE_URL ?? process.env.APP_BASE_URL);
+  const portal = origin(process.env.PUBLIC_BASE_URL || process.env.APP_BASE_URL);
   if (!own || !host) return null;
   const requestHost = host.split(",")[0].trim().toLowerCase();
   if (requestHost === own.host.toLowerCase()) {

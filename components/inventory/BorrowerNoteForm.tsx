@@ -5,7 +5,8 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { Check } from "lucide-react";
-import { useActionState, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useFormAction } from "@/components/useFormAction";
 import { SubmitButton } from "@/components/SubmitButton";
 import {
   setLoanBorrowerNoteAction,
@@ -20,7 +21,7 @@ export function BorrowerNoteForm({
   loanId: number;
   initial: string;
 }) {
-  const [state, action] = useActionState(
+  const [state, action, , formRef] = useFormAction(
     setLoanBorrowerNoteAction,
     {} as BorrowerNoteState,
   );
@@ -34,7 +35,7 @@ export function BorrowerNoteForm({
   }, [state]);
 
   return (
-    <form action={action} className="card space-y-2 p-5">
+    <form ref={formRef} action={action} className="card space-y-2 p-5">
       <input type="hidden" name="loanId" value={loanId} />
       <div>
         <h2 className="text-base font-semibold text-primary">Hinweise für den Entleiher</h2>
@@ -44,6 +45,7 @@ export function BorrowerNoteForm({
       </div>
       <textarea
         name="borrowerNote"
+        aria-label="Hinweise für den Entleiher"
         rows={3}
         className="input"
         defaultValue={initial}

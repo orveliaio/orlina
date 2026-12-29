@@ -17,7 +17,8 @@ import { groups, inventoryBoardAccess, inventoryBoardFields, inventoryBoards, in
 
 import { requireInventoryBoardManage, requireInventorySettingsAccess } from "@/lib/inventory";
 
-import { createLoanBoardForInventory } from "@/lib/boards";
+import { createLoanBoardForInventory, LoanTrackingActiveError } from "@/lib/boards";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { INVENTORY_FIELD_KEYS } from "@/lib/inventory-fields";
 
 export type LoanBoardState = { error?: string; success?: string };
@@ -66,7 +67,8 @@ export async function updateInventoryNumberingAction(
     code: "",
     separator: str("separator", 3) || "_",
     padding: clampInt(formData.get("padding"), 0, 10),
-    next: clampInt(formData.get("next"), 1, 1_000_000_000),
+    // Ohne `next` bleibt der Zähler, wie er ist: Während das Formular offen war, können Nummern vergeben worden sein.
+    ...(formData.has("next") ? { next: clampInt(formData.get("next"), 1, 1_000_000_000) } : {}),
   };
   // Upsert: ältere Boards haben evtl. noch keine Nummerierungs-Zeile.
   await db
@@ -82,9 +84,9 @@ export async function updateInventoryNumberingAction(
 export async function renameInventoryBoardAction(formData: FormData) {
   const boardId = Number(formData.get("boardId"));
   await requireInventoryBoardManage(boardId);
-  const name = String(formData.get("name") ?? "").trim().slice(0, 120);
+  const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   const description =
-    String(formData.get("description") ?? "").trim().slice(0, 500) || null;
+    sanitizeMultiLine(formData.get("description")).slice(0, 500) || null;
   if (!name) return;
   await db
     .update(inventoryBoards)
@@ -117,9 +119,14 @@ export async function activateLoanTrackingAction(
     return { error: "Aufgabentracking ist bereits aktiv." };
   }
   const name =
-    String(formData.get("boardName") ?? "").trim().slice(0, 120) ||
+    sanitizeSingleLine(formData.get("boardName")).slice(0, 120) ||
     `${board.name} – Leihvorgänge`;
-  await createLoanBoardForInventory(board, name);
+  try {
+    await createLoanBoardForInventory(board, name);
+  } catch (e) {
+    if (!(e instanceof LoanTrackingActiveError)) throw e;
+    return { error: e.message };
+  }
   revLoanBoard(boardId);
   return { success: "Leihvorgang-Board erstellt." };
 }

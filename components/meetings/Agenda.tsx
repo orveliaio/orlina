@@ -3,7 +3,7 @@
 "use client";
 import { Icon } from "@/components/ui/Icon";
 import { ArrowRight, Banknote, ChevronRight, ChevronsDownUp, ChevronsUpDown, Clock, EyeOff, GripVertical, Paperclip, UserRound } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -14,16 +14,23 @@ import { agendaTopics, agendaSections, agendaSectionLabels, type AgendaSettings,
 import { topicKinds,topicStates } from "@/lib/meetings/validation";
 type AgendaItem = { isFinanceItem?:boolean;motion?:string; isMiscellaneous?:boolean; section?:AgendaSection; transferred?:boolean; isFinanceTopic?:boolean; documentCount?:number; parentId: number|null; position:number;state:string;id: number; title: string; durationMinutes: number; kind: keyof typeof topicKinds; confidential: boolean; presenter: string };
 type Fold = { count: number; collapsed: boolean; toggle: () => void };
+const COLLAPSED_STYLE = "agenda-collapsed";
+/**
+ * Läuft beim Laden einer ganzen Seite, bevor React startet: Blendet die persönlich eingeklappten Unter-TOPs schon
+ * im ersten Bild aus. Ohne das erschien die Tagesordnung kurz ausgeklappt und sprang dann zusammen.
+ */
+const collapseBeforePaint = (storageKey: string) => `try{var c=JSON.parse(localStorage.getItem(${JSON.stringify(storageKey)})||"[]").filter(Number.isInteger);if(c.length){var s=document.createElement("style");s.id="${COLLAPSED_STYLE}";s.textContent=c.map(function(id){return'[data-agenda-parent="'+id+'"]'}).join(",")+"{display:none}";document.head.append(s)}}catch(e){}`;
+const never = () => () => {};
 const RED_STATES = ["deferred","withdrawn"];
-function AgendaRow({ item, number, time, editable, showGrip, actions, trail, fold }: { item: AgendaItem; number: string; time: string; editable: boolean; showGrip: boolean; actions?:React.ReactNode; trail?:React.ReactNode; fold?: Fold }) {
+function AgendaRow({ item, group, number, time, editable, showGrip, actions, trail, fold }: { item: AgendaItem; group?: number; number: string; time: string; editable: boolean; showGrip: boolean; actions?:React.ReactNode; trail?:React.ReactNode; fold?: Fold }) {
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !editable||item.transferred||item.isMiscellaneous });
   const sub = item.parentId!=null, red = RED_STATES.includes(item.state);
   // „Eingeplant“ ist der Normalfall auf der Tagesordnung; die Pill erscheint nur bei abweichendem Status (vertagt/zurückgezogen rot).
   const showState = item.state!=="scheduled" || item.transferred;
-  return <li data-live-refresh-block={isDragging} ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`relative flex flex-wrap items-start gap-1.5 px-2 py-3 transition-colors duration-fast first:rounded-t-xl last:rounded-b-xl sm:gap-2 sm:px-3 ${isDragging?"z-10 rounded-xl bg-surface shadow-md ring-2 ring-brand-400":"hover:bg-surface-hover"} ${sub?"bg-sunken/40":""}`}>
+  return <li data-agenda-parent={group} data-live-refresh-block={isDragging} ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`relative flex flex-wrap items-start gap-1.5 px-2 py-3 transition-colors duration-fast first:rounded-t-xl last:rounded-b-xl sm:gap-2 sm:px-3 ${isDragging?"z-10 rounded-xl bg-surface shadow-md ring-2 ring-brand-400":"hover:bg-surface-hover"} ${sub?"bg-sunken/40":""}`}>
     {showGrip&&<div className="flex w-7 shrink-0 justify-center">{editable&&!item.transferred&&!item.isMiscellaneous ? <button type="button" {...attributes} {...listeners} aria-label={`TOP ${number} verschieben`} title="Ziehen oder mit Leertaste und Pfeiltasten verschieben" className="inline-flex h-7 w-7 cursor-grab touch-none items-center justify-center rounded-md text-disabled transition-colors duration-fast hover:bg-neutral-100 hover:text-secondary focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing"><Icon icon={GripVertical}/></button> : <span className="h-7 w-7" aria-hidden="true"/>}</div>}
     <div aria-hidden="true" className={`flex shrink-0 flex-col items-end pt-1 leading-tight ${sub?"w-14 sm:w-24":"w-9 sm:w-12"}`}><span className={`font-mono tabular-nums ${sub?"text-xs text-muted":"text-sm font-semibold text-primary"}`}>{number}</span>{time&&<span className="mt-1 text-2xs tabular-nums text-muted">{time}</span>}</div>
-    <div className="min-w-0 flex-1 pl-1.5 sm:pl-2">
+    <div className="min-w-0 flex-1 basis-52 pl-1.5 sm:pl-2">
         <div className="flex min-w-0 items-start gap-1">{!sub&&!fold&&<span className="-ml-1 h-6 w-6 shrink-0" aria-hidden="true"/>}{fold&&<button type="button" onClick={fold.toggle} aria-expanded={!fold.collapsed} aria-label={`Unter-TOPs von TOP ${number} ${fold.collapsed?"einblenden":"ausblenden"}`} title={fold.collapsed?"Unter-TOPs einblenden":"Unter-TOPs ausblenden"} className="-ml-1 mt-px inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-fast hover:bg-neutral-100 hover:text-primary focus-visible:shadow-focus focus-visible:outline-none"><Icon icon={ChevronRight} size={16} className={`transition-transform duration-fast ${fold.collapsed?"":"rotate-90"}`}/></button>}<Link href={`/intern/sitzungen/top/${item.id}`} className={`min-w-0 break-words pt-0.5 text-sm leading-snug ${sub?"font-medium":"font-semibold"} ${red?"text-secondary":"text-primary"} hover:text-brand-700`}><span className="sr-only">TOP {number}: </span>{item.title}</Link></div>
         <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
           <span className="inline-flex items-center gap-1 tabular-nums"><Icon icon={Clock} size={12}/>{item.durationMinutes} Min.</span>
@@ -49,7 +56,10 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
   // Collapsed main TOPs (hide their sub-TOPs) — a per-viewer display preference per meeting.
   const storageKey = `orlina:agenda-collapsed:${meetingId}`;
   const [collapsed,setCollapsed] = useState<Set<number>>(new Set());
-  useEffect(() => { try { const raw = localStorage.getItem(storageKey); setCollapsed(new Set(raw ? (JSON.parse(raw) as unknown[]).filter((id): id is number => Number.isInteger(id)) : [])); } catch { setCollapsed(new Set()); } }, [storageKey]);
+  // Vor dem ersten Zeichnen, damit beim Wechsel zur Sitzung nichts umspringt.
+  useLayoutEffect(() => { try { const raw = localStorage.getItem(storageKey); setCollapsed(new Set(raw ? (JSON.parse(raw) as unknown[]).filter((id): id is number => Number.isInteger(id)) : [])); } catch { setCollapsed(new Set()); } document.getElementById(COLLAPSED_STYLE)?.remove(); }, [storageKey]);
+  // Nur im ausgelieferten HTML; im Browser erzeugte Skripte führt React nicht aus.
+  const hydrating = useSyncExternalStore(never, () => false, () => true);
   function saveCollapsed(next: Set<number>) { setCollapsed(next); try { localStorage.setItem(storageKey, JSON.stringify([...next])); } catch {} }
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   async function end(event: DragEndEvent) {
@@ -90,6 +100,7 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
   const toggle = (id: number) => { const next = new Set(collapsed); if (next.has(id)) next.delete(id); else next.add(id); saveCollapsed(next); };
   const endTime = startsAt ? new Date(new Date(startsAt).getTime()+total*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}) : "";
   return <div data-live-refresh-block={saving} className="space-y-5">
+    {hydrating&&parents.length>0&&<script dangerouslySetInnerHTML={{__html:collapseBeforePaint(storageKey)}}/>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-secondary"><span className="font-medium tabular-nums text-primary">{rows.length} TOP{rows.length===1?"":"s"} · {total} Minuten geplant</span>{startsAt&&<span className="tabular-nums"> · Voraussichtliches Ende: {endTime} Uhr</span>}</p>
       {parents.length>0&&<button type="button" onClick={()=>saveCollapsed(allCollapsed?new Set():new Set(parents))} className="btn-ghost -mr-2"><Icon icon={allCollapsed?ChevronsUpDown:ChevronsDownUp}/>{allCollapsed?"Alle Unter-TOPs einblenden":"Alle Unter-TOPs ausblenden"}</button>}
@@ -98,7 +109,7 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
     <DndContext id={`agenda-${meetingId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}><SortableContext items={ordered.filter(row=>!isHidden(row)).map(row=>row.id)} strategy={verticalListSortingStrategy}>
       {agendaSections(settings).map(section=>{const sectionItems=ordered.filter(item=>item.section===section);return <section key={section} aria-label={agendaSectionLabels[section]} className="space-y-2"><h3 className="flex items-center justify-between gap-3 px-1 text-sm font-semibold text-primary"><span className="flex items-center gap-2">{agendaSectionLabels[section]}<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-neutral-150 px-1.5 text-2xs font-semibold tabular-nums text-secondary">{sectionItems.length}</span></span><span className="text-xs font-normal tabular-nums text-muted">{sectionItems.reduce((sum,item)=>sum+item.durationMinutes,0)} Min.</span></h3>
         {sectionItems.length?<ol className="divide-y divide-subtle rounded-xl border border-subtle bg-surface">
-        {sectionItems.map(item=>{ const time=startsAt?new Date(new Date(startsAt).getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";elapsed+=item.durationMinutes;if(isHidden(item))return null;const count=childCount.get(item.id);return <AgendaRow key={item.id} item={item} number={item.number} time={time} editable={editable&&!saving} showGrip={editable} actions={actions[item.id]} trail={trails[item.id]} fold={count?{count,collapsed:collapsed.has(item.id),toggle:()=>toggle(item.id)}:undefined}/>;})}
+        {sectionItems.map(item=>{ const time=startsAt?new Date(new Date(startsAt).getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";elapsed+=item.durationMinutes;if(isHidden(item))return null;const count=childCount.get(item.id);return <AgendaRow key={item.id} item={item} group={item.parentId!=null&&shownIds.has(item.parentId)?item.parentId:undefined} number={item.number} time={time} editable={editable&&!saving} showGrip={editable} actions={actions[item.id]} trail={trails[item.id]} fold={count?{count,collapsed:collapsed.has(item.id),toggle:()=>toggle(item.id)}:undefined}/>;})}
       </ol>:<p className="rounded-xl border border-dashed border-subtle px-4 py-3 text-small text-muted">Keine TOPs in diesem Bereich eingeplant.</p>}</section>;})}
     </SortableContext></DndContext>
     {editable && <p className="text-xs text-muted">Zeiten beziehen sich auf die sichtbaren TOPs einschließlich Unter-TOPs. Am Griff ziehen oder mit Leertaste und Pfeiltasten sortieren; Haupt-TOPs nehmen ihre Unter-TOPs mit.</p>}

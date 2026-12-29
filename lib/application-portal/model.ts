@@ -4,8 +4,8 @@
 // Datenmodell des Antragsassistenten (docs/ANTRAGSPORTAL_PLAN.md). Client-tauglich:
 // dieselben Prüfungen laufen im Browser als Hinweis und auf dem Server verbindlich.
 import { validDate, validIban } from "@/lib/cashbook/validation";
-import { formatCents } from "@/lib/money";
-import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
+import { formatCents, MAX_AMOUNT_CENTS } from "@/lib/money";
+import { limitLineBreaks, sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 export const MAX_ITEMS = 50;
 export const MAX_ITEM_CENTS = 100_000_000; // 1 Mio. € je Position
@@ -76,7 +76,8 @@ export function emptyDraft(): DraftData {
 // sie würden das automatische Speichern dauerhaft scheitern lassen.
 const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const str = (value: unknown, max: number) => typeof value === "string" ? value.replace(/\u0000/g, "").slice(0, max).replace(loneSurrogates, "") : "";
-const cents = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_ITEM_CENTS ? value : null;
+// Zu hohe Beträge bleiben erhalten und werden in `stepIssues` benannt, statt beim Speichern still zu verschwinden.
+const cents = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_AMOUNT_CENTS ? value : null;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 /** Robustes Einlesen gespeicherter bzw. vom Browser gesendeter Entwurfsdaten. */
@@ -115,11 +116,11 @@ export function normalizeDraft(raw: unknown): DraftData {
  */
 export function sanitizeDraftForSubmission(data: DraftData): DraftData {
   const line = (value: string) => sanitizeSingleLine(value);
-  const text = (value: string) => sanitizeMultiLine(value);
+  const text = (value: string, maxBreaks = 50) => limitLineBreaks(sanitizeMultiLine(value), maxBreaks);
   return {
     ...data,
     applicant: { name: line(data.applicant.name), email: line(data.applicant.email) },
-    event: { ...data.event, title: line(data.event.title), place: line(data.event.place), description: text(data.event.description) },
+    event: { ...data.event, title: line(data.event.title), place: line(data.event.place), description: text(data.event.description, 500) },
     items: data.items.map((item) => ({ ...item, label: line(item.label), productName: line(item.productName), productUrl: line(item.productUrl), offers: item.offers.map((offer) => ({ ...offer, url: line(offer.url) })), offerReason: text(item.offerReason) })),
     payee: { holder: line(data.payee.holder), iban: line(data.payee.iban), bank: line(data.payee.bank), reason: text(data.payee.reason) },
   };
@@ -151,7 +152,9 @@ function validUrl(value: string): boolean {
   catch { return false; }
 }
 
-const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+// Entspricht `emailAddressSchema` (lib/email-validation.ts, per Test abgeglichen), ohne zod in den
+// öffentlichen Assistenten zu laden: Was hier durchgeht, muss auch die Bestätigungs-E-Mail annehmen.
+const EMAIL = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 
 export type DraftContext = { hasStudentCard: boolean; locationValid: boolean; thresholdCents: number };
 
@@ -171,16 +174,19 @@ export function stepIssues(data: DraftData, context: DraftContext): Record<StepK
   if (!event.description.trim()) issues.event.push("Bitte beschreibe dein Vorhaben.");
   if (!data.items.length) issues.costs.push("Bitte gib mindestens eine Kostenposition an.");
   if (data.items.length > MAX_ITEMS) issues.costs.push(`Höchstens ${MAX_ITEMS} Positionen sind möglich.`);
+  if (totals(data).total > MAX_AMOUNT_CENTS) issues.costs.push(`Die Gesamtsumme darf höchstens ${formatCents(MAX_AMOUNT_CENTS)} betragen.`);
   data.items.forEach((item, index) => {
     const name = item.label.trim() || `Kostenposition ${index + 1}`;
     if (!item.label.trim()) issues.costs.push(`Kostenposition ${index + 1}: Bitte gib eine Bezeichnung an.`);
-    if (item.amountCents == null || item.amountCents < 1) issues.costs.push(`${name}: Bitte gib einen Betrag über 0 € an.`);
+    if (item.amountCents == null || item.amountCents < 1) issues.costs.push(`${name}: Bitte gib einen Betrag über 0 € an (höchstens ${formatCents(MAX_ITEM_CENTS)}).`);
+    else if (item.amountCents > MAX_ITEM_CENTS) issues.costs.push(`${name}: Der Betrag darf höchstens ${formatCents(MAX_ITEM_CENTS)} betragen.`);
     if (!item.invoice) return;
     if (!validUrl(item.productUrl)) issues.annex_a.push(`${name}: Bitte gib einen gültigen Produktlink (http/https) an.`);
     if (offersRequired(item, context.thresholdCents)) {
       const offers = item.offers.slice(0, 2);
       if (offers.length < 2 || offers.some((offer) => !validUrl(offer.url) || offer.priceCents == null || offer.priceCents < 1))
         issues.annex_a.push(`${name}: Ab ${formatCents(context.thresholdCents)} brauchst du zwei Vergleichsangebote mit Link und Preis.`);
+      if (offers.some((offer) => offer.priceCents != null && offer.priceCents > MAX_ITEM_CENTS)) issues.annex_a.push(`${name}: Ein Vergleichspreis darf höchstens ${formatCents(MAX_ITEM_CENTS)} betragen.`);
       const urls = [item.productUrl, ...offers.map((offer) => offer.url)].filter(Boolean).map((url) => url.toLowerCase());
       if (new Set(urls).size !== urls.length) issues.annex_a.push(`${name}: Produktlink und Vergleichsangebote müssen verschiedene Links sein.`);
       if (cheaperOffer(item) && !item.offerReason.trim()) issues.annex_a.push(`${name}: Ein Vergleichsangebot ist günstiger. Bitte begründe kurz, warum du das gewählte Produkt nimmst.`);

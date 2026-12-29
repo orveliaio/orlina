@@ -3,26 +3,24 @@
 
 "use server";
 
-import { bookedFinalStatusError } from "@/lib/card-final-status";
 import { moveToTrash, TrashError } from "@/lib/trash";
-import { stageAttachmentTrash } from "@/lib/attachment-trash";
+import { GENERATED_KINDS, stageAttachmentTrash } from "@/lib/attachment-trash";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, userActor } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
-import { moveCardAction } from "@/app/intern/board/actions";
+import { CardMoveError, moveCard } from "@/lib/card-move";
+import { LoanCapacityError } from "@/lib/inventory-loans";
 import { redirect } from "next/navigation";
 import { emailAddressSchema } from "@/lib/email-validation";
 import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
-import { and, eq, isNull, max } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   cards,
   attachments,
   boardCardFields,
-  boardStatuses,
   cardComments,
   cardActivity,
   accounts,
@@ -46,7 +44,7 @@ import {
 } from "@/lib/constants";
 import { saveAntragFile, validateUpload, type StoredFile } from "@/lib/attachments";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
-import { maybeArchive } from "@/lib/archive";
+import { archiveAfterCommit } from "@/lib/archive";
 import {
   assigneeActivityDetail,
   deadlineActivityDetail,
@@ -54,18 +52,17 @@ import {
 } from "@/lib/activity";
 import { setCardAssignees } from "@/lib/assignees";
 import { parseEuroToCents } from "@/lib/money";
-import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
 import {
   CARD_ATTACHMENT_FIELD,
   isCardAttachmentVisible,
 } from "@/lib/card-attachment-visibility";
-import { doneSinceForStatus } from "@/lib/done-archive";
-import { syncLoanFromCard } from "@/lib/inventory-loans";
 import { BudgetValidationError, guardBudgetCardUpdate, writeBudgetPositions, loadBudgetSnapshot } from "@/lib/card-budget-db";
 import { AMOUNT_KEYS, BUDGET_FIELDS } from "@/lib/card-budget";
 import { isPortalCard, lockedSubmissionKeys, PORTAL_SUBMISSION_LOCKED_MESSAGE, PORTAL_SUBMISSION_VALUE_KEYS } from "@/lib/application-portal/locked-fields";
 
 export type State = { error?: string; success?: string };
+
+const UPLOADABLE_KINDS: readonly AttachmentKind[] = ["finance_request", "annex_a", "annex_b", "student_card", "other"];
 
 async function loadCard(cardId: number, write = true) {
   const user = await requireUser();
@@ -376,85 +373,21 @@ export async function getBudgetSnapshotAction(cardId: number) {
 export async function setCardStatusAction(
   cardId: number,
   statusId: number,
-): Promise<void> {
-  if (!Number.isInteger(statusId)) return;
+): Promise<{ error?: string }> {
+  if (!Number.isInteger(statusId)) return {};
   const { user, board, card } = await loadCard(cardId, false);
-  if (!(await canEditBoard(user, board))) {
-    await moveCardAction(cardId, statusId, []);
-    revalidatePath(`/intern/card/${cardId}`);
-    return;
+  let moved;
+  try {
+    moved = await moveCard(user, card.id, statusId);
+  } catch (error) {
+    if (error instanceof LoanCapacityError || error instanceof CardMoveError) return { error: error.message };
+    throw error;
   }
-  const [target] = await db
-    .select({ id: boardStatuses.id, name: boardStatuses.name })
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, board.id))))
-    .limit(1);
-  if (!target) return;
-  const statusChanged = card.statusId !== statusId;
-  const finalError = statusChanged ? await bookedFinalStatusError(card.id, board, statusId) : null;
-  if (finalError) throw new Error(finalError);
-  // Bei Statuswechsel die Karte ans Ende der Zielspalte setzen (sonst landet
-  // sie nach (position,id) an willkürlicher Stelle) — wie moveCardAction/REST.
-  let newPosition = card.position;
-  if (statusChanged) {
-    const [posRow] = await db
-      .select({ m: max(cards.position) })
-      .from(cards)
-      .where(
-        trashAnd(activeRows.cards, and(
-          eq(cards.boardId, board.id),
-          eq(cards.statusId, statusId),
-          isNull(cards.archivedAt),
-        )),
-      );
-    newPosition = (posRow?.m ?? -1) + 1;
-  }
-  await db
-    .update(cards)
-    // Statuswechsel hebt die „Nachgereicht"-Markierung auf.
-    .set({
-      statusId,
-      updatedAt: new Date(),
-      ...(statusChanged
-        ? {
-            position: newPosition,
-            ...(card.lockedAt ? {} : { resubmittedAt: null }),
-            // Eine archivierte Karte wird durch den Statuswechsel wieder aktiv
-            // (sonst „Phantom"-Karte mit neuem Status, die ausgeblendet bleibt).
-            ...(card.lockedAt ? {} : { archivedAt: null }),
-            doneSince: doneSinceForStatus(
-              effectiveDoneStatusId(board),
-              statusId,
-              card.doneSince,
-            ),
-          }
-        : {}),
-    })
-    .where(eq(cards.id, card.id));
-  if (statusChanged) {
-    const [old] = await db
-      .select({ name: boardStatuses.name })
-      .from(boardStatuses)
-      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.id, card.statusId)))
-      .limit(1);
-    await logActivity(
-      card.id,
-      user.id,
-      "status",
-      `${old?.name ?? "?"} → ${target.name}`,
-    );
-
-    await applyStatusTriggerAssignments(card.id, statusId);
-    // Aufgabentracking: nur auf System-/Leihboards den verknüpften Vorgang aus
-    // der Kartenspalte ableiten (wie moveCardAction) — spart auf normalen Boards
-    // die Transaktion/Advisory-Lock/Query.
-    if (board.inventoryBoardId != null) {
-      await syncLoanFromCard(card.id, statusId);
-    }
-  }
-  await maybeArchive(card.id);
+  // Erneutes Auswählen derselben Spalte stößt eine ausstehende Archivierung an.
+  if (moved && !moved.changed && await canEditBoard(user, board)) await archiveAfterCommit(card.id);
   revalidatePath(`/intern/card/${card.id}`);
   revalidatePath(`/intern/board/${board.id}`);
+  return {};
 }
 
 export async function uploadAttachmentAction(
@@ -464,6 +397,8 @@ export async function uploadAttachmentAction(
   formData: FormData,
 ): Promise<State> {
   const { user, board, card } = await loadCard(cardId);
+  // `kind` kommt vom Client: Bescheid und frühere Fassungen erzeugt nur Orlina selbst.
+  if (!UPLOADABLE_KINDS.includes(kind)) return { error: "In diesen Bereich kann keine Datei hochgeladen werden." };
   const visible = await visibleFields(board.id);
   if (!visible.has(CARD_ATTACHMENT_FIELD[kind])) {
     return { error: "Dieses Feld ist auf dem Board nicht aktiviert." };
@@ -569,7 +504,8 @@ export async function deleteAttachmentAction(
     .from(attachments)
     .where(trashAnd(activeRows.attachments, and(eq(attachments.id, attachmentId), eq(attachments.cardId, card.id))))
     .limit(1);
-  if (!att) return;
+  // Bescheid und frühere Fassungen gehören zum Antrag und werden nur durch Neuerzeugen ersetzt.
+  if (!att || GENERATED_KINDS.has(att.kind)) return;
   const visible = await visibleFields(board.id);
   if (!isCardAttachmentVisible(att, visible)) return;
   const hashes = await prehashStoredFiles([{ fileTable: "attachments", fileId: att.id, path: att.path }]);
