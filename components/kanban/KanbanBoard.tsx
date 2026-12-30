@@ -4,7 +4,7 @@
 "use client";
 
 import { officeCanMove, type OfficeMoveRules } from "@/lib/board-move-policy";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -48,7 +48,12 @@ import { usePartialList } from "@/components/ui/PartialList";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/Segmented";
 
 /** So viele Karten zeichnet eine Spalte zunächst; weitere folgen beim Scrollen. */
-const COLUMN_STEP = 30;
+const COLUMN_STEP = 15;
+
+/** Einmal je Bild statt alle 5 ms scrollen, bei gleicher Geschwindigkeit: Jeder Schritt berechnet alle Ziele neu. */
+const AUTO_SCROLL = { interval: 16, acceleration: 32 };
+/** Eigene Ebene: Beim Bewegen wird die gezogene Karte verschoben statt neu gemalt. */
+const OVERLAY_STYLE = { willChange: "transform" };
 
 /** Horizontaler Stand der Spalten beim Öffnen einer Karte (sessionStorage). */
 const KANBAN_SCROLL = "orlina:kanban-scroll";
@@ -269,6 +274,16 @@ export function KanbanBoard({
     return true;
   }
 
+  // Nur Spalten, deren Karten sich geändert haben, erhalten eine neue Liste. Sonst
+  // zeichnete jeder Platzwechsel beim Ziehen alle Spalten mit allen Karten neu.
+  const filterKey = JSON.stringify([q.trim().toLowerCase(), fPriority, fAssignee, fOverdue, today, closedStatusIds]);
+  const drawnCols = useRef<{ key: string; cardById: typeof cardById; source: Record<number, number[]>; ids: Record<number, number[]> } | null>(null);
+  const known = drawnCols.current?.key === filterKey && drawnCols.current.cardById === cardById ? drawnCols.current : null;
+  const matchingCols: Record<number, number[]> = {};
+  for (const { id } of statuses) matchingCols[id] = known?.ids[id] && known.source[id] === cols[id] ? known.ids[id]
+    : (cols[id] ?? []).filter((cardId) => { const card = cardById.get(cardId); return card && matches(card); });
+  drawnCols.current = { key: filterKey, cardById, source: cols, ids: matchingCols };
+
   const resultFocusKey = filtersActive ? JSON.stringify([q.trim().toLowerCase(), fPriority, fAssignee, fOverdue]) : "";
   const kanbanViewport = useRef<HTMLDivElement>(null);
   // Zurück von einer Karte: dieselbe Spalte wieder zeigen. Gilt einmal, sonst beginnt das Board vorn.
@@ -281,10 +296,7 @@ export function KanbanBoard({
       kanbanViewport.current.scrollLeft = left!;
     } catch {}
   }, [view, preferenceKey]);
-  const firstMatchingStatus = statuses.find(st => (cols[st.id] ?? []).some(id => {
-    const card = cardById.get(id);
-    return card && matches(card);
-  }))?.id;
+  const firstMatchingStatus = statuses.find(st => matchingCols[st.id].length > 0)?.id;
   useEffect(() => {
     if (!resultFocusKey || view !== "kanban") return;
     const viewport = kanbanViewport.current;
@@ -301,7 +313,13 @@ export function KanbanBoard({
   // Einsortieren); liegt er nur über dem leeren Spaltenbereich → die Spalte
   // (ans Ende). Fallback: rectIntersection.
   const collisionDetection: CollisionDetection = (args) => {
-    const pointer = pointerWithin(args);
+    // Erst die Spalte unter dem Cursor suchen, dann nur deren Karten prüfen: Das läuft bei jeder Mausbewegung.
+    const columns = args.droppableContainers.filter((c) => typeof c.id === "string");
+    const column = pointerWithin({ ...args, droppableContainers: columns })[0];
+    const inColumn = column && new Set<UniqueIdentifier>(cols[Number(String(column.id).slice(4))]);
+    const pointer = inColumn
+      ? [...pointerWithin({ ...args, droppableContainers: args.droppableContainers.filter((c) => inColumn.has(c.id)) }), column]
+      : pointerWithin(args);
     if (pointer.length > 0) {
       const card = pointer.find((c) => typeof c.id === "number");
       if (card) return [card];
@@ -425,11 +443,11 @@ export function KanbanBoard({
     }, () => failed("Der Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden. Bitte erneut laden."));
   }
 
-  function openCard(id: number) {
+  const openCard = useCallback((id: number) => {
     if (justDragged.current) return;
     try { sessionStorage.setItem(KANBAN_SCROLL, JSON.stringify([preferenceKey, kanbanViewport.current?.scrollLeft ?? 0])); } catch {}
     router.push(`/intern/card/${id}`);
-  }
+  }, [preferenceKey, router]);
 
   const activeCard = activeId != null ? cardById.get(activeId) ?? null : null;
 
@@ -547,6 +565,7 @@ export function KanbanBoard({
         accessibility={SORT_ACCESSIBILITY}
         sensors={sensors}
         collisionDetection={collisionDetection}
+        autoScroll={AUTO_SCROLL}
         onDragStart={onDragStart}
         onDragOver={onDragOver}
         onDragEnd={onDragEnd}
@@ -559,10 +578,7 @@ export function KanbanBoard({
       >
         <div ref={kanbanViewport} className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-4 md:-mx-6 md:px-6 xl:-mx-8 xl:px-8" aria-label="Kanban-Spalten">
           {statuses.map((st) => {
-            const ids = (cols[st.id] ?? []).filter((id) => {
-              const c = cardById.get(id);
-              return c && matches(c);
-            });
+            const ids = matchingCols[st.id];
             return (
               <Column
                 key={st.id}
@@ -572,7 +588,7 @@ export function KanbanBoard({
                 closed={closedStatusIds.includes(st.id)}
                 cardIds={ids}
                 cardById={cardById}
-                activeId={activeId}
+                activeId={activeId != null && ids.includes(activeId) ? activeId : null}
                 visibleSet={visibleSet}
                 priorityMap={priorityMap}
                 onOpen={openCard}
@@ -580,7 +596,7 @@ export function KanbanBoard({
             );
           })}
         </div>
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay dropAnimation={null} style={OVERLAY_STYLE}>
           {activeCard ? (
             <CardView
               card={activeCard}
@@ -595,7 +611,7 @@ export function KanbanBoard({
   );
 }
 
-function Column({
+const Column = memo(function Column({
   status,
   closed,
   cardIds,
@@ -613,7 +629,7 @@ function Column({
   closed: boolean;
   cardIds: number[];
   cardById: Map<number, KanbanCard>;
-  /** Gerade gezogene Karte; sie bleibt gezeichnet, auch wenn sie ans Ende einer langen Spalte rückt. */
+  /** Gerade gezogene Karte dieser Spalte; sie bleibt gezeichnet, auch wenn sie ans Ende einer langen Spalte rückt. */
   activeId: number | null;
   visibleSet: Set<string>;
   priorityMap: PriorityMap;
@@ -622,7 +638,8 @@ function Column({
   const { setNodeRef, isOver } = useDroppable({ id: `col-${status.id}` });
   const { limit, extend, more } = usePartialList(`col-${status.id}`, cardIds.length, COLUMN_STEP);
   const activeIndex = activeId == null ? -1 : cardIds.indexOf(activeId);
-  const shownIds = !more ? cardIds : activeIndex < limit ? cardIds.slice(0, limit) : [...cardIds.slice(0, limit), activeId!];
+  const shownIds = useMemo(() => limit >= cardIds.length ? cardIds : activeIndex < limit ? cardIds.slice(0, limit) : [...cardIds.slice(0, limit), activeId!],
+    [cardIds, limit, activeIndex, activeId]);
   // Mit den Pfeiltasten bis kurz vor das gezeichnete Ende: rechtzeitig die nächsten Karten bereitstellen.
   const nearEnd = !!more && activeIndex >= limit - 3 && activeIndex <= limit;
   useEffect(() => { if (nearEnd) extend(); }, [nearEnd, extend]);
@@ -679,7 +696,7 @@ function Column({
       </SortableContext>
     </div>
   );
-}
+});
 
 function SortableCard({
   card,
