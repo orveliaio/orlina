@@ -25,7 +25,7 @@ export function SmtpSettingsForm({ initial }: { initial: SmtpFormValues }) {
       <div className={ACTION_ROW}>
         <button className="btn-primary" disabled={pending}>{pending ? "Wird gespeichert …" : "SMTP speichern"}</button>
         {/* Gehört zum Prüf-Formular unten (form-Attribut), steht aber in derselben Aktionszeile. */}
-        <button form="smtp-verify" className="btn-secondary" disabled={testing || pending}>{testing ? "Wird geprüft …" : "Gespeicherte SMTP-Verbindung prüfen"}</button>
+        <button form="smtp-verify" className="btn-secondary btn-wrap max-w-full" disabled={testing || pending}>{testing ? "Wird geprüft …" : "Gespeicherte SMTP-Verbindung prüfen"}</button>
       </div>
       {state.error && <p role="alert" className="text-sm text-red-700">{state.error}</p>}{state.success && <p role="status" className="text-sm text-green-700">{state.success}</p>}
     </form>

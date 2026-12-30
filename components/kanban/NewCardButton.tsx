@@ -75,7 +75,7 @@ export function NewCardButton({
     if (unsaved) {
       // Verlassen des Felds speichert den Entwurf oder zeigt, was daran noch fehlt.
       const field = document.activeElement;
-      if (field instanceof HTMLInputElement) { field.blur(); field.focus(); }
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) { field.blur(); field.focus(); }
       return;
     }
     closing.current = true;
@@ -120,6 +120,7 @@ export function NewCardButton({
           also denselben Behalten-Pfad wie „Fertig". */}
       <Modal
         open={open && cardId !== null}
+        busy={busy}
         onClose={keep}
         showCloseButton={false}
         title="Neue Karte"

@@ -3,6 +3,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
+import { MAX_CERT_PASSPHRASE_LENGTH } from "@/lib/cert";
 import { generateSealCertificate, markSealCompromised, SealError, uploadSealCertificate } from "@/lib/seal";
 
 type State = { error?: string; success?: string };
@@ -20,9 +21,12 @@ export async function generateSealAction(_previous: State, form: FormData): Prom
 export async function uploadSealAction(_previous: State, form: FormData): Promise<State> {
   const user = await requireAdmin();
   const file = form.get("file");
+  const passphrase = String(form.get("passphrase") ?? "");
+  if (passphrase.length > MAX_CERT_PASSPHRASE_LENGTH) return { error: "Das Passwort ist zu lang." };
   if (!(file instanceof File) || !file.size) return { error: "Bitte eine .p12-Datei auswählen." };
+  if (file.size > 1024 * 1024) return { error: "Bitte eine .p12-Datei bis 1 MB hochladen." };
   if (String(form.get("confirmation") ?? "").trim() !== "ERSETZEN") return { error: "Bitte zur Bestätigung ERSETZEN eingeben." };
-  try { await uploadSealCertificate(user, Buffer.from(await file.arrayBuffer()), String(form.get("passphrase") ?? "")); return done("Siegelzertifikat hochgeladen und aktiviert."); }
+  try { await uploadSealCertificate(user, Buffer.from(await file.arrayBuffer()), passphrase); return done("Siegelzertifikat hochgeladen und aktiviert."); }
   catch (error) { return fail(error); }
 }
 

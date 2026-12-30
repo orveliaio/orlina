@@ -24,11 +24,12 @@ export function invoicePayment(invoices: readonly InvoiceSummary[]): InvoicePaym
   if (!invoices.length) return null;
   const notes: string[] = [], keys = invoices.flatMap((invoice) => invoiceKey(invoice) ?? []);
   if (new Set(keys).size < keys.length) return { transfer: null, reason: "Dieselbe Rechnung ist mehrfach ausgewählt. Bitte nur eine davon auswählen, damit sie nicht doppelt bezahlt wird.", total: null, notes };
-  const euro = invoices.every((invoice) => invoice.currency === "EUR"), credit = invoices.some((invoice) => invoice.credit);
+  const euro = invoices.every((invoice) => invoice.currency === "EUR");
+  const credit = invoices.some((invoice) => invoice.credit || (invoice.dueCents != null && invoice.dueCents < 0) || (invoice.totalCents != null && invoice.totalCents < 0));
   const total = euro && !credit ? sum(invoices.map((invoice) => invoice.totalCents ?? invoice.dueCents)) : null;
   const result = (reason: string): InvoicePayment => ({ transfer: null, reason, total, notes });
   if (!euro) return result("Die Rechnung ist nicht in Euro ausgestellt. Bitte die Angaben selbst eintragen.");
-  if (credit) return result("Eine Gutschrift oder Rechnungskorrektur ist dabei. Bitte die Angaben selbst eintragen.");
+  if (credit) return result("Eine Gutschrift, Rechnungskorrektur oder ein Guthaben ist dabei. Bitte die Angaben selbst eintragen.");
   if (invoices.some((invoice) => invoice.directDebit)) return result("Laut Rechnung wird der Betrag abgebucht oder per Karte bzw. Zahlungsdienst gezahlt.");
   if (invoices.some((invoice) => invoice.dueCents === 0)) return result("Laut Rechnung ist nichts mehr zu zahlen.");
   const amount = sum(invoices.map((invoice) => invoice.dueCents));

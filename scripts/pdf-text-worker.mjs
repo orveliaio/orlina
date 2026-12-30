@@ -10,6 +10,17 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 globalThis.fetch = async () => {
   throw new Error("Network access disabled");
 };
+// V8 resourceLimits erfassen keine Off-Heap-Uint8Array-Puffer: Gesamtallokation im Worker begrenzen.
+const MAX_ALLOCATED = 256 * 1024 * 1024;
+let allocated = 0;
+globalThis.Uint8Array = new Proxy(Uint8Array, {
+  construct(target, args, newTarget) {
+    if (typeof args[0] === "number" && args[0] >= 4096 && (allocated += args[0]) > MAX_ALLOCATED) {
+      throw new RangeError("PDF too large when unpacked");
+    }
+    return Reflect.construct(target, args, newTarget === globalThis.Uint8Array ? target : newTarget);
+  },
+});
 const require = createRequire(import.meta.url);
 const assets = dirname(require.resolve("pdfjs-dist/package.json"));
 let task;

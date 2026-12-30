@@ -200,7 +200,8 @@ export function ExpenseTree({
           {unmatched.length > 0 && (
             <tbody className="border-b border-subtle">
               <tr className="bg-warning-50/60">
-                <td colSpan={columnCount} className="px-4 py-2 text-xs font-medium text-warning-800">Ohne Plan-Zuordnung</td>
+                <td colSpan={columnCount - 1} className="px-4 py-2 text-xs font-medium text-warning-800">Ohne Plan-Zuordnung</td>
+                <td className="hidden md:table-cell" />
               </tr>
               {unmatched.map((u) => (
                 <tr key={u.title} className="border-t border-subtle text-secondary">

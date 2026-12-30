@@ -13,10 +13,12 @@ export function SubmitButton({
   children,
   className,
   disabled,
+  ariaLabel,
 }: {
   children: React.ReactNode;
   className?: string;
   disabled?: boolean;
+  ariaLabel?: string;
 }) {
   const { pending } = useFormStatus();
   useDialogBusy(pending);
@@ -25,6 +27,7 @@ export function SubmitButton({
       type="submit"
       disabled={pending || disabled}
       aria-busy={pending || undefined}
+      aria-label={ariaLabel}
       className={clsx(className)}
     >
       {pending && <Icon icon={Loader2} className="animate-spin" />}

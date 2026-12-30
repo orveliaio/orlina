@@ -49,7 +49,8 @@ if (financeBoardId !== undefined && financeBoardId !== null && financeBoardId !=
  const source=await getFinanceBoardById(financeBoardId);
  if(!source||!await canAccessFinanceBoard(user,source))throw new Error("Bitte ein zugängliches Finanzboard auswählen.");
 }
-await db.transaction(async (tx) => { const [current] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, id))).for("update"); if (current.revision !== revision)
+await db.transaction(async (tx) => { const [current] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, id))).for("update"); if (!current || current.closedAt)
+    throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt."); await requireCashbook(user, id, "manage"); if (current.revision !== revision)
     throw new Error("Einstellungen wurden zwischenzeitlich geändert.");
     const calendarYear=year??current.year;if(!validCashbookYear(calendarYear))throw new Error("Bitte ein gültiges Kassenbuchjahr zwischen 1900 und 9998 eingeben.");
     if(calendarYear!==current.year){const [posted]=await tx.select({id:cashbookEntries.id}).from(cashbookEntries).where(and(eq(cashbookEntries.cashbookId,id),eq(cashbookEntries.state,"posted"))).limit(1);if(posted)throw new Error("Das Kassenbuchjahr ist nach der ersten verbindlichen Buchung unveränderlich.");}
@@ -61,7 +62,7 @@ await db.transaction(async (tx) => { const [current] = await tx.select().from(ca
     if(config.numbering.year.trim())config={...config,numbering:{...config.numbering,year:String(calendarYear)}};
     await tx.update(cashbooks).set({ config, year:calendarYear, accountId:nextAccount, revision: revision + 1, ...(financeBoardId !== undefined ? {financeBoardId} : {}) }).where(eq(cashbooks.id, id)); await activity(tx, user, id, null, "settings", { before: {...current.config,year:current.year,financeBoardId:current.financeBoardId,accountId:current.accountId}, after: {...config,year:calendarYear,financeBoardId:financeBoardId===undefined?current.financeBoardId:financeBoardId,accountId:nextAccount} }); }); }
 export async function saveCashbookGrant(user: User, id: number, kind: "user" | "group", subjectId: number, access: "read" | "write" | "remove") { await requireCashbook(user, id, "manage"); const [subject] = kind === "user" ? await db.select({ name: users.username }).from(users).where(eq(users.id, subjectId)) : await db.select({ name: groups.name }).from(groups).where(trashAnd(activeRows.groups, eq(groups.id, subjectId))); if (!subject)
-    throw new Error("Die Person oder Gruppe ist nicht verfügbar."); await db.transaction(async (tx) => { await tx.select({ id: cashbooks.id }).from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, id))).for("update"); const field = kind === "user" ? cashbookAccess.userId : cashbookAccess.groupId; const where = and(eq(cashbookAccess.cashbookId, id), eq(field, subjectId)); const before = await tx.select().from(cashbookAccess).where(trashAnd(activeRows.cashbookAccess, where)); await tx.delete(cashbookAccess).where(where); if (access !== "remove")
+    throw new Error("Die Person oder Gruppe ist nicht verfügbar."); await db.transaction(async (tx) => { const [current] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, id))).for("update"); if (!current || current.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt."); await requireCashbook(user, id, "manage"); const field = kind === "user" ? cashbookAccess.userId : cashbookAccess.groupId; const where = and(eq(cashbookAccess.cashbookId, id), eq(field, subjectId)); const before = await tx.select().from(cashbookAccess).where(trashAnd(activeRows.cashbookAccess, where)); await tx.delete(cashbookAccess).where(where); if (access !== "remove")
     await tx.insert(cashbookAccess).values({ cashbookId: id, ...(kind === "user" ? { userId: subjectId } : { groupId: subjectId }), accessLevel: access }); await activity(tx, user, id, null, "sharing", { kind, subjectId, subjectName: subject.name, before, after: access }); }); }
 async function validateSource(user: User, book: typeof cashbooks.$inferSelect, data: CashbookPayment) {
     if (data.business) {
@@ -87,6 +88,7 @@ export async function saveCashbookDraft(user: User, bookId: number, entryId: num
     const snapshots=await snapshotCashbookSources(user,book,data);
     const savedId = await db.transaction(async (tx) => {
         const [currentBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, bookId))).for("update");
+        if (!currentBook || currentBook.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
         await requireCashbook(user, bookId, "write");
         await validateSource(user, currentBook, data);
         const role = currentBook.config.speakerId === user.id ? "speaker" : currentBook.config.financeId === user.id ? "finance" : chosenRole;
@@ -137,11 +139,14 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
     done?: boolean;
 }) {
     const { book, permission, entry:sourceEntry } = await requireCashbookEntry(user, id);
+    if (book.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
     if(action==="submit"||action==="authorize")await verifyCashbookFiles(sourceEntry.files);
     await db.transaction(async (tx) => {
-        await tx.select({ id: cashbooks.id }).from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for(action === "authorize" ? "update" : "share");
+        const [lockedBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for(action === "authorize" ? "update" : "share");
+        if (!lockedBook || lockedBook.closedAt)
+            throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
         const liveAccess = await requireCashbook(user, book.id);
-        if (liveAccess.permission !== permission || liveAccess.book.revision !== book.revision)
+        if (liveAccess.permission !== permission || liveAccess.book.revision !== book.revision || liveAccess.book.closedAt)
             throw new Error("Die Kassenbuchrechte wurden geändert. Bitte neu laden.");
         const writers = await cashbookWriters(liveAccess.book);
         const [entry] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update");
@@ -206,7 +211,7 @@ export async function correctCashbookEntry(user: User, id: number, revision: num
     // Einnahmen behalten ihre Art und ihren Buchungstag; korrigierbar sind Betrag, Einnahmetitel, „Erhalten von“ und Zweck.
     const income = entry.kind === "income";
     const data = income ? validateIncome(raw, true) : validatePayment(raw); if (!["amount", "budgetTitle", "holder", "iban", "bank", "purpose"].some(key => data[key as keyof CashbookPayment] !== entry.data[key as keyof CashbookPayment]))
-    throw new Error("Bitte mindestens einen Buchungswert ändern."); data.place = entry.data.place; data.date = entry.data.date; data.number = entry.data.number; data.cardId = entry.data.cardId; data.business = entry.data.business; data.receiptIds = entry.data.receiptIds; const createdId = await db.transaction(async (tx) => { const [currentBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("update"); await requireCashbook(user, book.id, "write"); await validateCashbookBudgetTitle(tx, currentBook, data.budgetTitle, entry.data.budgetTitle, income ? "income" : "expense"); const [fresh] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update"); if (!fresh || fresh.cashbookId !== book.id || fresh.state !== "posted" || fresh.revision !== revision || fresh.kind !== entry.kind)
+    throw new Error("Bitte mindestens einen Buchungswert ändern."); data.place = entry.data.place; data.date = entry.data.date; data.number = entry.data.number; data.cardId = entry.data.cardId; data.business = entry.data.business; data.receiptIds = entry.data.receiptIds; const createdId = await db.transaction(async (tx) => { const [currentBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("update"); if (!currentBook || currentBook.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt."); await requireCashbook(user, book.id, "write"); await validateCashbookBudgetTitle(tx, currentBook, data.budgetTitle, entry.data.budgetTitle, income ? "income" : "expense"); const [fresh] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update"); if (!fresh || fresh.cashbookId !== book.id || fresh.state !== "posted" || fresh.revision !== revision || fresh.kind !== entry.kind)
     throw new Error("Die Originalbuchung wurde geändert. Bitte neu laden."); const [existing] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.correctsId, id))); if (existing)
     throw new Error("Bitte die jüngste Korrekturbuchung auswählen."); const [created] = await tx.insert(cashbookEntries).values({ cashbookId: book.id, creatorId: user.id, kind: fresh.kind, state: "posted", data, role: fresh.role, files: fresh.files, authorizedAt: new Date(), correctsId: id, correctionReason: reason.trim(), ...(income ? { bookingDate: fresh.bookingDate } : {}) }).returning(); await activity(tx, user, book.id, created.id, "correction", { originalId: id, before: fresh.data, after: data, reason }); return created.id; });
     // Korrigierte Einnahmen sind sofort datiert und brauchen ihren Buchungsbeleg wie jede andere Buchung.
@@ -222,7 +227,8 @@ export async function markCashbookInstructionIncorrect(user: User, id: number, r
     const { book } = await requireCashbookEntry(user, id);
     await requireCashbook(user, book.id, "write");
     await db.transaction(async tx => {
-        await tx.select({id:cashbooks.id}).from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id,book.id))).for("share");
+        const [currentBook] = await tx.select({id:cashbooks.id,closedAt:cashbooks.closedAt}).from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id,book.id))).for("share");
+        if (!currentBook || currentBook.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
         await requireCashbook(user,book.id,"write");
         const [entry] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id,id))).for("update");
         if (!entry || entry.revision !== revision || entry.cashbookId !== book.id) throw new Error("Der Vorgang wurde inzwischen geändert. Bitte neu laden.");

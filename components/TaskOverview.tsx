@@ -331,6 +331,7 @@ function SortableBoardRow({
   statuses: Status[];
   onChange: (next: EffPref) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const {
     setNodeRef,
     setActivatorNodeRef,
@@ -345,39 +346,43 @@ function SortableBoardRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-live-refresh-block={isDragging}
       className={`rounded-lg border border-subtle bg-surface ${isDragging ? "shadow-md ring-2 ring-brand-400" : ""}`}
     >
-      <details className="collapsible">
-        <summary className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-primary hover:bg-surface-hover">
-          <span
-            ref={setActivatorNodeRef}
-            {...attributes}
-            {...listeners}
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex cursor-grab touch-none select-none text-disabled hover:text-secondary active:cursor-grabbing"
-            title="Ziehen zum Sortieren"
-            aria-label="Board sortieren"
-          >
-            <Icon icon={GripVertical} />
-          </span>
-          <input
-            type="checkbox"
-            aria-label={`${board.name} anzeigen`}
-            checked={bp.enabled}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onChange({ ...bp, enabled: e.target.checked })}
-            className="h-4 w-4"
-          />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{board.name}</span>
-          {bp.enabled && (
-            <span className="text-xs font-normal text-link">
-              Spalten &amp; Felder
-            </span>
-          )}
-          <Icon icon={ChevronDown} className="chev text-muted transition-transform duration-base" />
-        </summary>
+      <div className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-primary hover:bg-surface-hover">
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          className="inline-flex cursor-grab touch-none select-none rounded text-disabled hover:text-secondary focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing"
+          title="Ziehen zum Sortieren"
+          aria-label={`Board sortieren: ${board.name}`}
+        >
+          <Icon icon={GripVertical} />
+        </button>
+        <input
+          type="checkbox"
+          aria-label={`${board.name} anzeigen`}
+          checked={bp.enabled}
+          onChange={(e) => onChange({ ...bp, enabled: e.target.checked })}
+          className="h-4 w-4 shrink-0"
+        />
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{board.name}</span>
         {bp.enabled && (
-          <div className="space-y-3 border-t border-subtle px-3 py-3">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-normal text-link hover:bg-surface focus-visible:shadow-focus focus-visible:outline-none"
+          >
+            <span>Spalten &amp; Felder</span>
+            <Icon icon={ChevronDown} className={`text-muted transition-transform duration-base ${open ? "rotate-180" : ""}`} />
+          </button>
+        )}
+      </div>
+      {bp.enabled && open && (
+        <div className="space-y-3 border-t border-subtle px-3 py-3">
             <CheckGroup
               title="Spalten"
               onAll={() => onChange({ ...bp, excludedStatusIds: [] })}
@@ -414,7 +419,6 @@ function SortableBoardRow({
             />
           </div>
         )}
-      </details>
     </div>
   );
 }

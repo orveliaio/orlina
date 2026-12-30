@@ -315,6 +315,7 @@ export default async function BoardStatsPage({
                 Noch keine erledigten Karten.
               </p>
             ) : (
+              <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
@@ -359,6 +360,7 @@ export default async function BoardStatsPage({
                   )}
                 </tbody>
               </table>
+              </div>
             )}</>}
           </Section>}
 

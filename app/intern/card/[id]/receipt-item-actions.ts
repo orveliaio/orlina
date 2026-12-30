@@ -8,6 +8,7 @@ import { attachments, boards, cardActivity, cards } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { requireUser } from "@/lib/auth";
 import { canEditBoard } from "@/lib/authz";
+import { parseDbId } from "@/lib/ids";
 import { itemCaption, parseItemIds, replaceReceiptItemsTx, ReceiptItemError } from "@/lib/application-portal/receipt-items";
 
 /**
@@ -18,7 +19,7 @@ export async function setReceiptItemsAction(cardId: number, attachmentId: number
   const user = await requireUser();
   let itemIds: number[];
   try { itemIds = parseItemIds(input); } catch (error) { return { error: error instanceof ReceiptItemError ? error.message : "Ungültige Auswahl." }; }
-  if (!Number.isSafeInteger(cardId) || !Number.isSafeInteger(attachmentId)) return { error: "Ungültige Quittung." };
+  if (parseDbId(cardId) == null || parseDbId(attachmentId) == null) return { error: "Ungültige Quittung." };
   const [card] = await db.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
   const [board] = card ? await db.select().from(boards).where(and(activeRows.boards, eq(boards.id, card.boardId))) : [];
   if (!card || !board || board.inventoryBoardId != null || !await canEditBoard(user, board)) return { error: "Kein Schreibzugriff." };
@@ -26,8 +27,10 @@ export async function setReceiptItemsAction(cardId: number, attachmentId: number
   if (board.attachmentFields != null && !board.attachmentFields.includes("receipts")) return { error: "Dieses Board hat keinen Quittungsbereich." };
   try {
     await db.transaction(async (tx) => {
-      const [fresh] = await tx.select({ id: cards.id }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
-      if (!fresh) throw new ReceiptItemError("Karte nicht verfügbar.");
+      const [liveBoard] = await tx.select({ id: boards.id, closedAt: boards.closedAt }).from(boards).where(and(activeRows.boards, eq(boards.id, board.id))).for("share");
+      if (!liveBoard || liveBoard.closedAt) throw new ReceiptItemError("Das Haushaltsjahr dieses Antrags ist abgeschlossen.");
+      const [fresh] = await tx.select({ id: cards.id, boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
+      if (!fresh || fresh.boardId !== liveBoard.id) throw new ReceiptItemError("Karte nicht verfügbar.");
       const [file] = await tx.select().from(attachments).where(and(activeRows.attachments, eq(attachments.id, attachmentId), eq(attachments.cardId, cardId), eq(attachments.uploadPurpose, "receipt")));
       if (!file) throw new ReceiptItemError("Quittung nicht gefunden.");
       const chosen = await replaceReceiptItemsTx(tx, cardId, attachmentId, itemIds, false);

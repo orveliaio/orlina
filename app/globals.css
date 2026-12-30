@@ -421,17 +421,18 @@ html:has(.app-shell) body {
   html.has-sticky-header main [id] {
     scroll-margin-top: calc(var(--page-header-h, 0px) + 1rem);
   }
+  html.has-sticky-header main [role="alert"] {
+    scroll-margin-top: calc(var(--page-header-h, 0px) + 1rem);
+  }
 }
 
 /* Meldungen, zu denen ein Formular scrollt (components/reveal-alert.ts), nicht an den Rand oder hinter feste Leisten legen. */
 [role="alert"] {
   scroll-margin-block: 1rem;
 }
-main [role="alert"] {
-  scroll-margin-top: calc(var(--page-header-h, 0px) + 1rem);
-}
 @media (max-width: 767px) {
   main [role="alert"] {
+    scroll-margin-top: 4.5rem;
     scroll-margin-bottom: calc(5rem + env(safe-area-inset-bottom));
   }
 }

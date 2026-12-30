@@ -208,8 +208,8 @@ export const POST = withPublicApi500(async function POST(req: Request) {
       .limit(1);
     if (!card?.token) {
       return publicApiError(
-        500,
-        "Beim Einreichen ist ein Fehler aufgetreten. Bitte versuche es erneut.",
+        409,
+        "Der Idempotency-Key verweist auf eine nicht mehr aktive Einreichung. Bitte einen neuen Schlüssel verwenden.",
       );
     }
     return NextResponse.json(

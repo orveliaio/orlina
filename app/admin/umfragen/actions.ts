@@ -17,6 +17,7 @@ import { FEEDBACK_REQUIRED_CARD_FIELD_KEYS } from "@/lib/constants";
 import { CLOSED_BOARD_MESSAGE, lockLocationBoard, missingBoardFields, missingBoardFieldsMessage } from "@/lib/location-board-fields";
 import { requireAdmin } from "@/lib/auth";
 import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-errors";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 
 /**
@@ -80,7 +81,7 @@ export async function createFeedbackAreaAction(
  * Nicht-Integer lässt PostgreSQL den Vergleich abweisen. Gleiches Muster wie in
  * `app/intern/board/[id]/einstellungen/actions.ts`.
  */
-const isValidId = (id: number): boolean => Number.isInteger(id) && id > 0;
+const isValidId = (id: number): boolean => parseDbId(id) != null;
 
 export async function renameFeedbackAreaAction(
   areaId: number,
@@ -104,10 +105,12 @@ export async function renameFeedbackAreaAction(
   // Bereits eingereichtes Feedback behält seinen Bereichsnamen: der Snapshot in
   // feedback_submissions.area_name wird bewusst NICHT mitgeändert.
   try {
-    await db
+    const updated = await db
       .update(feedbackAreas)
       .set({ name: parsed.data.name })
-      .where(eq(feedbackAreas.id, areaId));
+      .where(trashAnd(activeRows.feedbackAreas, eq(feedbackAreas.id, areaId)))
+      .returning({ id: feedbackAreas.id });
+    if (!updated.length) return { error: "Bereich nicht gefunden." };
   } catch (e) {
     if (isUniqueViolation(e)) {
       return { error: "Bereichs-Name bereits vergeben." };
@@ -140,55 +143,58 @@ export async function setFeedbackAreaTargetAction(
 
   if (!boardStr) {
     // Ohne Ziel gibt es nichts zu routen → Bereich zwangsweise deaktivieren.
-    await db
+    const updated = await db
       .update(feedbackAreas)
       .set({ targetBoardId: null, targetStatusId: null, enabled: false })
-      .where(eq(feedbackAreas.id, areaId));
+      .where(trashAnd(activeRows.feedbackAreas, eq(feedbackAreas.id, areaId)))
+      .returning({ id: feedbackAreas.id });
+    if (!updated.length) return { error: "Bereich nicht gefunden." };
     revalidatePath("/admin/umfragen");
     return { success: "Ziel entfernt (Bereich deaktiviert)." };
   }
-  const boardId = Number(boardStr);
-  if (!Number.isInteger(boardId) || boardId <= 0) {
+  const boardId = parseDbId(boardStr);
+  if (boardId == null) {
     return { error: "Ungültiges Ziel-Board." };
   }
   if (!statusStr) {
     return { error: "Bitte auch eine Ziel-Spalte wählen." };
   }
-  const statusId = Number(statusStr);
-  if (!Number.isInteger(statusId) || statusId <= 0) {
+  const statusId = parseDbId(statusStr);
+  if (statusId == null) {
     return { error: "Ungültige Ziel-Spalte." };
   }
-  // Wie beim Standort-Routing: Leih-System-Boards scheiden als Ziel aus
-  // (Begründung in app/admin/standorte/actions.ts).
-  const [zielBoard] = await db
-    .select({ inventoryBoardId: boards.inventoryBoardId, closedAt: boards.closedAt })
-    .from(boards)
-    .where(trashAnd(activeRows.boards, eq(boards.id, boardId)))
-    .limit(1);
-  if (!zielBoard) return { error: "Ungültiges Ziel-Board." };
-  if (zielBoard.inventoryBoardId != null) {
-    return {
-      error:
-        "Leihvorgang-Boards können kein Ziel sein — sie werden über das Inventar verwaltet. Bitte ein normales Board wählen.",
-    };
-  }
-  if (zielBoard.closedAt) return { error: CLOSED_BOARD_MESSAGE };
-  const [status] = await db
-    .select({ id: boardStatuses.id })
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, boardId))))
-    .limit(1);
-  if (!status) {
-    return { error: "Die Spalte gehört nicht zum gewählten Board." };
-  }
   try {
-    const result=await db.transaction(async tx=>{
-      await lockLocationBoard(tx,boardId);
-      const missing=await missingBoardFields(boardId,FEEDBACK_REQUIRED_CARD_FIELD_KEYS,tx);
-      if(missing.length)return {error:missingBoardFieldsMessage(missing)};
-      await tx.update(feedbackAreas).set({targetBoardId:boardId,targetStatusId:statusId}).where(eq(feedbackAreas.id,areaId));
+    const result = await db.transaction(async (tx) => {
+      await lockLocationBoard(tx, boardId);
+      const [zielBoard] = await tx
+        .select({ inventoryBoardId: boards.inventoryBoardId, closedAt: boards.closedAt })
+        .from(boards)
+        .where(trashAnd(activeRows.boards, eq(boards.id, boardId)))
+        .limit(1);
+      if (!zielBoard) return { error: "Ungültiges Ziel-Board." };
+      if (zielBoard.inventoryBoardId != null) {
+        return {
+          error:
+            "Leihvorgang-Boards können kein Ziel sein — sie werden über das Inventar verwaltet. Bitte ein normales Board wählen.",
+        };
+      }
+      if (zielBoard.closedAt) return { error: CLOSED_BOARD_MESSAGE };
+      const [status] = await tx
+        .select({ id: boardStatuses.id })
+        .from(boardStatuses)
+        .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, boardId))))
+        .limit(1);
+      if (!status) {
+        return { error: "Die Spalte gehört nicht zum gewählten Board." };
+      }
+      const missing = await missingBoardFields(boardId, FEEDBACK_REQUIRED_CARD_FIELD_KEYS, tx);
+      if (missing.length) return { error: missingBoardFieldsMessage(missing) };
+      const updated = await tx.update(feedbackAreas).set({ targetBoardId: boardId, targetStatusId: statusId })
+        .where(trashAnd(activeRows.feedbackAreas, eq(feedbackAreas.id, areaId)))
+        .returning({ id: feedbackAreas.id });
+      if (!updated.length) return { error: "Bereich nicht gefunden." };
     });
-    if(result?.error)return result;
+    if (result?.error) return result;
   } catch (e) {
     // Board/Spalte wurde zwischen Prüfung und UPDATE gelöscht (RESTRICT-FK).
     if (isForeignKeyViolation(e)) {
@@ -230,6 +236,7 @@ export async function toggleFeedbackAreaEnabledAction(
     return tx.update(feedbackAreas)
     .set({ enabled: !area.enabled })
     .where(
+      trashAnd(activeRows.feedbackAreas,
       area.enabled
         ? and(eq(feedbackAreas.id, areaId), eq(feedbackAreas.enabled, true))
         : and(
@@ -237,7 +244,7 @@ export async function toggleFeedbackAreaEnabledAction(
             eq(feedbackAreas.enabled, false),
             eq(feedbackAreas.targetBoardId,area.targetBoardId!),
             eq(feedbackAreas.targetStatusId,area.targetStatusId!),
-          ),
+          )),
     )
     .returning({ id: feedbackAreas.id });
   });

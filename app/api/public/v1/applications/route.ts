@@ -189,11 +189,9 @@ export const POST = withPublicApi500(async function POST(req: Request) {
       .where(trashAnd(activeRows.cards, eq(cards.id, result.value.cardId)))
       .limit(1);
     if (!card?.token) {
-      // Karte zwischenzeitlich gelöscht (Cascade räumt den Schlüssel normal
-      // mit ab) — generisch bleiben, nichts Internes preisgeben.
       return publicApiError(
-        500,
-        "Beim Einreichen ist ein Fehler aufgetreten. Bitte versuche es erneut.",
+        409,
+        "Der Idempotency-Key verweist auf eine nicht mehr aktive Einreichung. Bitte einen neuen Schlüssel verwenden.",
       );
     }
     return NextResponse.json(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSession, saveSession } from "@/lib/auth/session";
 import { exchangeCode, verifyIdToken } from "@/lib/oidc";
@@ -9,18 +10,42 @@ import { env } from "@/lib/env";
 import { refreshIdentity, SESSION_TTL_SECONDS } from "@/lib/auth/session-identity";
 import { checkSsoSession } from "@/lib/auth/sso";
 import { loginPath } from "@/lib/auth/next-path";
+import { allowRequest } from "@/lib/rate-limit";
+import { processState } from "@/lib/process-state";
 
 export const dynamic = "force-dynamic";
+
+const OIDC_STATE_TTL_MS = 10 * 60_000;
+const MAX_USED_STATES = 5_000;
+const usedOidcStates = processState("oidc-used-states", () => new Map<string, number>());
+
+function consumeOidcState(state: string): boolean {
+  const now = Date.now();
+  const digest = createHash("sha256").update(state).digest("hex");
+  const existing = usedOidcStates.get(digest);
+  if (existing != null && existing > now) return false;
+  if (usedOidcStates.size >= MAX_USED_STATES) {
+    for (const [k, until] of usedOidcStates) if (until <= now) usedOidcStates.delete(k);
+    if (usedOidcStates.size >= MAX_USED_STATES) usedOidcStates.delete(usedOidcStates.keys().next().value!);
+  }
+  usedOidcStates.set(digest, now + OIDC_STATE_TTL_MS);
+  return true;
+}
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   // Kanonischer Origin aus APP_BASE_URL (nicht aus fälschbaren Headern).
   const base = env.APP_BASE_URL.replace(/\/+$/, "");
+  if (!(await allowRequest("oidc-callback", 60, 60_000))) {
+    const target = new URL("/login", base);
+    target.searchParams.set("error", "rate_limit");
+    return NextResponse.redirect(target);
+  }
   const session = await getSession();
   const oauth = session.oauth;
 
   const state = sp.get("state");
-  const expired = !!oauth?.startedAt && Date.now() - oauth.startedAt > 10 * 60_000;
+  const expired = !!oauth?.startedAt && Date.now() - oauth.startedAt > OIDC_STATE_TTL_MS;
 
   let oversized = false;
   const fail = async (error: string) => {
@@ -39,7 +64,7 @@ export async function GET(req: NextRequest) {
   if (sp.get("error")) return fail(sp.get("error")!);
 
   const code = sp.get("code");
-  if (!oauth || expired || !code || !state || state !== oauth.state) {
+  if (!oauth || expired || !code || !state || state !== oauth.state || !consumeOidcState(state)) {
     return fail("state");
   }
 

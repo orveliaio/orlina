@@ -21,21 +21,28 @@ export type TaskPrefs = {
   home?: HomePref;
 };
 
+const MAX_PREFS_JSON_BYTES = 64 * 1024;
+
 function normalizeBoards(
-  input: Record<string, TaskBoardPref>,
+  input: unknown,
 ): Record<string, TaskBoardPref> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const out: Record<string, TaskBoardPref> = {};
+  let count = 0;
   for (const [k, v] of Object.entries(input)) {
-    if (!v || typeof v !== "object") continue;
+    if (count >= 500) break;
+    if (!/^\d{1,10}$/.test(k) || !v || typeof v !== "object" || Array.isArray(v)) continue;
+    const entry = v as TaskBoardPref;
     out[k] = {
-      enabled: v.enabled !== false,
-      excludedStatusIds: Array.isArray(v.excludedStatusIds)
-        ? v.excludedStatusIds.filter((n) => Number.isInteger(n)).slice(0, 200)
+      enabled: entry.enabled !== false,
+      excludedStatusIds: Array.isArray(entry.excludedStatusIds)
+        ? entry.excludedStatusIds.filter((n) => Number.isSafeInteger(n) && n >= 1 && n <= 2_147_483_647).slice(0, 200)
         : [],
-      fields: Array.isArray(v.fields)
-        ? v.fields.filter((f) => typeof f === "string").slice(0, 50)
+      fields: Array.isArray(entry.fields)
+        ? entry.fields.filter((f): f is string => typeof f === "string" && f.length > 0 && f.length <= 64).slice(0, 50)
         : [],
     };
+    count++;
   }
   return out;
 }
@@ -48,17 +55,19 @@ function normalizeBoards(
  */
 export async function saveTaskPrefsAction(partial: TaskPrefs): Promise<void> {
   const user = await requireUser();
+  if (!partial || typeof partial !== "object" || Array.isArray(partial)) return;
   const patch: TaskPrefs = {};
   if (partial.boards !== undefined) patch.boards = normalizeBoards(partial.boards);
   if (partial.boardOrder !== undefined) {
     patch.boardOrder = Array.isArray(partial.boardOrder)
-      ? partial.boardOrder.filter((n) => Number.isInteger(n)).slice(0, 500)
+      ? partial.boardOrder.filter((n) => Number.isSafeInteger(n) && n >= 1 && n <= 2_147_483_647).slice(0, 500)
       : [];
   }
   if (partial.home !== undefined) {
     patch.home = normalizeHomePref(partial.home);
   }
   const json = JSON.stringify(patch);
+  if (Buffer.byteLength(json, "utf8") > MAX_PREFS_JSON_BYTES) return;
 
   await db
     .insert(userTaskPrefs)

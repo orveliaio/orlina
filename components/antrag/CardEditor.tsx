@@ -142,6 +142,12 @@ export function CardEditor({
   // gesetztes Anweisungsdatum wieder auf null überschreiben.
   const dirty = useRef<Set<keyof CardValues>>(new Set());
   const inFlight = useRef<Promise<boolean> | null>(null);
+  const unmountFlush = useRef(() => {});
+  useEffect(() => { unmountFlush.current = () => { if (dirty.current.size > 0) void doSave(); }; });
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    unmountFlush.current();
+  }, []);
   useEffect(() => { onDirtyChange?.(budgetDirty || status === "saving" || status === "error" || status === "dirty"); }, [budgetDirty, status, onDirtyChange]);
   const observedBudgetMode = useRef(budgetMode);
   useEffect(() => {

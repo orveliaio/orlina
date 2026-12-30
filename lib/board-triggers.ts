@@ -14,10 +14,11 @@ export async function setBoardTriggerSources(boardId: number, kind: "archive" | 
     if (board && !isBoardTriggerAvailable(board, kind)) return { error: "Dieser Trigger ist auf diesem Board nicht verfügbar." };
     const statuses = await tx.select({ id: boardStatuses.id }).from(boardStatuses).where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId))).for("update");
     if (!board || ids.some((id) => !Number.isInteger(id) || !statuses.some((s) => s.id === id))) return { error: "Bitte ausschließlich Spalten dieses Boards auswählen." };
-    // Pflichtspalten auf Antragsboards (Antragsportal Phase 1): Quittungsquellen nie leer, nie „Zurückgezogen“.
-    if (kind === "receipt" && board.isApplicationBoard && receiptsActive(board)) {
-      if (!ids.length) return { error: "Auf Antragsboards muss mindestens eine Spalte für Quittungen festgelegt sein." };
+    // Pflichtspalten auf Antragsboards (Antragsportal Phase 1): „Zurückgezogen“ darf nie Quittungsquelle sein,
+    // und bei aktivem Quittungsbereich darf die Auswahl nicht leer sein.
+    if (kind === "receipt" && board.isApplicationBoard) {
       if (board.withdrawnStatusId != null && ids.includes(board.withdrawnStatusId)) return { error: "Die Spalte „Zurückgezogen“ kann keine Quittungsspalte sein." };
+      if (receiptsActive(board) && !ids.length) return { error: "Auf Antragsboards muss mindestens eine Spalte für Quittungen festgelegt sein." };
     }
     if (kind === "receipt") await tx.update(boards).set({ receiptFromStatusId: null }).where(eq(boards.id, boardId));
     const field = kind === "archive" ? "isArchiveTrigger" : "isReceiptTrigger";

@@ -6,6 +6,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -59,6 +60,26 @@ export function Select({
   // Per Pfeiltasten hervorgehobener Eintrag (Index in visibleOptions).
   const [active, setActive] = useState(0);
   const activeRef = useRef<HTMLButtonElement>(null);
+  const resetValueRef = useRef(defaultValue ?? "");
+  // Synchron in der Layout-Phase aktualisieren, damit ein Commit-Reset von React 19
+  // im anschließenden Microtask bereits den neuen Server-Standardwert liest.
+  useLayoutEffect(() => {
+    resetValueRef.current = defaultValue ?? "";
+  }, [defaultValue]);
+
+  // Unkontrollierte Auswahl beim nativen Formular-Reset zurücksetzen (sofern kein Hook das Reset verhindert hat).
+  useEffect(() => {
+    if (isControlled) return;
+    const form = ref.current?.closest("form");
+    if (!form) return;
+    const onReset = (event: Event) => {
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) setInternal(resetValueRef.current);
+      });
+    };
+    form.addEventListener("reset", onReset);
+    return () => form.removeEventListener("reset", onReset);
+  }, [isControlled, setInternal]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,11 +141,11 @@ export function Select({
   function handleKey(e: ReactKeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((a) => Math.min(a + 1, visibleOptions.length - 1));
+      setActive((a) => (visibleOptions.length ? Math.min(a + 1, visibleOptions.length - 1) : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" || (e.key === " " && !searchable)) {
       e.preventDefault();
       const opt = visibleOptions[active];
       if (opt) choose(opt.value);
@@ -138,10 +159,11 @@ export function Select({
     }
   }
 
-  const menu = <div ref={menuRef} id={menuId} className={`${portal ? "" : "absolute z-popover mt-1.5 "}w-full animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-sm shadow-lg`} onKeyDown={e => { if (e.key === "Escape" || e.key === "Tab") handleKey(e); }}>
-    {searchable && <div className="-mx-1.5 -mt-1.5 mb-1.5 border-b border-subtle bg-surface-hover p-2"><input ref={searchRef} autoFocus={portal} type="text" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={handleKey} placeholder={searchPlaceholder} aria-label={searchPlaceholder} className="h-8 w-full rounded-lg border border-strong bg-surface px-2.5 text-sm text-primary placeholder:text-disabled focus:border-brand-500 focus:outline-none" /></div>}
-    <ul role="listbox" aria-label={ariaLabel} className="max-h-60 overflow-auto">
-      {visibleOptions.length === 0 ? <li className="px-2.5 py-2 text-small text-muted">Keine Treffer</li> : visibleOptions.map((o, idx) => <li key={o.value}><button ref={idx === active ? activeRef : null} type="button" role="option" aria-selected={o.value === current} onClick={() => choose(o.value)} onMouseEnter={() => setActive(idx)} className={clsx("flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-fast", idx === active && "bg-neutral-50", o.value === current ? "bg-selected font-medium text-brand-800" : "text-primary")}><span className="min-w-0 break-words">{o.label}</span>{o.value === current && <Icon icon={Check} size={14} className="text-brand-600" />}</button></li>)}
+  const activeOptionId = open && visibleOptions[active] ? `${menuId}-opt-${active}` : undefined;
+  const menu = <div ref={menuRef} className={`${portal ? "" : "absolute z-popover mt-1.5 "}w-full animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-sm shadow-lg`} onKeyDown={e => { if (e.target !== searchRef.current && (e.key === "Escape" || e.key === "Tab")) handleKey(e); }}>
+    {searchable && <div className="-mx-1.5 -mt-1.5 mb-1.5 border-b border-subtle bg-surface-hover p-2"><input ref={searchRef} autoFocus={portal} type="text" role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={menuId} aria-activedescendant={activeOptionId} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={handleKey} placeholder={searchPlaceholder} aria-label={searchPlaceholder} className="h-8 w-full rounded-lg border border-strong bg-surface px-2.5 text-sm text-primary placeholder:text-disabled focus:border-brand-500 focus:outline-none" /></div>}
+    <ul id={menuId} role="listbox" aria-label={ariaLabel} onMouseDown={e => e.preventDefault()} className="max-h-60 overflow-auto">
+      {visibleOptions.length === 0 ? <li role="presentation" className="px-2.5 py-2 text-small text-muted">Keine Treffer</li> : visibleOptions.map((o, idx) => <li key={o.value} role="presentation"><button ref={idx === active ? activeRef : null} id={`${menuId}-opt-${idx}`} type="button" tabIndex={-1} role="option" aria-selected={o.value === current} onMouseDown={e => e.preventDefault()} onClick={() => choose(o.value)} onMouseEnter={() => setActive(idx)} className={clsx("flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-fast", idx === active && "bg-neutral-50", o.value === current ? "bg-selected font-medium text-brand-800" : "text-primary")}><span className="min-w-0 break-words">{o.label}</span>{o.value === current && <Icon icon={Check} size={14} className="text-brand-600" />}</button></li>)}
     </ul>
   </div>;
   return (
@@ -156,18 +178,17 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        aria-activedescendant={!searchable ? activeOptionId : undefined}
         disabled={disabled}
-        // Maus-Klick klappt auf/zu. Tastatur-„Klicks" (Enter/Space erzeugen einen
-        // synthetischen Klick mit e.detail===0) ignorieren — die behandelt
-        // onKeyDown, sonst würde direkt wieder auf-/zugeklappt.
-        onClick={(e) => {
-          if (e.detail === 0) return;
+        // Klick, <label htmlFor>, Screenreader und Enter/Space (wenn geschlossen) öffnen/schließen zuverlässig;
+        // bei geöffnetem Menü fängt handleKey Enter/Space mit preventDefault ab.
+        onClick={() => {
           if (!disabled) setOpen((o) => !o);
         }}
         onKeyDown={(e) => {
           if (disabled) return;
           if (!open) {
-            if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               setOpen(true);
             }

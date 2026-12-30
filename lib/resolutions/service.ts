@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
 import { groups, resolutionActivity, resolutionRegisterAccess, resolutionRegisters, resolutions, resolutionSettings, users, type Resolution, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { typedConfirmationError } from "@/lib/confirmation";
 import { parseAccessLevel } from "@/lib/access-level";
@@ -98,6 +99,7 @@ export async function createRegister(user: User, input: { name: unknown; descrip
 }
 
 async function lockRegister(tx: Tx, id: number, revision?: number) {
+  if (parseDbId(id) == null) throw new ResolutionError("Das Unterregister ist nicht verfügbar.");
   const [register] = await tx.select().from(resolutionRegisters).where(and(eq(resolutionRegisters.id, id), isNull(resolutionRegisters.deletedAt))).for("update");
   if (!register) throw new ResolutionError("Das Unterregister ist nicht verfügbar.");
   if (revision !== undefined && register.revision !== revision) throw new ResolutionError("Das Unterregister wurde zwischenzeitlich geändert. Bitte neu laden.");
@@ -170,7 +172,7 @@ export async function addRegisterAccess(user: User, registerId: number, subject:
 
 export async function updateRegisterAccess(user: User, registerId: number, accessId: number, level: unknown): Promise<void> {
   const accessLevel = parseAccessLevel(level);
-  if (!accessLevel || !Number.isSafeInteger(accessId)) throw new ResolutionError("Ungültige Freigabe.");
+  if (!accessLevel || !Number.isSafeInteger(accessId) || accessId < 1 || accessId > 2147483647) throw new ResolutionError("Ungültige Freigabe.");
   await db.transaction(async (tx) => {
     await liveUser(tx, user, true);
     await lockRegister(tx, registerId);
@@ -179,7 +181,7 @@ export async function updateRegisterAccess(user: User, registerId: number, acces
 }
 
 export async function removeRegisterAccess(user: User, registerId: number, accessId: number): Promise<void> {
-  if (!Number.isSafeInteger(accessId)) throw new ResolutionError("Ungültige Freigabe.");
+  if (!Number.isSafeInteger(accessId) || accessId < 1 || accessId > 2147483647) throw new ResolutionError("Ungültige Freigabe.");
   await db.transaction(async (tx) => {
     await liveUser(tx, user, true);
     await lockRegister(tx, registerId);
@@ -247,7 +249,7 @@ export async function createResolution(user: User, registerId: number, input: Re
   return db.transaction(async (tx) => {
     const actor = await liveUser(tx, user);
     const register = await lockRegister(tx, registerId);
-    const { level } = await requireRegister(actor, registerId, "write");
+    const { level } = await requireRegister(actor, registerId, "write", tx);
     if (level !== "write") throw new ResolutionError("Kein Schreibzugriff.");
     let counter = register.numberNext;
     let number = formatResolutionNumber({ prefix: register.numberPrefix, separator: register.numberSeparator, padding: register.numberPadding, code: register.numberCode }, counter);
@@ -263,15 +265,21 @@ export async function createResolution(user: User, registerId: number, input: Re
   });
 }
 
+const RESOLUTION_DENIED = "Kein Zugriff auf diesen Beschluss oder er existiert nicht mehr.";
+
 async function lockResolution(tx: Tx, user: User, id: number, revision: number) {
-  if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw new ResolutionError("Beschluss nicht gefunden.");
+  if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw new ResolutionError(RESOLUTION_DENIED);
   const [current] = await tx.select().from(resolutions).where(and(eq(resolutions.id, id), isNull(resolutions.deletedAt)));
-  if (!current) throw new ResolutionError("Beschluss nicht gefunden.");
+  if (!current) throw new ResolutionError(RESOLUTION_DENIED);
   const actor = await liveUser(tx, user);
+  // Schreibzugriff vor exklusiver Register-/Beschlusssperre prüfen (einheitliche Meldung, kein Lock-Orakel).
+  try { await requireRegister(actor, current.registerId, "write", tx); }
+  catch (e) { if (e instanceof ResolutionError) throw new ResolutionError(RESOLUTION_DENIED); throw e; }
   await lockRegister(tx, current.registerId);
   const [row] = await tx.select().from(resolutions).where(and(eq(resolutions.id, id), isNull(resolutions.deletedAt))).for("update");
-  if (!row) throw new ResolutionError("Beschluss nicht gefunden.");
-  await requireRegister(actor, row.registerId, "write");
+  if (!row) throw new ResolutionError(RESOLUTION_DENIED);
+  try { await requireRegister(actor, row.registerId, "write", tx); }
+  catch (e) { if (e instanceof ResolutionError) throw new ResolutionError(RESOLUTION_DENIED); throw e; }
   if (row.revision !== revision) throw new ResolutionError("Der Beschluss wurde zwischenzeitlich geändert. Bitte neu laden; deine Eingaben bleiben im Formular erhalten.");
   return { row, actor };
 }
@@ -282,9 +290,11 @@ const FIELD_LABELS: [keyof ParsedInput, string][] = [
 ];
 
 export async function updateResolution(user: User, id: number, input: ResolutionInput, revision: number): Promise<void> {
+  if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw new ResolutionError(RESOLUTION_DENIED);
   const [existing] = await db.select({ meetingId: resolutions.meetingId, meetingLabel: resolutions.meetingLabel, registerId: resolutions.registerId }).from(resolutions).where(and(eq(resolutions.id, id), isNull(resolutions.deletedAt)));
-  if (!existing) throw new ResolutionError("Beschluss nicht gefunden.");
-  await requireRegister(user, existing.registerId, "write");
+  if (!existing) throw new ResolutionError(RESOLUTION_DENIED);
+  try { await requireRegister(user, existing.registerId, "write"); }
+  catch (e) { if (e instanceof ResolutionError) throw new ResolutionError(RESOLUTION_DENIED); throw e; }
   const values = await parseInput(user, input, existing);
   await db.transaction(async (tx) => {
     const { row, actor } = await lockResolution(tx, user, id, revision);

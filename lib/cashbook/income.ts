@@ -13,7 +13,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { deleteStoredFile, displayFileName } from "@/lib/attachments";
 import { validateCashbookBudgetTitle, getCashbookBudgetTitles } from "@/lib/budget-title-catalog";
 import { cashbookBalance, type CashbookFile } from "@/lib/cashbook-types";
-import { requireCashbook, type Cashbook } from "./access";
+import { cashbookPermission, requireCashbook, type Cashbook } from "./access";
 import { syncCashbookDocuments } from "./documents";
 import type { InvoiceSummary } from "@/lib/e-invoice/summary";
 import { storeCashbookReceipt } from "./files";
@@ -44,6 +44,7 @@ export async function postCashbookIncome(user: User, bookId: number, raw: unknow
         for (const [index, upload] of uploads.entries()) files.push(...await storeCashbookReceipt(book.id, entryId, { pdf: upload.bytes, invoice: upload.invoice, original: upload.original }, displayFileName(`Einnahmebeleg${index + 1}_${upload.name}`)));
         await db.transaction(async (tx) => {
             const [current] = await tx.select().from(cashbooks).where(and(activeRows.cashbooks, eq(cashbooks.id, bookId))).for("update");
+            if (!current || current.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
             await requireCashbook(user, bookId, "write");
             if (Number(bookingDate.slice(0, 4)) !== current.year) throw new Error(`Der Buchungstag muss im Kassenbuchjahr ${current.year} liegen.`);
             await validateCashbookBudgetTitle(tx, current, data.budgetTitle, undefined, "income");
@@ -60,10 +61,12 @@ export async function postCashbookIncome(user: User, bookId: number, raw: unknow
 }
 
 /** Closing balance of the same account's cashbook of the nearest earlier year, as a suggestion for the opening balance. */
-export async function previousYearClosing(book: Cashbook) {
+export async function previousYearClosing(user: User, book: Cashbook) {
     if (book.accountId == null) return null;
     const [previous] = await db.select().from(cashbooks).where(and(activeRows.cashbooks, eq(cashbooks.accountId, book.accountId), lt(cashbooks.year, book.year))).orderBy(desc(cashbooks.year)).limit(1);
     if (!previous) return null;
+    const permission = await cashbookPermission(user, previous);
+    if (!permission || !["manage", "write", "read"].includes(permission)) return null;
     const entries = await db.select({ id: cashbookEntries.id, correctsId: cashbookEntries.correctsId, state: cashbookEntries.state, kind: cashbookEntries.kind, data: cashbookEntries.data }).from(cashbookEntries).where(and(activeRows.cashbookEntries, eq(cashbookEntries.cashbookId, previous.id)));
     return { id: previous.id, name: previous.name, year: previous.year, closed: !!previous.closedAt, balance: cashbookBalance(previous.openingBalance, entries).balance };
 }
@@ -81,8 +84,9 @@ export async function saveCashbookOpeningBalance(user: User, bookId: number, rev
         throw new Error("Bitte einen Einnahmetitel aus dem aktuellen Haushaltsplan des Kassenbuchs wählen.");
     await db.transaction(async (tx) => {
         const [current] = await tx.select().from(cashbooks).where(and(activeRows.cashbooks, eq(cashbooks.id, bookId))).for("update");
+        if (!current || current.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
         await requireCashbook(user, bookId, "manage");
-        if (!current || current.revision !== revision) throw new Error("Einstellungen wurden zwischenzeitlich geändert.");
+        if (current.revision !== revision) throw new Error("Einstellungen wurden zwischenzeitlich geändert.");
         await tx.update(cashbooks).set({ openingBalance: amount, openingBalanceTitle: incomeTitle, revision: revision + 1 }).where(eq(cashbooks.id, bookId));
         await activity(tx, user, bookId, null, "opening_balance", { before: { openingBalance: current.openingBalance, openingBalanceTitle: current.openingBalanceTitle }, after: { openingBalance: amount, openingBalanceTitle: incomeTitle } });
     });

@@ -3,6 +3,7 @@
 
 "use client";
 import { useState } from "react";
+import { useServerSelection, useServerValue } from "@/components/useServerValue";
 export function McpGrantFields({
   boards,
   scope = "read",
@@ -14,7 +15,14 @@ export function McpGrantFields({
   allBoards?: boolean;
   boardIds?: number[];
 }) {
-  const [all, setAll] = useState(allBoards);
+  const [selectedScope, setSelectedScope] = useServerValue(scope);
+  const [all, setAll] = useServerValue(allBoards);
+  const [selectedBoards, setSelectedBoards] = useServerSelection(boardIds);
+  const [prevServerAll, setPrevServerAll] = useState(allBoards);
+  if (prevServerAll !== allBoards) {
+    setPrevServerAll(allBoards);
+    if (allBoards && boardIds.length === 0) setSelectedBoards([]);
+  }
   return (
     <div className="space-y-5">
       <fieldset className="space-y-2">
@@ -24,7 +32,8 @@ export function McpGrantFields({
             type="radio"
             name="scope"
             value="read"
-            defaultChecked={scope === "read"}
+            checked={selectedScope === "read"}
+            onChange={() => setSelectedScope("read")}
           />{" "}
           Nur lesen
         </label>
@@ -33,7 +42,8 @@ export function McpGrantFields({
             type="radio"
             name="scope"
             value="write"
-            defaultChecked={scope === "write"}
+            checked={selectedScope === "write"}
+            onChange={() => setSelectedScope("write")}
           />{" "}
           Lesen und schreiben, einschließlich Löschen
         </label>
@@ -63,7 +73,14 @@ export function McpGrantFields({
                   name="boardId"
                   value={b.id}
                   disabled={all}
-                  defaultChecked={boardIds.includes(b.id)}
+                  checked={selectedBoards.includes(b.id)}
+                  onChange={(e) =>
+                    setSelectedBoards((prev) =>
+                      e.target.checked
+                        ? (prev.includes(b.id) ? prev : [...prev, b.id])
+                        : prev.filter((id) => id !== b.id),
+                    )
+                  }
                 />
                 <span className="break-words">{b.name}</span>
               </label>

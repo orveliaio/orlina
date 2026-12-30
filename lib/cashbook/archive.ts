@@ -41,13 +41,14 @@ export async function saveCashbookArchive(user: User, bookId: number, revision: 
  const input = cashbookArchiveConfigSchema.parse(raw);
  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Bitte die Einstellungen neu laden.");
  if (input.ncUrl && (!isSafeExternalUrl(input.ncUrl) || new URL(input.ncUrl).protocol !== "https:")) throw new Error("Bitte eine öffentliche HTTPS-WebDAV-URL eingeben.");
- if ([input.ncUrl,input.ncUsername,input.targetFolder].some(value => /[\x00-\x1f\x7f]/.test(value))) throw new Error("URL, Benutzername und Stammordner dürfen keine Steuerzeichen enthalten.");
+ if ([input.ncUrl,input.ncUsername,input.ncPassword,input.targetFolder].some(value => /[\x00-\x1f\x7f]/.test(value))) throw new Error("URL, Benutzername, Passwort und Stammordner dürfen keine Steuerzeichen enthalten.");
  await requireArchiveOwner(user, bookId);
  await db.transaction(async tx => {
   const [person] = await tx.select().from(users).where(eq(users.id,user.id)).for("share");
   if (!person?.isActive) throw new Error("Kein aktiver Verwaltungszugriff.");
   const [book] = await tx.select().from(cashbooks).where(and(activeRows.cashbooks,eq(cashbooks.id,bookId))).for("update");
   if (!book) throw new Error("Kassenbuch nicht verfügbar.");
+  if (book.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
   if(book.ownerId!==person.id&&!(person.role==="admin"&&await isSystemOwned(book,tx)))throw new Error("Nur der Eigentümer kann die Nextcloud-Archivierung verwalten.");
   const [current] = await tx.select().from(cashbookArchive).where(eq(cashbookArchive.cashbookId,bookId));
   if ((current?.revision ?? 0) !== revision) throw new Error("Die Archiv-Einstellungen wurden geändert. Bitte neu laden.");
@@ -121,7 +122,7 @@ export async function maybeArchiveCashbookEntry(entryId:number) {
 export async function retryCashbookArchives() {
  const jobs=await db.select({id:cashbookArchiveJobs.entryId}).from(cashbookArchiveJobs)
   .innerJoin(cashbooks,eq(cashbooks.id,cashbookArchiveJobs.cashbookId)).innerJoin(cashbookArchive,eq(cashbookArchive.cashbookId,cashbooks.id))
-  .where(and(isNull(cashbookArchiveJobs.archivedAt),activeRows.cashbooks,eq(cashbookArchive.enabled,true))).orderBy(asc(cashbookArchiveJobs.requestedAt),asc(cashbookArchiveJobs.entryId));
+  .where(and(isNull(cashbookArchiveJobs.archivedAt),activeRows.cashbooks,isNull(cashbooks.closedAt),eq(cashbookArchive.enabled,true))).orderBy(asc(cashbookArchiveJobs.requestedAt),asc(cashbookArchiveJobs.entryId));
  for(const job of jobs)await maybeArchiveCashbookEntry(job.id).catch(error=>console.error(`[cashbook-archive] Retry #${job.id}`,error instanceof Error?error.name:"Error"));
  await archiveSupplementDocuments();
  return jobs.length;
@@ -133,7 +134,7 @@ export async function archiveSupplementDocuments() {
  .innerJoin(cashbookEntries,eq(cashbookEntries.id,cashbookSupplementArchives.entryId)).innerJoin(cashbooks,eq(cashbooks.id,cashbookEntries.cashbookId))
  .innerJoin(cashbookArchive,eq(cashbookArchive.cashbookId,cashbooks.id)).innerJoin(cashbookArchiveJobs,eq(cashbookArchiveJobs.entryId,cashbookEntries.id))
  .innerJoin(cashbookSupplements,eq(cashbookSupplements.entryId,cashbookEntries.id))
- .where(and(activeRows.cashbooks,isNull(cashbookSupplementArchives.archivedAt),isNotNull(cashbookArchiveJobs.archivedAt),eq(cashbookArchive.enabled,true)));
+ .where(and(activeRows.cashbooks,isNull(cashbooks.closedAt),isNull(cashbookSupplementArchives.archivedAt),isNotNull(cashbookArchiveJobs.archivedAt),eq(cashbookArchive.enabled,true)));
  for(const row of jobs){
   const file=row.supplement.files.find(f=>f.id===row.job.fileId),{ncUrl,ncUsername,ncPasswordEnc,targetFolder}=row.config;if(!file||!row.entry.bookingDate||!ncUrl||!ncUsername||!ncPasswordEnc||!targetFolder)continue;
   await withDeliverySlot(()=>withConnection(async client=>{const locked=await client.query<{locked:boolean}>("select pg_try_advisory_lock($1,$2) locked",[LOCK_NS,row.entry.id]);if(!locked.rows[0]?.locked)return;

@@ -31,6 +31,7 @@ import { applyEditsAndSign } from "@/lib/pdf-apply";
 import { allowRequest } from "@/lib/rate-limit";
 import { cardFileFields, logFileEvent, userActor } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
+import { CardFrozenError, requireMutableCard } from "@/lib/card-freeze";
 import type { SavePdfInput, SavePdfResult } from "./pdf-actions";
 
 /**
@@ -56,12 +57,11 @@ export async function createInstructionPdfAction(
   }
 
   const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).limit(1);
-  if (!card) return { ok: false, error: "Karte nicht gefunden." };
-  if (card.lockedAt) return {ok:false,error:"Diese Karte ist dauerhaft gesperrt."};
-  const board = await getBoardById(card.boardId);
-  if (!board || !(await canEditBoard(user, board))) {
+  const board = card ? await getBoardById(card.boardId) : null;
+  if (!card || !board || !(await canEditBoard(user, board))) {
     return { ok: false, error: "Kein Zugriff auf dieses Board." };
   }
+  if (card.lockedAt) return { ok: false, error: "Diese Karte ist dauerhaft gesperrt." };
 
   const [config] = await db
     .select()
@@ -106,14 +106,8 @@ export async function createInstructionPdfAction(
   let attachmentId: number;
   try {
     attachmentId = await db.transaction(async (tx) => {
-      // Serialisiert Erstellungen und normale Uploads auf derselben Karte,
-      // damit die sichtbare Nummer auch bei parallelen Klicks eindeutig bleibt.
-      const [locked] = await tx
-        .select({ id: cards.id, number: cards.number })
-        .from(cards)
-        .where(trashAnd(activeRows.cards, eq(cards.id, card.id)))
-        .for("update");
-      if (!locked) throw new Error("card-missing");
+      // Serialisiert Erstellungen und normale Uploads auf derselben Karte und prüft Sperre/Löschung erneut.
+      const locked = await requireMutableCard(tx, card.id);
 
       const [currentTemplate] = await tx
         .select({
@@ -168,6 +162,7 @@ export async function createInstructionPdfAction(
     });
   } catch (error) {
     await deleteStoredFile(saved.relPath);
+    if (error instanceof CardFrozenError) return { ok: false, error: error.message };
     if ((error as Error)?.message === "instruction-template-changed") {
       return {
         ok: false,

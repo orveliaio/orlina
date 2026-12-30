@@ -81,8 +81,15 @@ export async function withdrawApplication(statusToken: string, input: { reason: 
   for (let attempt = 0; ; attempt++) {
     try {
       return await db.transaction(async (tx) => {
+        // Sperrreihenfolge boards (FOR SHARE) → cards (FOR UPDATE) einhalten und Abschluss/Rollen unter Sperre erneut prüfen.
+        const [cardMeta] = await tx.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
+        if (!cardMeta) throw new WithdrawalError("Antrag nicht gefunden.");
+        const [board] = await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, cardMeta.boardId))).for("share");
         const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
-        if (!card) throw new WithdrawalError("Antrag nicht gefunden.");
+        if (!card || !board || card.boardId !== board.id) throw new WithdrawalError("Antrag nicht gefunden.");
+        if (!board.isApplicationBoard) throw new WithdrawalError("Für diesen Antrag ist kein Rückzug über den Status-Link möglich.");
+        if (board.closedAt) throw new WithdrawalError("Das Haushaltsjahr deines Antrags ist abgeschlossen. Ein Rückzug ist nicht mehr möglich.");
+        if ((await boardRoleIssues(board, tx)).length) throw new WithdrawalError("Ein Rückzug ist für diesen Antrag derzeit nicht möglich. Bitte wende dich an das Gremium.");
         await withdrawCardTx(tx, card, { reason, source: "applicant" });
       });
     } catch (error) {

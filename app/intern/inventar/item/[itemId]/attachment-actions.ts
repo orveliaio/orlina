@@ -6,6 +6,7 @@ import { deleteConfirmationError } from "@/lib/confirmation";
 
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
+import { isSessionExpired } from "@/lib/auth/session-expired";
 import { AUSWEIS_MIME, PDF_MIME } from "@/lib/constants";
 import { validateUpload } from "@/lib/attachments";
 import {
@@ -33,7 +34,7 @@ async function assertItemAccess(
 ): Promise<{ userId: number; item: InventoryItem }> {
   const user = await requireUser();
   const item = await getInventoryItemById(itemId);
-  if (!item) throw new Error("Gegenstand nicht gefunden.");
+  if (!item) throw new Error("Kein Zugriff.");
   const board = await getInventoryBoardById(item.boardId);
   if (!board || !(await canEditInventoryBoard(user, board))) {
     throw new Error("Kein Zugriff.");
@@ -54,7 +55,8 @@ export async function uploadInventoryAttachmentAction(
   let access;
   try {
     access = await assertItemAccess(itemId);
-  } catch {
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
     return { error: "Kein Zugriff." };
   }
 
@@ -82,18 +84,21 @@ export async function uploadLoanContractAction(
   _prev: AttachmentState,
   formData: FormData,
 ): Promise<AttachmentState> {
-  const loan = await getLoanById(Number(formData.get("loanId")));
-  if (!loan) return { error: "Vorgang nicht gefunden." };
+  const denied = "Vorgang nicht verfügbar oder kein Zugriff.";
+  await requireUser();
   const kind = String(formData.get("kind")) as InventoryAttachmentKind;
   if (kind !== "loan_contract" && kind !== "loan_request") {
     return { error: "Ungültige Dateiart." };
   }
+  const loan = await getLoanById(Number(formData.get("loanId")));
+  if (!loan) return { error: denied };
 
   let access;
   try {
     access = await assertItemAccess(loan.itemId);
-  } catch {
-    return { error: "Kein Zugriff." };
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
+    return { error: denied };
   }
 
   const file = formData.get("file");
@@ -118,8 +123,11 @@ export async function deleteInventoryAttachmentAction(formData:FormData):Promise
   return deleteInventoryAttachmentConfirmedAction(Number(formData.get("attId")),formData.get("confirmation"));
 }
 export async function deleteInventoryAttachmentConfirmedAction(attachmentId:number,confirmation?:unknown):Promise<{error?:string}|void>{
+  await requireUser();
   const invalid=deleteConfirmationError(confirmation);if(invalid)return invalid;
-  const att=await getInventoryAttachmentById(attachmentId);if(!att)return {error:"Datei nicht gefunden."};
+  const att=await getInventoryAttachmentById(attachmentId);
+  // Einheitlicher Fehler bei fehlender oder unberechtigter Datei (kein Existenz-Orakel).
+  if(!att)throw new Error("Kein Zugriff.");
   const {item,userId}=await assertItemAccess(att.itemId);
   if(await deleteInventoryAttachment(att.id,userId)==="changed")return {error:"Die Datei wurde inzwischen geändert. Bitte die Seite neu laden."};
   revalidatePath(`/intern/inventar/item/${item.id}`);

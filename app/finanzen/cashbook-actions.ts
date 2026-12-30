@@ -8,11 +8,14 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { accounts, boards, users, financeBoards, financeBoardSources } from "@/lib/db/schema";
 import { requireFinanceManage } from "@/lib/finance";
+import { parseDbId } from "@/lib/ids";
 import { cashbookPermission, requireCashbook } from "@/lib/cashbook/access";
 type State = { error?: string; success?: string };
 export async function linkFinanceCashbookAction(id: number, _previous: State, data: FormData): Promise<State> {
   const { user, fb } = await requireFinanceManage(id);
-  const bookId = Number(data.get("cashbookId")) || null;
+  const rawBook = String(data.get("cashbookId") ?? "").trim();
+  const bookId = rawBook ? parseDbId(rawBook) : null;
+  if (rawBook && bookId == null) return { error: "Kassenbuch nicht verfügbar." };
   try {
     if (bookId) {
       const sources = await db.select().from(financeBoardSources).where(eq(financeBoardSources.financeBoardId, id));
@@ -36,7 +39,10 @@ export async function linkFinanceCashbookAction(id: number, _previous: State, da
 }
 export async function financeSourceAccountAction(id: number, boardId: number, _previous: State, data: FormData): Promise<State> {
   const { fb } = await requireFinanceManage(id);
-  const accountId = Number(data.get("accountId")) || null;
+  if (parseDbId(boardId) == null) return { error: "Quell-Board nicht verfügbar." };
+  const rawAcc = String(data.get("accountId") ?? "").trim();
+  const accountId = rawAcc ? parseDbId(rawAcc) : null;
+  if (rawAcc && accountId == null) return { error: "Konto nicht verfügbar." };
   if (fb.cashbookId && !accountId) return { error: "Bei verknüpftem Kassenbuch ist ein Konto je Antragsboard erforderlich." };
   if (accountId && !(await db.select({ id: accounts.id }).from(accounts).where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))).length) return { error: "Konto nicht verfügbar." };
   await db.update(financeBoardSources).set({ accountId }).where(and(eq(financeBoardSources.financeBoardId, id), eq(financeBoardSources.boardId, boardId)));

@@ -22,12 +22,12 @@ export function Stepper({ steps, current, label, tone = "brand" }: { steps: Step
   return (
     <>
     {/* Mobil: kompakte Fortschrittszeile statt langer senkrechter Liste. */}
-    <div className="sm:hidden" aria-hidden>
+    <div className="sm:hidden" role="group" aria-label={label}>
       <div className="flex items-baseline justify-between gap-3 text-small">
         <span className="font-medium text-primary">{current >= steps.length ? "Abgeschlossen" : steps[shown].label}</span>
         <span className="tabular-nums text-muted">Schritt {Math.min(current + 1, steps.length)} von {steps.length}</span>
       </div>
-      <div className="mt-2 flex gap-1">
+      <div aria-hidden className="mt-2 flex gap-1">
         {steps.map((step, index) => (
           <span key={`${step.label}-${index}`} className={clsx("h-1.5 flex-1 rounded-full", isDone(step, index) ? fill : index === current ? (tone === "danger" ? "bg-danger-200" : "bg-brand-200") : "bg-neutral-150")} />
         ))}

@@ -7,7 +7,7 @@
 // Antragsbescheid (docs/ANTRAGSPORTAL_PLAN.md). Die Fassungen stehen in der
 // Seitenspalte (ApplicationVersions).
 import { counted } from "@/lib/plural";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeftRight, ArrowRight, CheckCircle2, ChevronRight, CircleAlert, FileCheck2, FileX2, History, PencilLine, ReceiptText, Undo2 } from "lucide-react";
@@ -103,28 +103,58 @@ function EmailDisplay({ email }: { email: string }) {
   );
 }
 
-function ApprovedInput({ cardId, item, disabled, onSaved }: { cardId: number; item: Item; disabled: boolean; onSaved: (totals: Totals, cents: number | null) => void }) {
+function ApprovedInput({ cardId, item, disabled, onSaved, onBusyChange }: { cardId: number; item: Item; disabled: boolean; onSaved: (totals: Totals, cents: number | null) => void; onBusyChange?: (itemId: number, active: boolean) => void }) {
   const [text, setText] = useState(centsToInput(item.approvedCents));
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
   const [message, setMessage] = useState("");
   const saved = useRef(item.approvedCents);
-  useEffect(() => { if (item.approvedCents !== saved.current) { saved.current = item.approvedCents; show(centsToInput(item.approvedCents)); } }, [item.approvedCents]);
+  useEffect(() => {
+    if (item.approvedCents !== saved.current) {
+      saved.current = item.approvedCents;
+      show(centsToInput(item.approvedCents));
+      setState("idle");
+      setMessage("");
+    }
+  }, [item.approvedCents]);
+  const active = state !== "idle" || (text.trim() === "" ? saved.current != null : parseEuroToCents(text) !== saved.current);
+  useEffect(() => {
+    onBusyChange?.(item.id, active);
+    return () => { onBusyChange?.(item.id, false); };
+  }, [item.id, active, onBusyChange]);
   const typed = useRef(text);
+  const inFlight = useRef(false);
   const show = (value: string) => { typed.current = value; setText(value); };
   const commit = async () => {
-    const sent = text, cents = text.trim() === "" ? null : parseEuroToCents(text);
-    if (text.trim() !== "" && cents == null) { setState("error"); setMessage("Ungültiger Betrag"); return; }
-    if (cents === saved.current) return;
-    setState("saving");
-    const result = await callAction(() => setApprovedAmountAction(cardId, item.id, cents));
-    if ("error" in result && result.error) { setState("error"); setMessage(result.error); return; }
-    saved.current = cents; setState("idle"); setMessage("");
-    if ("totals" in result && result.totals) onSaved(result.totals, cents);
-    // Inzwischen weitergetippt: Die neue Eingabe bleibt stehen und wird beim Verlassen gespeichert.
-    if (typed.current === sent) show(centsToInput(cents));
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      while (true) {
+        const sent = typed.current, cents = sent.trim() === "" ? null : parseEuroToCents(sent);
+        if (sent.trim() !== "" && cents == null) { setState("error"); setMessage("Ungültiger Betrag"); return; }
+        if (cents === saved.current) { setState("idle"); setMessage(""); return; }
+        setState("saving");
+        const result = await callAction(() => setApprovedAmountAction(cardId, item.id, cents));
+        if ("error" in result && result.error) {
+          if (typed.current !== sent) continue;
+          setState("error");
+          setMessage(result.error);
+          return;
+        }
+        saved.current = cents;
+        if ("totals" in result && result.totals) onSaved(result.totals, cents);
+        if (typed.current === sent) {
+          setState("idle");
+          setMessage("");
+          show(centsToInput(cents));
+          return;
+        }
+      }
+    } finally {
+      inFlight.current = false;
+    }
   };
   return <div className="w-full">
-    <input aria-label={`Genehmigter Betrag ${item.label}`} inputMode="decimal" disabled={disabled} className="input h-9 text-right tabular-nums" placeholder="offen" value={text} onChange={(event) => { show(event.target.value); setState("idle"); }} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void commit(); } }} />
+    <input aria-label={`Genehmigter Betrag ${item.label}`} inputMode="decimal" disabled={disabled} className="input h-9 text-right tabular-nums" placeholder="offen" value={text} onChange={(event) => { show(event.target.value); if (!inFlight.current) setState("idle"); }} onBlur={() => void commit()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void commit(); } }} />
     {state === "saving" && <span className="mt-0.5 block text-right text-xs text-muted">Speichert …</span>}{state === "error" && <span role="alert" className="mt-0.5 block text-right text-xs text-red-700">{message}</span>}
   </div>;
 }
@@ -149,6 +179,17 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
   const [keptFlat, setKeptFlat] = useState(() => flatFrom(plan.allocations).map(() => true));
   const [savedRevision, setSavedRevision] = useState(plan.revision);
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false);
+  const [busyApprovedIds, setBusyApprovedIds] = useState<Set<number>>(() => new Set());
+  const setApprovedBusy = useCallback((itemId: number, active: boolean) => {
+    setBusyApprovedIds((prev) => {
+      if (prev.has(itemId) === active) return prev;
+      const next = new Set(prev);
+      if (active) next.add(itemId);
+      else next.delete(itemId);
+      return next;
+    });
+  }, []);
+  const approvedBusy = busyApprovedIds.size > 0;
   const [planMessage, setPlanMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [accountChange, setAccountChange] = useState<{ itemId: number; accountId: number | null } | null>(null);
   const [removeFlat, setRemoveFlat] = useState<number | null>(null);
@@ -241,7 +282,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
       : <p className="text-sm text-muted">Noch kein Haushaltstitel eingeplant.</p>;
   };
 
-  return <section className="card divide-y divide-subtle" aria-label="Antragsinformationen" data-live-refresh-managed data-live-refresh-dirty={dirty} data-live-refresh-block={dirty || saving || correcting}>
+  return <section className="card divide-y divide-subtle" aria-label="Antragsinformationen" data-live-refresh-managed data-live-refresh-dirty={dirty || approvedBusy} data-live-refresh-block={dirty || saving || correcting || approvedBusy}>
     <header className="space-y-3 p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="text-lg font-semibold text-primary">Antragsinformationen</h2>
@@ -289,7 +330,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
           </div>
           <div className="col-start-2 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 sm:contents">
             <span className="whitespace-nowrap pt-1.5 text-sm tabular-nums text-secondary sm:text-right"><span className="text-xs text-muted sm:hidden">Beantragt </span>{formatCents(item.requestedCents)}</span>
-            <div className={editable ? "w-32 shrink-0 sm:w-auto" : "shrink-0"}>{editable ? <ApprovedInput cardId={props.cardId} item={item} disabled={pending} onSaved={(next, cents) => { setTotals(next); setItems((list) => list.map((entry) => entry.id === item.id ? { ...entry, approvedCents: cents } : entry)); }} /> : <p className="whitespace-nowrap pt-1.5 text-right text-sm font-medium tabular-nums text-primary"><span className="text-xs font-normal text-muted sm:hidden">Genehmigt </span>{item.approvedCents == null ? "offen" : formatCents(item.approvedCents)}</p>}</div>
+            <div className={editable ? "w-32 shrink-0 sm:w-auto" : "shrink-0"}>{editable ? <ApprovedInput cardId={props.cardId} item={item} disabled={pending} onBusyChange={setApprovedBusy} onSaved={(next, cents) => { setTotals(next); setItems((list) => list.map((entry) => entry.id === item.id ? { ...entry, approvedCents: cents } : entry)); }} /> : <p className="whitespace-nowrap pt-1.5 text-right text-sm font-medium tabular-nums text-primary"><span className="text-xs font-normal text-muted sm:hidden">Genehmigt </span>{item.approvedCents == null ? "offen" : formatCents(item.approvedCents)}</p>}</div>
           </div>
           <div className="col-start-2 min-w-0 sm:col-span-3">{planning(item, index)}</div>
         </li>)}</ol>
@@ -315,7 +356,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
 
       {b.length > 0 && <Callout tone="warning" icon={ReceiptText} title="Hinweis für Antragstellende">{RECEIPT_TITLE_NOTICE} Die eingeplanten Titel (ohne Konto) sehen Antragstellende auf ihrer Statusseite.</Callout>}
 
-      {planEditable && dirty && <div className="sticky bottom-3 z-10 flex flex-col gap-3 rounded-xl border border-brand-200 bg-surface p-3 shadow-md sm:flex-row sm:items-center sm:justify-between">
+      {planEditable && dirty && <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 flex flex-col gap-3 rounded-xl border border-brand-200 bg-surface p-3 shadow-md sm:flex-row sm:items-center sm:justify-between md:bottom-3">
         <p className="text-sm text-secondary">Ungespeicherte Änderungen an der Einplanung.</p>
         <div className="flex flex-wrap justify-end gap-2"><button type="button" className="btn-secondary" disabled={saving} onClick={discard}>Verwerfen</button><button type="button" className="btn-primary" disabled={saving || warningGuard.checking} onClick={() => { if (items.some((item) => drafts[item.id]?.budgetTitle && !drafts[item.id]?.accountId)) { void save(); return; } void warningGuard.guard(payload(), true, () => void save()); }}>{warningGuard.checking ? "Wird geprüft …" : saving ? "Wird gespeichert …" : "Einplanung speichern"}</button></div>
       </div>}
@@ -346,7 +387,7 @@ export function ApplicationReviewPanel(props: ReviewPanelProps) {
         <p className="text-xs text-muted">{props.locked ? "Der Bescheid ist für die Antragstellenden über den Status-Link sichtbar." : "Öffne den Bescheid zum Signieren und klicke direkt auf das Unterschriftsfeld (oder ziehe bei Bedarf über „Signieren“ einen eigenen Bereich auf). Antragstellende sehen ihn erst nach der Kartensperre. Die Antragsannahme nennt die eingeplanten Haushaltstitel je Position."}</p>
       </div> : <p className="text-sm text-muted">Noch kein Bescheid erzeugt. Die Antragsannahme nennt die eingeplanten Haushaltstitel je Position.</p>}
       {editable && <div className="flex flex-wrap gap-3">
-        <button type="button" className="btn-primary bg-green-700 hover:bg-green-800" disabled={pending || dirty} title={dirty ? "Bitte zuerst die Einplanung speichern." : undefined} onClick={() => decide("approved")}><Icon icon={FileCheck2} />Antrag annehmen</button>
+        <button type="button" className="btn-primary bg-green-700 hover:bg-green-800" disabled={pending || dirty || approvedBusy} title={dirty ? "Bitte zuerst die Einplanung speichern." : approvedBusy ? "Genehmigte Beträge werden noch gespeichert oder sind ungültig." : undefined} onClick={() => decide("approved")}><Icon icon={FileCheck2} />Antrag annehmen</button>
         <button type="button" className="btn-danger" disabled={pending} onClick={() => decide("rejected")}><Icon icon={FileX2} />Antrag ablehnen</button>
       </div>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

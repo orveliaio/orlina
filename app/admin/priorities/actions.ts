@@ -8,12 +8,13 @@ import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 
 import { revalidatePath } from "next/cache";
-import { eq, max } from "drizzle-orm";
+import { and, eq, max } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { priorities } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { PRIORITY_COLOR_OPTIONS } from "@/lib/constants";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
@@ -56,6 +57,7 @@ export async function updatePriorityAction(
   formData: FormData,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(id) == null) return { error: "Priorität nicht gefunden." };
   const parsed = schema.safeParse({
     label: formData.get("label"),
     color: formData.get("color"),
@@ -63,10 +65,12 @@ export async function updatePriorityAction(
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
   }
-  await db
+  const updated = await db
     .update(priorities)
     .set({ label: parsed.data.label, color: parsed.data.color })
-    .where(eq(priorities.id, id));
+    .where(and(activeRows.priorities, eq(priorities.id, id)))
+    .returning({ id: priorities.id });
+  if (!updated.length) return { error: "Priorität nicht gefunden." };
   revalidatePath("/admin/priorities");
   return { success: "Gespeichert." };
 }

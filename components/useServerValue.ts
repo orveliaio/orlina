@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useState, type SetStateAction } from "react";
+import { useCallback, useState, type SetStateAction } from "react";
 
 /**
  * `useState` für ein Feld, das einen gespeicherten Wert bearbeitet: Solange hier nichts
@@ -12,14 +12,29 @@ import { useState, type SetStateAction } from "react";
 export function useServerValue<T>(server: T, keyOf: (value: T) => string = JSON.stringify) {
   const key = keyOf(server);
   const [state, setState] = useState({ value: server, base: key });
-  if (state.base !== key) setState({ value: keyOf(state.value) === state.base ? server : state.value, base: key });
-  const set = (next: SetStateAction<T>) =>
-    setState((all) => ({ ...all, value: typeof next === "function" ? (next as (value: T) => T)(all.value) : next }));
+  if (state.base !== key) {
+    const localKey = keyOf(state.value);
+    setState({ value: localKey === state.base || localKey === key ? server : state.value, base: key });
+  }
+  const set = useCallback((next: SetStateAction<T>) =>
+    setState((all) => ({ ...all, value: typeof next === "function" ? (next as (value: T) => T)(all.value) : next })), []);
   return [state.value, set] as const;
 }
 
 /** Vergleich für Auswahlen, bei denen die Reihenfolge nichts bedeutet. */
 export const unordered = (values: Iterable<string | number>) => JSON.stringify([...values].map(String).sort());
+
+/** Vergleich für getrimmte Textfelder (inkl. CRLF-Normalisierung), damit serverseitiges Trimmen den Live-Refresh nicht einfriert. */
+export const trimmed = (value: string) => JSON.stringify(value.replace(/\r\n?/g, "\n").trim());
+
+/** Vergleich für einzeilige Felder, die serverseitig über `sanitizeSingleLine` (Mehrfachleerzeichen → eins) gespeichert werden. */
+export const singleLine = (value: string) => JSON.stringify(value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim());
+
+/** Vergleich für optionale Ganzzahlen (z. B. „05“ === „5“). */
+export const normalizedInt = (value: string) => {
+  const t = value.trim();
+  return /^\d+$/.test(t) ? String(Number(t)) : JSON.stringify(t);
+};
 
 /**
  * Neuer Stand einer Auswahl, wenn der Server inzwischen eine andere liefert: die gespeicherte
@@ -42,7 +57,7 @@ export function useServerSelection<T>(server: T[], idOf: (item: T) => string | n
   const key = unordered(server.map(idOf));
   const [state, setState] = useState({ value: server, base: server, key });
   if (state.key !== key) setState({ value: mergeSelection(state.base, state.value, server, idOf), base: server, key });
-  const set = (next: SetStateAction<T[]>) =>
-    setState((all) => ({ ...all, value: typeof next === "function" ? next(all.value) : next }));
+  const set = useCallback((next: SetStateAction<T[]>) =>
+    setState((all) => ({ ...all, value: typeof next === "function" ? next(all.value) : next })), []);
   return [state.value, set] as const;
 }

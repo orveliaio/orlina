@@ -18,7 +18,7 @@ export function Modal({
   children,
   headerActions,
   showCloseButton = true,
-  portal = false,
+  portal = true,
   keepMounted = false,
   busy: ownBusy = false,
   guardInput = false,
@@ -53,6 +53,8 @@ export function Modal({
 }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   // Text markieren und die Maus erst neben dem Dialog loslassen erzeugt ebenfalls
   // einen Klick auf den Hintergrund; schließen soll nur, wer dort auch gedrückt hat.
   const pressedOutside = useRef(false);
@@ -75,10 +77,10 @@ export function Modal({
     if (guardInput && typed.current) setAsking(true);
     else onClose();
   };
-  useDialog(open, panel, close);
+  useDialog(open && (!portal || mounted), panel, close);
 
   if (!open && !keepMounted) return null;
-  if (portal && typeof document === "undefined") return null;
+  if (portal && !mounted) return null;
 
   // DESIGN.md §6.7: overlay, rounded dialog with soft entrance; below `sm`
   // the dialog becomes a bottom sheet. `!m-0`: in einem `space-y-*`-Bereich bliebe oben sonst ein Streifen frei.

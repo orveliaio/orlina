@@ -19,6 +19,7 @@ import {
   cardActivity,
   users,
   attachments,
+  boards,
   cards,
 } from "@/lib/db/schema";
 import { apiError, parseApiId } from "@/lib/api";
@@ -50,6 +51,8 @@ import {
 } from "@/lib/constants";
 
 import { CardFrozenError, requireMutableCard } from "@/lib/card-freeze";
+import { isPortalCard } from "@/lib/application-portal/locked-fields";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 
 export async function apiJson(req: Request, max = 1000000): Promise<unknown> {
   const result = await readLimitedBody(req, max);
@@ -271,13 +274,29 @@ export async function storeApiAttachment(
   let result: typeof attachments.$inferSelect;
   try {
     result = await db.transaction(async (tx) => {
+      const [peek] = await tx
+        .select({ boardId: cards.boardId })
+        .from(cards)
+        .where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
+      if (!peek) throw new Error("Card removed");
+      const [liveBoard] = await tx
+        .select({ id: boards.id, closedAt: boards.closedAt })
+        .from(boards)
+        .where(trashAnd(activeRows.boards, eq(boards.id, peek.boardId)))
+        .for("share");
+      if (!liveBoard) throw new Error("Card removed");
+      if (liveBoard.closedAt) throw new CardFrozenError("Dieses Board ist abgeschlossen und kann nicht mehr geändert werden.");
       const [card] = await tx
         .select()
         .from(cards)
         .where(trashAnd(activeRows.cards, eq(cards.id, cardId)))
         .for("update");
       if (!card) throw new Error("Card removed");
+      if (card.boardId !== liveBoard.id) throw new CardFrozenError("Die Karte wurde inzwischen auf ein anderes Board übertragen. Bitte neu laden.");
       if (card.lockedAt && purpose !== "receipt") throw new CardFrozenError();
+      if (kind === "finance_request" && await isPortalCard(cardId, tx)) {
+        throw new Error("portal-finance-request-locked");
+      }
       if (purpose === "receipt" && kind !== "other") throw new Error("Receipt requires other slot");
       let filename = saved.filename;
       if (purpose === "receipt") {
@@ -355,21 +374,25 @@ export async function attachmentsApi(
     const resolved = await resolveApiAttachment(req, id, attachmentId);
     if (resolved instanceof NextResponse) return resolved;
     const a = resolved.attachment;
+    let data: Buffer;
     try {
-      const data = await readFile(absPath(a.path));
-      return new Response(new Uint8Array(data), {
-        headers: {
-          "Content-Type": a.mime,
-          "Content-Disposition": contentDisposition(a.filename),
-          "Content-Length": String(data.length),
-          "Cache-Control": "no-store",
-          "Referrer-Policy": "no-referrer",
-          "X-Content-Type-Options": "nosniff",
-        },
-      });
+      data = await readFile(absPath(a.path));
     } catch {
       return apiError(404, "Datei nicht gefunden.");
     }
+    if (!(await verifyStoredApplicationPdf(a.id, data))) {
+      return apiError(409, "Die Datei ist beschädigt oder wurde verändert.");
+    }
+    return new Response(new Uint8Array(data), {
+      headers: {
+        "Content-Type": a.mime,
+        "Content-Disposition": contentDisposition(a.filename),
+        "Content-Length": String(data.length),
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   }
   const r = await resolveApiCard(req, id, req.method === "POST");
   if (r instanceof NextResponse) return r;
@@ -413,6 +436,8 @@ export async function attachmentsApi(
       return apiError(400, "Ungültige Datei oder Kategorie.");
     if (!visible.has(purpose === "receipt" ? "receipts" : CARD_ATTACHMENT_FIELD[kind.data]))
       return apiError(400, "Anhangfeld ist deaktiviert.");
+    if (kind.data === "finance_request" && await isPortalCard(r.card.id))
+      return apiError(409, "Der Finanzantrag wird bei Portal-Anträgen automatisch gesiegelt erzeugt und kann nicht überschrieben werden.");
     const error = validateUpload(
       file,
       kind.data === "student_card" ? AUSWEIS_MIME : PDF_MIME,

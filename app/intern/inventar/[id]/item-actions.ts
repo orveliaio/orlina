@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
+import { isSessionExpired } from "@/lib/auth/session-expired";
 import {
   canEditInventoryBoard,
   getInventoryBoardById,
@@ -101,7 +102,8 @@ export async function createInventoryItemAction(
   let user;
   try {
     ({ user } = await requireAccess(boardId));
-  } catch {
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
     return { error: "Kein Zugriff." };
   }
 
@@ -155,12 +157,14 @@ export async function updateInventoryItemAction(
   _prev: ItemActionState,
   formData: FormData,
 ): Promise<ItemActionState> {
+  await requireUser();
   const itemId = Number(formData.get("itemId"));
   const item = await getInventoryItemById(itemId);
-  if (!item) return { error: "Gegenstand nicht gefunden." };
+  if (!item) return { error: "Kein Zugriff." };
   try {
     await requireAccess(item.boardId);
-  } catch {
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
     return { error: "Kein Zugriff." };
   }
 
@@ -181,14 +185,16 @@ export async function deleteInventoryItemAction(
   _prev: ItemActionState,
   formData: FormData,
 ): Promise<ItemActionState> {
+  await requireUser();
   const invalid=deleteConfirmationError(formData.get("confirmation"));if(invalid)return invalid;
   const itemId = Number(formData.get("itemId"));
   const item = await getInventoryItemById(itemId);
-  if (!item) return { error: "Gegenstand nicht gefunden." };
+  if (!item) return { error: "Kein Zugriff." };
   let actorId: number;
   try {
     actorId = (await requireAccess(item.boardId)).user.id;
-  } catch {
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
     return { error: "Kein Zugriff." };
   }
   await deleteInventoryItem(itemId, actorId);
@@ -219,7 +225,8 @@ export async function addInventoryOptionAction(input: {
   }
   try {
     await requireAccess(parsed.data.boardId);
-  } catch {
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
     return { error: "Kein Zugriff." };
   }
   const opt = await addInventoryOption(

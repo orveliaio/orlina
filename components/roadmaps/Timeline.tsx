@@ -35,7 +35,7 @@ function GoalLine({ goal, section, range, today, roadmapId }: { goal: GoalView; 
         <Grid range={range} today={today} />
         {bar ? <span aria-hidden className={clsx("absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full", COLOR[look])} style={{ left: `${bar.left}%`, width: `${bar.width}%` }} />
           : <><span aria-hidden className={clsx("absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] ring-2 ring-surface", COLOR[look])} style={{ left: `${left}%` }} />
-            <span aria-hidden className={clsx("absolute top-1/2 -translate-y-1/2 whitespace-nowrap bg-surface/85 px-1 text-2xs tabular-nums", overdue ? "font-semibold text-danger-700" : "text-muted")} style={left > 75 ? { right: `calc(${100 - left}% + 10px)` } : { left: `calc(${left}% + 10px)` }}>{goal.targetDate && formatDay(goal.targetDate)}</span></>}
+            <span aria-hidden className={clsx("absolute top-1/2 -translate-y-1/2 whitespace-nowrap bg-surface/85 px-1 text-2xs tabular-nums", overdue ? "font-semibold text-danger-700" : "text-muted")} style={left > 60 ? { right: `calc(${100 - left}% + 10px)` } : { left: `calc(${left}% + 10px)` }}>{goal.targetDate && formatDay(goal.targetDate)}</span></>}
       </span>
     </Link>
   );

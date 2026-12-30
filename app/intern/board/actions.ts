@@ -20,6 +20,7 @@ import { createBoardFromTemplate } from "@/lib/boards";
 import { generateToken, isTokenConflict } from "@/lib/token";
 import { assignCardNumber } from "@/lib/numbering";
 import { doneSinceForStatus } from "@/lib/done-archive";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
@@ -41,7 +42,9 @@ export async function createBoardAction(
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
   }
-  const templateId = Number(formData.get("templateId")) || null;
+  const rawTpl = String(formData.get("templateId") ?? "").trim();
+  const templateId = rawTpl ? parseDbId(rawTpl) : null;
+  if (rawTpl && templateId == null) return { error: "Ungültige Vorlage." };
   const boardId = await createBoardFromTemplate(
     user.id,
     parsed.data.name,
@@ -148,10 +151,11 @@ export async function createBlankCardAction(
  */
 export async function finalizeNewCardAction(cardId: number): Promise<void> {
   const user = await requireUser();
+  if (!Number.isSafeInteger(cardId) || cardId < 1 || cardId > 2_147_483_647) return;
   const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).limit(1);
-  if (!card) return;
+  if (!card || card.lockedAt) return;
   const board = await getBoardById(card.boardId);
-  if (!board || !(await canEditBoard(user, board))) return;
+  if (!board || board.inventoryBoardId != null || !(await canEditBoard(user, board))) return;
   await assignCardNumber(card.boardId, cardId);
   revalidatePath(`/intern/board/${card.boardId}`);
   revalidatePath(`/intern/card/${cardId}`);

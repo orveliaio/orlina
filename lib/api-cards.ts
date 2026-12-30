@@ -42,9 +42,10 @@ import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { API_FIELD_TO_KEY, getVisibleFieldKeys } from "@/lib/board-fields";
 import { generateToken, isTokenConflict } from "@/lib/token";
 import { doneSinceForStatus } from "@/lib/done-archive";
-import { budgetPositionsInputSchema } from "@/lib/card-budget";
+import { BUDGET_FIELDS, budgetPositionsInputSchema } from "@/lib/card-budget";
 import { limitArrayLength } from "@/lib/zod-limits";
 import { BudgetValidationError, guardBudgetCardUpdate, writeBudgetPositions } from "@/lib/card-budget-db";
+import { cardPlanYear, closedAccountYear } from "@/lib/finance-accounts";
 import { CardFrozenError } from "@/lib/card-freeze";
 import { isPortalCard, lockedSubmissionKeys, PORTAL_SUBMISSION_API_KEYS, PORTAL_SUBMISSION_LOCKED_MESSAGE } from "@/lib/application-portal/locked-fields";
 
@@ -155,6 +156,13 @@ async function buildCardValues(
         `Feld '${inputKey}' ist auf diesem Board nicht aktiviert.`,
       );
     }
+  }
+
+  if (board.isApplicationBoard && "meeting" in input) {
+    return fail(
+      400,
+      "Das Sitzungsdatum auf Antragsboards wird über die Sitzungsverknüpfung verwaltet und kann nicht direkt gesetzt werden.",
+    );
   }
 
   const v: CardColumns = {};
@@ -366,6 +374,11 @@ export async function createCardViaApi(
           .returning();
         if (input.budgetPositions) {
           await writeBudgetPositions(tx, c, input.budgetPositions, 0, visible!);
+        } else if (c.accountId != null && Object.keys(BUDGET_FIELDS).some((key) => key in v)) {
+          const year = await cardPlanYear(c.id, tx);
+          if (await closedAccountYear([c.accountId], year, tx)) {
+            throw new BudgetValidationError(`Das Haushaltsjahr ${year} ist für dieses Konto bereits abgeschlossen.`);
+          }
         }
         await tx.insert(cardActivity).values({
           cardId: c.id,
@@ -451,11 +464,12 @@ export async function updateCardViaApi(
   const visible = input.budgetPositions ? await getVisibleFieldKeys(board.id) : null;
   let moved = false;
   try { await db.transaction(async (tx) => {
-    // Reihenfolge wie beim Verschieben im Board: erst die Spaltenordnung, dann die Karte.
+    // Reihenfolge wie beim Verschieben im Board: erst Spaltenordnung (bei Positionsänderung),
+    // immer offenes Board (FOR SHARE), dann Karte (FOR UPDATE).
     if (target || "position" in input) {
       await lockColumnOrder(tx, board.id);
-      await lockOpenBoard(tx, board);
     }
+    await lockOpenBoard(tx, board);
     const shortage = target && board.inventoryBoardId != null ? await loanActivationError(tx, card.id, target.id) : null;
     const fresh = await guardBudgetCardUpdate(tx, card.id, update);
     // Übertrag ins Folgejahr während der Anfrage: Spalten und Felder gehörten sonst zum bisherigen Board.

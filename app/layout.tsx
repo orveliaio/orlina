@@ -58,12 +58,8 @@ export const viewport: Viewport = {
   ],
   width: "device-width",
   initialScale: 1,
-  // Zoom auf Touch-Geräten komplett sperren: verhindert den iOS-Auto-Zoom beim
-  // Fokussieren von Feldern UND manuelles Pinch-Zoom — damit niemand die untere
-  // Tab-Navigation der installierten App wegzoomen kann. In der Standalone-PWA
-  // wird das respektiert. Desktop-Browser-Zoom (Strg +/−) bleibt unberührt.
-  maximumScale: 1,
-  userScalable: false,
+  // Pinch-Zoom bleibt für Barrierefreiheit (WCAG 1.4.4) erhalten; iOS-Auto-Zoom
+  // bei Eingabefeldern wird in globals.css über font-size: 16px verhindert.
   // Bildschirmtastatur verkleinert nur den SICHTBAREN Viewport, nicht das
   // Layout. So bleibt `window.innerHeight` konstant (die VisualViewport-
   // Erkennung in BottomNav greift damit auch auf Android zuverlässig) und die

@@ -8,9 +8,10 @@
 // unverändert maßgeblich, REST/MCP prüfen nicht).
 import { and as trashAnd, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { accounts, boards, cardBudgetPlans, cardBudgetPositions, cards, financePlanItems, type User } from "@/lib/db/schema";
+import { accounts, boardAccounts, boards, cardBudgetPlans, cardBudgetPositions, cards, financePlanItems, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { canEditBoard } from "@/lib/authz";
+import { yearAccountIds } from "@/lib/fiscal-years";
 import { noForecastStatusIds } from "@/lib/application-board-roles";
 import { parseBudgetPlan, type BudgetPlanAllocation } from "@/lib/card-budget-plan";
 import { currentVersion, versionItems } from "@/lib/application-portal/versions";
@@ -71,7 +72,7 @@ export async function budgetPlanWarnings(user: User, cardId: number, input: unkn
   const [board] = await db.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, card.boardId)));
   if (!board?.isApplicationBoard || board.inventoryBoardId != null || !await canEditBoard(user, board)) return [];
   // Abgeschlossene, verfallene, abgelehnte oder zurückgezogene Anträge zählen nicht in den Live-Ausgaben.
-  if (noForecastStatusIds(board).includes(card.statusId)) return [];
+  if (card.withdrawnAt != null || noForecastStatusIds(board).includes(card.statusId)) return [];
 
   const [current] = await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, cardId)));
   const before = current?.allocations ?? [];
@@ -87,14 +88,20 @@ export async function budgetPlanWarnings(user: User, cardId: number, input: unkn
     : [{ amount: card.approvedAmount ?? 0, budgetTitle: card.budgetTitle ?? "", accountId: card.accountId }];
 
   const year = await cardPlanYear(cardId);
-  const accountIds = [...new Set(next.flatMap(row => row.accountId ? [row.accountId] : []))];
+  // Nur aktive und für dieses Board (bzw. dessen Haushaltsjahr / Bestandszeilen) zulässige Konten prüfen:
+  // verhindert Cross-Account-Budget-Orakel auf fremde Konten ohne Finanzfreigabe.
+  const boardAllowed = (await db.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(eq(boardAccounts.boardId, board.id))).map(row => row.accountId);
+  // null = kein Haushaltsjahr (unbeschränkt); [] = Haushaltsjahr ohne zugeordnete Konten (fail-closed).
+  const allowed = boardAllowed.length ? boardAllowed : await yearAccountIds(board);
+  const permitted = (accountId: number) => allowed === null || allowed.includes(accountId) || before.some(oldRow => oldRow.accountId === accountId);
+  const accountIds = [...new Set(next.flatMap(row => row.accountId && permitted(row.accountId) ? [row.accountId] : []))];
   if (!accountIds.length) return [];
-  const accountNames = new Map((await db.select({ id: accounts.id, name: accounts.name }).from(accounts).where(inArray(accounts.id, accountIds))).map(row => [row.id, row.name]));
+  const accountNames = new Map((await db.select({ id: accounts.id, name: accounts.name }).from(accounts).where(trashAnd(activeRows.accounts, inArray(accounts.id, accountIds)))).map(row => [row.id, row.name]));
   const warnings: BudgetPlanWarning[] = [];
-  for (const accountId of accountIds) {
+  for (const accountId of accountNames.keys()) {
     const financeBoardId = await accountFinanceBoardId(accountId, year);
     const fb = financeBoardId == null ? undefined : await getFinanceBoardById(financeBoardId);
-    if (!fb || fb.legacySources) continue;
+    if (!fb || fb.legacySources || fb.closedAt) continue;
     const budgets = await titleBudgets(fb.id);
     if (!budgets.size) continue;
     const projection = await accountFinanceProjection(fb);

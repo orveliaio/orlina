@@ -5,11 +5,11 @@ import sharp from "sharp";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { env } from "@/lib/env";
-import { writeStoredFile } from "@/lib/attachments";
+import { absPath, writeStoredFile } from "@/lib/attachments";
+import { detectRasterImageFormat, matchesDetectedRasterFormat } from "@/lib/raster-magic";
 
 export function avatarAbsPath(relPath: string): string {
-  return join(env.UPLOAD_DIR, relPath);
+  return absPath(relPath);
 }
 
 /** Bild quadratisch zuschneiden, auf 256×256 verkleinern, als WebP speichern. */
@@ -17,11 +17,15 @@ export async function processAndSaveAvatar(
   userId: number,
   input: Buffer,
 ): Promise<string> {
-  // Pixel-Bombe begrenzen + nur Raster-Formate (kein SVG → XML/SSRF-Vektor).
+  // Magic Bytes vor sharp prüfen: SVG/SVGZ dürfen librsvg/libxml2 nie erreichen.
+  const detected = detectRasterImageFormat(input);
+  if (!detected) {
+    throw new Error("Nicht unterstütztes Bildformat.");
+  }
+  // Pixel-Bombe begrenzen + nur einzelne Raster-Bilder.
   const pipeline = sharp(input, { limitInputPixels: 24_000_000 });
   const meta = await pipeline.metadata();
-  const allowedFormats = new Set(["jpeg", "png", "webp", "gif", "avif", "tiff"]);
-  if (!meta.format || !allowedFormats.has(meta.format)) {
+  if (!matchesDetectedRasterFormat(detected, meta)) {
     throw new Error("Nicht unterstütztes Bildformat.");
   }
   const out = await pipeline

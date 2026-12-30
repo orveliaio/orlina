@@ -3,11 +3,9 @@
 
 "use client";
 
-import { useActionState } from "react";
 import { UserMultiTypeahead } from "@/components/antrag/UserMultiTypeahead";
-import { callAction } from "@/components/callAction";
 import { useServerSelection, useServerValue } from "@/components/useServerValue";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
 
 type State = { error?: string; success?: string };
 type U = { id: number; username: string; name?: string | null; avatarPath?: string | null };
@@ -34,10 +32,9 @@ export function TriggerAssignmentForm({
   assigneeVisible: boolean;
   revision: string;
 }) {
-  const [state, formAction, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => action(previous, form)), {});
+  const [state, formAction, pending, formRef] = useRetainedFormAction(action, {});
   const [clear, setClear] = useServerValue(initialClear);
   const [selected, setSelected] = useServerSelection<U>(initialUsers, (user) => user.id);
-  const formRef = useRetainedForm();
 
   return (
     <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3">
@@ -84,11 +81,11 @@ export function TriggerAssignmentForm({
         <button type="submit" disabled={pending} className="btn-secondary">
           Speichern
         </button>
+        {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
+        {state.success && (
+          <p role="status" className="text-sm text-green-600">{state.success}</p>
+        )}
       </form>
-      {state.error && <p role="alert" className="mt-2 text-sm text-red-600">{state.error}</p>}
-      {state.success && (
-        <p role="status" className="mt-2 text-sm text-green-600">{state.success}</p>
-      )}
     </div>
   );
 }

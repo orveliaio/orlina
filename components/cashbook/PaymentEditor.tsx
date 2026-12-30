@@ -38,7 +38,7 @@ export function PaymentFields({ value, onChange, disabled = false, budgetTitles 
     budgetTitles?: BudgetTitleOption[];
     preservedTitle?: string;
 }) { const [amount, setAmount] = useState(centsToInput(value.amount)); useEffect(() => { if (value.amount >= 0 && parseEuroToCents(amount) !== value.amount)
-    setAmount(centsToInput(value.amount)); }, [value.amount, amount]); return <fieldset disabled={disabled} className="grid min-w-0 gap-4 sm:grid-cols-2">{entryFields(kind).map(field => <label key={field.key} className="min-w-0 text-sm">{field.label}{field.key === "budgetTitle" ? <div className="mt-1"><BudgetTitleSelect {...(kind === "income" ? { ariaLabel: "Einnahmetitel", placeholder: "Einnahmetitel auswählen", emptyMessage: INCOME_TITLE_EMPTY } : {})} value={value.budgetTitle} options={budgetTitles} preservedValue={preservedTitle} disabled={disabled} onChange={budgetTitle=>onChange({...value,budgetTitle})}/></div> : field.key === "amount" ? <input className="input mt-1" inputMode="decimal" value={amount} onChange={e => { setAmount(e.target.value); onChange({ ...value, amount: parseEuroToCents(e.target.value) ?? -1 }); }}/> : <input className={`input mt-1 ${field.key === "iban" ? "font-mono" : ""}`} maxLength={field.key === "purpose" ? 1000 : 200} value={value[field.key]} onChange={e => onChange({ ...value, [field.key]: e.target.value })}/>}</label>)}</fieldset>; }
+    setAmount(centsToInput(value.amount)); }, [value.amount, amount]); return <fieldset disabled={disabled} className="grid min-w-0 gap-4 sm:grid-cols-2">{entryFields(kind).map(field => field.key === "budgetTitle" ? <div key={field.key} className="min-w-0 text-sm"><span className="block">{field.label}</span><div className="mt-1"><BudgetTitleSelect {...(kind === "income" ? { ariaLabel: "Einnahmetitel", placeholder: "Einnahmetitel auswählen", emptyMessage: INCOME_TITLE_EMPTY } : {})} value={value.budgetTitle} options={budgetTitles} preservedValue={preservedTitle} disabled={disabled} onChange={budgetTitle=>onChange({...value,budgetTitle})}/></div></div> : <label key={field.key} className="min-w-0 text-sm">{field.label}{field.key === "amount" ? <input className="input mt-1" inputMode="decimal" value={amount} onChange={e => { setAmount(e.target.value); onChange({ ...value, amount: parseEuroToCents(e.target.value) ?? -1 }); }}/> : <input className={`input mt-1 ${field.key === "iban" ? "font-mono" : ""}`} maxLength={field.key === "purpose" ? 1000 : 200} value={value[field.key]} onChange={e => onChange({ ...value, [field.key]: e.target.value })}/>}</label>)}</fieldset>; }
 export function PaymentEditor({ bookId, entryId, revision, initial, role: initialRole, candidates, previewNumber, hasForm = false, budgetTitles = [], title, businessInvoices = [] }: {
     /** E-Rechnungen, die am Geschäftsbedarfsentwurf bereits hochgeladen sind. */
     businessInvoices?: InvoiceSummary[];
@@ -57,6 +57,15 @@ export function PaymentEditor({ bookId, entryId, revision, initial, role: initia
     const draftState = useCashbookDraft();
     const [value, setRawValue] = useState(initial), [role, setRole] = useState<CashbookRole | "">(initialRole ?? ""), [error, setError] = useState(""), [saving, setSaving] = useState(false), [opening, startOpening] = useTransition();
     const pending = saving || opening, formError = useCashbookFormError(entryId, revision);
+    const serverKey = JSON.stringify([initial, initialRole, revision]);
+    const lastServerKey = useRef(serverKey);
+    useEffect(() => {
+        if (draftState.dirty || pending || serverKey === lastServerKey.current) return;
+        lastServerKey.current = serverKey;
+        setRawValue(initial);
+        setRole(initialRole ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [serverKey, draftState.dirty, pending]);
     const router = useRouter();
     const candidate = candidates.find(c => c.id === value.cardId);
     const invoices = value.business ? (initial.business ? businessInvoices : []) : (candidate?.receipts ?? []).flatMap(receipt => receipt.invoice && value.receiptIds.includes(receipt.id) ? [receipt.invoice] : []);

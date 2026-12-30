@@ -60,6 +60,7 @@ export function PublicLoanRequestForm({
   // Eingaben erhalten und können nach einer Fehlermeldung ergänzt werden.
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pending) return;
     const fd = new FormData(e.currentTarget);
 
     const hasText = (key: string) => String(fd.get(key) ?? "").trim() !== "";

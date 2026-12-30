@@ -89,10 +89,16 @@ db.transaction = ((work, config) =>
  */
 export async function withConnection<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  let failed = false;
   try {
     return await whileHolding(() => work(client));
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    client.release();
+    // Bei einem Fehler (z. B. fehlgeschlagenes ROLLBACK oder pg_advisory_unlock) Client verwerfen
+    // statt ihn in unbekanntem Zustand zurück in den Pool zu legen.
+    client.release(failed);
   }
 }
 

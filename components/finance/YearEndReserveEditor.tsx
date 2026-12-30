@@ -62,6 +62,9 @@ function ReserveRow({
   const values = useRef({ titleId: String(row.id), amount: centsToInput(row.reserve) });
   const savedId = useRef(row.id);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
   const dirty = useRef(false);
   const saving = useRef(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
@@ -184,6 +187,7 @@ function ReserveRow({
           requireWord={false}
           compact
           buttonLabel="✕"
+          buttonAriaLabel="Restbetrag entfernen"
           buttonClassName="btn-danger-outline w-9 px-0"
           title="Restbetrag entfernen"
           message="Der Restbetrag zum Jahresende wird entfernt. Der Haushaltstitel und sein Ansatz bleiben unverändert."

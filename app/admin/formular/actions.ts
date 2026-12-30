@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { formDocuments } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { FORM_DOC_EXT, MAX_UPLOAD_BYTES } from "@/lib/constants";
+import { parseDbId } from "@/lib/ids";
 import { deleteStoredFile, formDocMime, saveNamedFile } from "@/lib/attachments";
 
 export type State = { error?: string; success?: string };
@@ -56,6 +57,7 @@ export async function uploadFormDocumentAction(
 
 export async function deleteFormDocumentAction(id: number): Promise<void> {
   await requireAdmin();
+  if (parseDbId(id) == null) return;
   const [doc] = await db
     .select()
     .from(formDocuments)

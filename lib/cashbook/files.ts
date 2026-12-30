@@ -107,7 +107,8 @@ export async function generateCashbookPdf(user: User, id: number, revision: numb
         generated.secondPlaceDate = secondPlaceDate;
         if (details) generated.signatureDetails = { ...details, userId:user.id };
         newFiles.push(generated);
-        await db.transaction(async (tx) => { const [liveBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("share"); if (liveBook.revision !== book.revision)
+        await db.transaction(async (tx) => { const [liveBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("share"); if (!liveBook || liveBook.closedAt)
+            throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt."); if (liveBook.revision !== book.revision)
             throw new Error("Die Kassenbucheinstellungen wurden geändert. Bitte erneut versuchen."); await requireCashbook(user, book.id, "write"); const [current] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update"); if (!current || current.cashbookId !== book.id || current.revision !== revision || current.state !== "draft")
             throw new Error("Der Entwurf wurde während der Erstellung geändert."); await tx.update(cashbookEntries).set({ files: replaceInstructionFiles(current.files, generated), firstSignedAt: null, secondSignedAt: null, revision: revision + 1 }).where(eq(cashbookEntries.id, id)); await activity(tx, user, book.id, id, details ? "signature_prepared" : "generated", { ...(details ? {after:details} : {}), files: newFiles.map(f => ({ id: f.id, filename: f.filename, sha256: f.sha256 })) }); });
     }
@@ -149,6 +150,7 @@ export async function prepareSecondCashbookSignature(user: User, id: number, rev
     try {
         await db.transaction(async tx => {
             const [liveBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("share");
+            if (!liveBook || liveBook.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
             if (liveBook.revision !== book.revision) throw new Error("Die Kassenbucheinstellungen wurden geändert. Bitte neu laden.");
             await requireCashbook(user, book.id, "write");
             const [current] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update");
@@ -193,7 +195,8 @@ export async function signCashbookPdf(user: User, id: number, revision: number, 
     file.firstSignature = first ? { byteLength: signed.length, sha256: file.sha256 } : source.firstSignature;
     file.role = first ? entry.role : entry.role === "speaker" ? "finance" : "speaker";
     try {
-        await db.transaction(async (tx) => { const [liveBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("share"); if (liveBook.revision !== book.revision)
+        await db.transaction(async (tx) => { const [liveBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for("share"); if (!liveBook || liveBook.closedAt)
+            throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt."); if (liveBook.revision !== book.revision)
             throw new Error("Die Kassenbucheinstellungen wurden geändert. Bitte erneut versuchen."); await requireCashbook(user, book.id, "write"); const [current] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update"); if (!current || current.cashbookId !== book.id || current.revision !== revision || current.state !== entry.state || second && (current.secondSignerId !== user.id || !!current.secondSignedAt))
             throw new Error("Der Vorgang wurde während der Unterschrift geändert."); await tx.update(cashbookEntries).set({ files: replaceInstructionFiles(current.files, file), ...(first ? { firstSignedAt: now } : { secondSignedAt: now }), revision: revision + 1 }).where(eq(cashbookEntries.id, id)); await activity(tx, user, book.id, id, "signed", { role: file.role, fileId: file.id, sha256: file.sha256, ...(file.signatureDetails ? { after: { place: file.signatureDetails.place, date: file.signatureDetails.date } } : {}) }); });
     }

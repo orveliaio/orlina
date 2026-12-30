@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Select } from "@/components/Select";
 import { useFormAction } from "@/components/useFormAction";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -51,16 +51,22 @@ export function AddYearAccountForm({ yearId, accounts, cashbooks, financeBoards,
 }) {
   const [state, action, pending, formRef] = useFormAction<YearState>(addYearAccountAction.bind(null, yearId), {});
   const [financeChoice, setFinanceChoice] = useState("");
+  const [resetKey, setResetKey] = useState(0);
+  useEffect(() => {
+    if (!state.success) return;
+    setFinanceChoice("");
+    setResetKey((n) => n + 1);
+  }, [state]);
   return (
-    <form ref={formRef} action={action} noValidate onReset={(event) => event.preventDefault()} className="space-y-4">
+    <form ref={formRef} action={action} noValidate className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor={`year-account-${yearId}`}>Konto</label>
-          <Select id={`year-account-${yearId}`} name="accountId" searchable placeholder="Konto auswählen" options={accounts.map((a) => ({ value: String(a.id), label: a.name }))} />
+          <Select key={`acc-${resetKey}`} id={`year-account-${yearId}`} name="accountId" searchable placeholder="Konto auswählen" options={accounts.map((a) => ({ value: String(a.id), label: a.name }))} />
         </div>
         <div>
           <label className="label" htmlFor={`year-cashbook-${yearId}`}>Kassenbuch</label>
-          <Select id={`year-cashbook-${yearId}`} name="cashbookId" defaultValue="" options={[{ value: "", label: "Neues Kassenbuch anlegen" }, ...cashbooks.map((b) => ({ value: String(b.id), label: `Vorhandenes zuordnen: ${b.name}` }))]} />
+          <Select key={`cb-${resetKey}`} id={`year-cashbook-${yearId}`} name="cashbookId" defaultValue="" options={[{ value: "", label: "Neues Kassenbuch anlegen" }, ...cashbooks.map((b) => ({ value: String(b.id), label: `Vorhandenes zuordnen: ${b.name}` }))]} />
         </div>
         <div>
           <label className="label" htmlFor={`year-finance-${yearId}`}>Finanzübersicht</label>
@@ -69,7 +75,7 @@ export function AddYearAccountForm({ yearId, accounts, cashbooks, financeBoards,
         {!financeChoice && (
           <div>
             <label className="label" htmlFor={`year-template-${yearId}`}>Haushaltsplan-Vorlage</label>
-            <Select id={`year-template-${yearId}`} name="templateId" defaultValue="" options={[{ value: "", label: "Ohne Vorlage" }, ...templates.map((t) => ({ value: String(t.id), label: t.name }))]} />
+            <Select key={`tpl-${resetKey}`} id={`year-template-${yearId}`} name="templateId" defaultValue="" options={[{ value: "", label: "Ohne Vorlage" }, ...templates.map((t) => ({ value: String(t.id), label: t.name }))]} />
           </div>
         )}
       </div>
@@ -87,7 +93,7 @@ export function AssignBoardForm({ yearId, boards }: { yearId: number; boards: Op
     <form ref={formRef} action={action} noValidate className="flex flex-wrap items-end gap-3">
       <div className="w-full sm:w-72">
         <label className="label" htmlFor={`assign-board-${yearId}`}>Vorhandenes Antragsboard zuordnen</label>
-        <Select id={`assign-board-${yearId}`} name="boardId" searchable placeholder="Antragsboard auswählen" options={boards.map((b) => ({ value: String(b.id), label: b.name }))} />
+        <Select key={boards.map((b) => b.id).join(",")} id={`assign-board-${yearId}`} name="boardId" searchable placeholder="Antragsboard auswählen" options={boards.map((b) => ({ value: String(b.id), label: b.name }))} />
       </div>
       <button className="btn-secondary" disabled={pending}>Zuordnen</button>
       <div className="w-full"><Result state={state} /></div>
@@ -244,15 +250,19 @@ export function MoveEntriesForm({ yearId, targetId, targetName, entries }: {
 export function GrantArchiveForm({ users, groups }: { users: Option[]; groups: Option[] }) {
   const [state, action, pending, formRef] = useFormAction<YearState>(grantArchiveAction, {});
   const [kind, setKind] = useState("user");
+  const [resetKey, setResetKey] = useState(0);
+  useEffect(() => {
+    if (state.success) setResetKey((n) => n + 1);
+  }, [state]);
   return (
-    <form ref={formRef} action={action} noValidate onReset={(event) => event.preventDefault()} className="flex flex-wrap items-end gap-3">
+    <form ref={formRef} action={action} noValidate className="flex flex-wrap items-end gap-3">
       <div className="w-36">
         <label className="label" htmlFor="archive-kind">Art</label>
         <Select id="archive-kind" name="kind" value={kind} onChange={setKind} options={[{ value: "user", label: "Person" }, { value: "group", label: "Gruppe" }]} />
       </div>
       <div className="w-full sm:w-72">
         <label className="label" htmlFor="archive-subject">{kind === "group" ? "Gruppe" : "Person"}</label>
-        <Select key={kind} id="archive-subject" name="subjectId" searchable placeholder="Bitte auswählen" options={(kind === "group" ? groups : users).map((o) => ({ value: String(o.id), label: o.name }))} />
+        <Select key={`${kind}-${resetKey}`} id="archive-subject" name="subjectId" searchable placeholder="Bitte auswählen" options={(kind === "group" ? groups : users).map((o) => ({ value: String(o.id), label: o.name }))} />
       </div>
       <button className="btn-primary" disabled={pending}>Lesend freigeben</button>
       <div className="w-full"><Result state={state} /></div>

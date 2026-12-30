@@ -25,17 +25,27 @@ let nextId = 0;
 export function Toaster() {
   const [items, setItems] = useState<ToastItem[]>([]);
   useEffect(() => {
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     const onToast = (event: Event) => {
       const { message, tone } = (event as CustomEvent<{ message: string; tone: ToastTone }>).detail;
       const id = nextId++;
       setItems((current) => [...current.slice(-2), { id, message, tone }]);
-      if (tone !== "error") setTimeout(() => setItems((current) => current.filter((item) => item.id !== id)), 4000);
+      if (tone !== "error") {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          setItems((current) => current.filter((item) => item.id !== id));
+        }, 4000);
+        timers.add(timer);
+      }
     };
     window.addEventListener(EVENT, onToast);
-    return () => window.removeEventListener(EVENT, onToast);
+    return () => {
+      window.removeEventListener(EVENT, onToast);
+      timers.forEach(clearTimeout);
+    };
   }, []);
   return (
-    <div aria-live="polite" className="pointer-events-none fixed inset-x-4 top-4 z-toast flex flex-col items-center gap-2 md:inset-x-auto md:bottom-6 md:right-6 md:top-auto md:items-end">
+    <div aria-live="polite" className="pointer-events-none fixed inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-toast flex flex-col items-center gap-2 md:inset-x-auto md:bottom-6 md:right-6 md:top-auto md:items-end">
       {items.map((item) => (
         <div key={item.id} className="pointer-events-auto flex w-full max-w-sm animate-rise-in items-start gap-3 rounded-xl border border-white/10 bg-chrome-bg px-4 py-3 text-sm text-white shadow-xl">
           <Icon

@@ -189,9 +189,10 @@ export default async function FinanceSettingsPage({
             className="mt-3 flex flex-wrap items-end gap-2"
           >
             <Select
+              key={availableAccounts.map((a) => a.id).join(",")}
               name="accountId"
               ariaLabel="Betroffenes Konto"
-              className="w-64"
+              className="w-full sm:w-64"
               searchable
               searchPlaceholder="Konto suchen…"
               options={[
@@ -245,9 +246,10 @@ export default async function FinanceSettingsPage({
               className="mt-3 flex flex-wrap items-end gap-2"
             >
               <Select
+                key={availableExpenseAccounts.map((a) => a.id).join(",")}
                 name="accountId"
                 ariaLabel="Ausgaben-Konto"
-                className="w-64"
+                className="w-full sm:w-64"
                 searchable
                 searchPlaceholder="Konto suchen…"
                 options={[
@@ -357,7 +359,7 @@ export default async function FinanceSettingsPage({
               <label className="label">Zugriff</label>
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
-            <SubmitButton className="btn-primary">+</SubmitButton>
+            <SubmitButton ariaLabel="Nutzer freigeben" className="btn-primary">+</SubmitButton>
           </ActionForm>
 
           <ActionForm
@@ -381,7 +383,7 @@ export default async function FinanceSettingsPage({
               <label className="label">Zugriff</label>
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
-            <SubmitButton className="btn-primary">+</SubmitButton>
+            <SubmitButton ariaLabel="Gruppe freigeben" className="btn-primary">+</SubmitButton>
           </ActionForm>
         </div>
 

@@ -45,6 +45,9 @@ export function PlanItemRow({
   const uid = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
   const dirty = useRef(false);
   const saving = useRef(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
@@ -169,6 +172,7 @@ export function PlanItemRow({
           requireWord={false}
           compact
           buttonLabel="✕"
+          buttonAriaLabel={davon ? "davon-Position löschen" : "Haushaltstitel löschen"}
           buttonClassName="btn-danger-outline w-9 px-0"
           title={davon ? "davon-Position löschen" : "Haushaltstitel löschen"}
           message={davon ? "Die davon-Position wird entfernt. Der Ansatz des Haushaltstitels wird aus den übrigen davon-Beträgen neu berechnet." : "Der Haushaltstitel wird samt seinen davon-Positionen aus dem Haushaltsplan entfernt."}

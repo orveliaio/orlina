@@ -102,8 +102,8 @@ function SectionCard({ id, section, title, goals, allGoals, index, count, props 
   const current = section?.startsOn && section.endsOn && section.startsOn <= today && section.endsOn >= today;
   const iconButton = "inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-neutral-100 hover:text-primary focus-visible:shadow-focus focus-visible:outline-none disabled:opacity-30";
   return (
-    <section ref={setNodeRef} aria-label={title} className={clsx("card overflow-hidden", isOver && "ring-2 ring-brand-300")}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-subtle bg-sunken/55 py-2 pl-4 pr-2">
+    <section ref={setNodeRef} aria-label={title} className={clsx("card", isOver && "ring-2 ring-brand-300")}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-t-xl border-b border-subtle bg-sunken/55 py-2 pl-4 pr-2">
         <div className="min-w-0 flex-1 py-1">
           <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-primary"><span className="min-w-0 break-words">{title}</span>{current && <Badge tone="brand">Aktuell</Badge>}</h2>
           <p className="mt-0.5 text-xs text-muted">{[period, allGoals.length ? progressText(progress) : "", progress.total ? `${progress.percent} %` : ""].filter(Boolean).join(" · ") || "Noch keine Ziele"}</p>
@@ -119,8 +119,8 @@ function SectionCard({ id, section, title, goals, allGoals, index, count, props 
           {goals.map((goal) => <GoalRow key={goal.id} goal={goal} section={section} roadmapId={roadmapId} today={today} canEdit={canEdit} sortable={canEdit && !filtered} />)}
         </ul>
       </SortableContext>
-      {!goals.length && !canEdit && <p className="px-4 py-3 text-sm text-muted">Noch keine Ziele in diesem Abschnitt.</p>}
-      {canEdit && !filtered && <div className={goals.length ? "border-t border-subtle" : undefined}><QuickAdd roadmapId={roadmapId} sectionId={section?.id ?? null} label={title} /></div>}
+      {!goals.length && !canEdit && <p className="rounded-b-xl px-4 py-3 text-sm text-muted">Noch keine Ziele in diesem Abschnitt.</p>}
+      {canEdit && !filtered && <div className={clsx("overflow-hidden rounded-b-xl", goals.length && "border-t border-subtle")}><QuickAdd roadmapId={roadmapId} sectionId={section?.id ?? null} label={title} /></div>}
       {editing && section && <SectionDialog roadmapId={roadmapId} section={section} goalCount={allGoals.length} onClose={() => setEditing(false)} />}
     </section>
   );
@@ -133,10 +133,18 @@ export function GoalList(props: GoalListProps) {
   const server = useMemo(() => columnsOf(sections, goals), [sections, goals]);
   const [columns, setColumns] = useState(server);
   const dragging = useRef(false);
-  const { run } = useRoadmapAction();
+  const [dragTick, setDragTick] = useState(0);
+  const { pending: movePending, run } = useRoadmapAction();
   const byId = new Map(goals.map((goal) => [goal.id, goal]));
-  // Serverstand übernehmen, aber nicht mitten im Ziehen.
-  useEffect(() => { if (!dragging.current) setColumns(server); }, [server]);
+  // Serverstand übernehmen, aber nicht mitten im Ziehen oder laufenden Speichern.
+  // Erst übernehmen, wenn weder gezogen noch gespeichert wird — sonst gehen Updates verloren.
+  const lastServer = useRef(server);
+  useEffect(() => {
+    if (server !== lastServer.current && !dragging.current && !movePending) {
+      lastServer.current = server;
+      setColumns(server);
+    }
+  }, [server, movePending, dragTick]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   const areas = [...sections.map((section) => ({ key: keyOf(section.id), section: section as SectionView | null, title: section.name })), { key: "none", section: null, title: sections.length ? "Ohne Abschnitt" : "Ziele" }];
@@ -156,6 +164,7 @@ export function GoalList(props: GoalListProps) {
   }
   function onDragEnd({ active, over }: DragEndEvent) {
     dragging.current = false;
+    setDragTick((n) => n + 1);
     const id = Number(active.id), key = find(id);
     if (!over || !key) { setColumns(server); return; }
     const list = columns[key], from = list.indexOf(id), to = typeof over.id === "number" ? list.indexOf(over.id) : from;
@@ -177,7 +186,7 @@ export function GoalList(props: GoalListProps) {
     .map((area) => ({ ...area, goals: filtered ? area.all.filter((goal) => visible.has(goal.id)) : area.all }))
     .filter((area) => !filtered || area.goals.length > 0);
   return (
-    <DndContext id={`dnd-goals-${props.roadmapId}`} sensors={sensors} collisionDetection={collision} onDragStart={() => { dragging.current = true; }} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => { dragging.current = false; setColumns(server); }} accessibility={{ announcements, screenReaderInstructions: { draggable: instructions } }}>
+    <DndContext id={`dnd-goals-${props.roadmapId}`} sensors={sensors} collisionDetection={collision} onDragStart={() => { dragging.current = true; }} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => { dragging.current = false; setDragTick((n) => n + 1); setColumns(server); }} accessibility={{ announcements, screenReaderInstructions: { draggable: instructions } }}>
       <div className="space-y-4">
         {shown.map((area) => <SectionCard key={area.key} id={area.key} section={area.section} title={area.title} goals={area.goals} allGoals={area.all} index={sections.findIndex((section) => section.id === area.section?.id)} count={sections.length} props={props} />)}
       </div>

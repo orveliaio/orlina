@@ -11,6 +11,7 @@ import { Modal } from "@/components/Modal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { actionErrorText, callAction } from "@/components/callAction";
 import { useFormAction } from "@/components/useFormAction";
+import { trimmed, useServerValue } from "@/components/useServerValue";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 import { Icon } from "@/components/ui/Icon";
 import { PdfViewerModal } from "@/components/pdf/PdfViewerModal";
@@ -79,6 +80,7 @@ type EntryContext = EntryControlsProps & {
     setSecondPlace: (value: string) => void;
     secondDate: string;
     setSecondDate: (value: string) => void;
+    signatureDirty: boolean;
     prepareSignature: () => Promise<void>;
     uploadAction: (payload: FormData) => void;
     uploadFormRef: Ref<HTMLFormElement>;
@@ -113,11 +115,20 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
     const [flagConfirmation, setFlagConfirmation] = useState("");
     const [flagReason, setFlagReason] = useState("");
     const [chooseSecond, setChooseSecond] = useState(false);
-    const setDialog = (next: Dialog) => { setError(""); if (next === "return") setComment(""); showDialog(next); };
-    const [secondPlace, setSecondPlace] = useState(secondPreparation?.place ?? "");
-    const [secondDate, setSecondDate] = useState(secondPreparation?.date ?? todayInBerlin());
+    const setDialog = (next: Dialog) => {
+        setError("");
+        if (next === "return") setComment("");
+        if (next === "submit") { setChooseSecond(false); setSecond(defaultSecond ? String(defaultSecond) : ""); }
+        if (next === "flag") { setFlagConfirmation(""); setFlagReason(""); }
+        showDialog(next);
+    };
+    const [initialToday] = useState(() => todayInBerlin());
+    const serverPlace = secondPreparation?.place ?? "";
+    const serverDate = secondPreparation?.date ?? initialToday;
+    const [secondPlace, setSecondPlace] = useServerValue(serverPlace, trimmed);
+    const [secondDate, setSecondDate] = useServerValue(serverDate);
     const [signaturePreview, setSignaturePreview] = useState<{revision:number;fileId:string} | null>(null);
-    const signatureDirty = (canDraft && !firstSigned || canSecond && !secondSigned) && (secondPlace !== (secondPreparation?.place ?? "") || secondDate !== (secondPreparation?.date ?? todayInBerlin()));
+    const signatureDirty = (canDraft && !firstSigned || canSecond && !secondSigned) && (trimmed(secondPlace) !== trimmed(serverPlace) || secondDate !== serverDate);
     async function prepareSignature() {
         if (pending) return;
         setPending(true); setError("");
@@ -159,10 +170,10 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
         setPending(false);
     }
     const changed = fields.filter(f => (corrected[f.key] ?? "") !== (data[f.key] ?? ""));
-    const value: EntryContext = { ...props, bookingYear, dirty, pending, error, setDialog, openFlag: () => { setFlagConfirmation(""); setDialog("flag"); }, action, secondPlace, setSecondPlace, secondDate, setSecondDate, prepareSignature, uploadAction, uploadFormRef, uploadState, uploadPending };
+    const value: EntryContext = { ...props, bookingYear, dirty, pending, error, setDialog, openFlag: () => { setDialog("flag"); }, action, secondPlace, setSecondPlace, secondDate, setSecondDate, signatureDirty, prepareSignature, uploadAction, uploadFormRef, uploadState, uploadPending };
     const shown = (key: keyof CashbookPayment, payment: CashbookPayment) => key === "amount" ? formatCents(payment.amount) : String(payment[key] ?? "") || "—";
     return <Context.Provider value={value}>
-    <div data-live-refresh-managed data-live-refresh-dirty={signatureDirty} data-live-refresh-block={pending || !!signaturePreview || signatureDirty || correcting || dialog === "date" || dialog === "confirmDate"}>{children}</div>
+    <div data-live-refresh-block={pending || uploadPending || !!signaturePreview || signatureDirty || correcting || dialog === "date" || dialog === "confirmDate"}>{children}</div>
     {signaturePreview && <PdfViewerModal open onClose={() => {setSignaturePreview(null);router.refresh();}} src={`/api/cashbook/${id}/file?file=${signaturePreview.fileId}`} filename="Anweisungsformular.pdf" mime="application/pdf" attachmentId={id} editable signOnly hasCert={hasCert} activeSignatureSlotId={activeSignatureSlotId} sourceVersion={String(signaturePreview.revision)} saveAction={input => signCashbookAction(id,signaturePreview.revision,input)}/>}
  <Modal portal manageFocus busy={pending} open={dialog === "submit"} onClose={() => setDialog(null)} title="Zur Unterschrift vorlegen"><div className="space-y-4">{error && <p role="alert" className="text-red-700">{error}</p>}<p className="text-sm">Mit der Übergabe werden alle Angaben und Unterlagen eingefroren. Die zweite Person ergänzt ihren eigenen Ort und ihr Datum, kann unterschreiben oder den Vorgang mit Begründung zurückgeben.</p><div className="flex flex-col gap-2 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><Select ariaLabel="Zweite unterschreibende Person" searchable portal disabled={!!defaultSecond && !chooseSecond} value={second} onChange={setSecond} options={[{ value: "", label: "Zweite unterschreibende Person auswählen" }, ...writers.map(u => ({ value: String(u.id), label: u.name }))]}/></div>{!!defaultSecond && !chooseSecond && <button type="button" className="btn-secondary shrink-0" onClick={() => { setChooseSecond(true); setSecond(""); }}>Anderer Person zuweisen</button>}</div><ConfirmFooter><button disabled={pending || !second} className="btn-primary" onClick={() => void action("submit")}>Verbindlich vorlegen</button></ConfirmFooter></div></Modal>
  <Modal portal manageFocus guardInput busy={pending} open={dialog === "return"} onClose={() => setDialog(null)} title="Zur Überarbeitung zurückgeben">{error && <p role="alert" className="text-red-700">{error}</p>}<label className="block text-sm">Begründung (Pflichtfeld)<textarea className="input mt-1" rows={4} value={comment} onChange={e => setComment(e.target.value)} maxLength={4000}/></label><ConfirmFooter><button disabled={pending || !comment.trim()} className="btn-primary" onClick={() => void action("return")}>Begründet zurückgeben</button></ConfirmFooter></Modal>
@@ -175,7 +186,7 @@ export function EntryControls({ children, ...props }: EntryControlsProps & { chi
  <ConfirmDialog open={dialog === "authorize"} onClose={() => setDialog(null)} title="Anweisung erteilen" message="Diese Anweisung jetzt verbindlich buchen? Alle Werte und Unterlagen bleiben danach unveränderlich erhalten." confirmLabel="Anweisung erteilen" disabled={pending} error={error} onConfirm={() => void action("authorize")}/>
  <ConfirmDialog open={dialog === "correction"} onClose={() => setDialog(null)} title="Korrekturbuchung anlegen" message="Die Originalbuchung bleibt unverändert erhalten. Eine Korrekturbuchung wird zusätzlich gespeichert und muss begründet werden. Möchtest du fortfahren?" confirmLabel="Korrektur vorbereiten" onConfirm={() => { setDialog(null); setCorrected(data); setReason(""); setReview(false); setConfirmation(""); setCorrecting(true); }}/>
  {/* Korrektur: Bearbeitung und verbindliche Bestätigung als zwei Schritte im selben Dialog. */}
- <Modal portal manageFocus guardInput={!review} maxWidth={review ? "max-w-2xl" : "max-w-4xl"} open={correcting} onClose={() => { if (pending) return; if (review) setReview(false); else setCorrecting(false); }} title={review ? "Korrekturbuchung verbindlich bestätigen" : `Korrekturbuchung zu ${bookingNumber ?? `Vorgang #${id}`}`}>
+ <Modal portal manageFocus busy={pending} guardInput={!review} maxWidth={review ? "max-w-2xl" : "max-w-4xl"} open={correcting} onClose={() => { if (pending) return; if (review) setReview(false); else setCorrecting(false); }} title={review ? "Korrekturbuchung verbindlich bestätigen" : `Korrekturbuchung zu ${bookingNumber ?? `Vorgang #${id}`}`}>
   {review ? <div className="space-y-4">{error && <p role="alert" className="text-red-700">{error}</p>}<p className="text-sm">Die folgenden Werte ändern sich. Die Originalbuchung und alle früheren Korrekturen bleiben erhalten.</p><dl className="divide-y divide-subtle rounded-lg border border-subtle">{changed.map(f => <div key={f.key} className="grid gap-1 px-3 py-2.5 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1fr)] sm:gap-3"><dt className="font-medium text-primary">{f.label}</dt><dd className="break-all text-muted"><span className="sr-only">Vorher: </span><span aria-hidden className="text-xs sm:hidden">Vorher: </span><s>{shown(f.key, data)}</s></dd><dd className="break-all font-medium text-primary"><span className="sr-only">Nachher: </span><span aria-hidden className="text-xs font-normal text-muted sm:hidden">Nachher: </span>{shown(f.key, corrected)}</dd></div>)}</dl><p className="break-words rounded-lg bg-neutral-50 p-3 text-sm">Begründung: {reason}</p><label className="block text-sm">Zur Bestätigung BESTÄTIGEN eingeben<input className="input mt-1" value={confirmation} onChange={e => setConfirmation(e.target.value)}/></label><ConfirmFooter><button type="button" className="btn-secondary" disabled={pending} onClick={() => setReview(false)}>Zurück zur Bearbeitung</button><button className="btn-primary" disabled={pending || confirmation !== "BESTÄTIGEN"} onClick={() => void correct()}>Korrekturbuchung endgültig anlegen</button></ConfirmFooter></div>
   : <div className="space-y-5"><div className="grid gap-6 lg:grid-cols-2"><div className="rounded-lg bg-neutral-50 p-4"><h3 className="mb-4 text-sm font-semibold text-primary">Unveränderliche Originalwerte</h3><dl className="space-y-3">{fields.map(f => <div key={f.key}><dt className="text-xs font-medium text-muted">{f.label}</dt><dd className={clsx("break-all text-sm text-primary", f.key === "amount" && "font-semibold tabular-nums")}>{f.key === "amount" ? formatCents(data.amount) : data[f.key] || "—"}</dd></div>)}</dl></div><div><h3 className="mb-4 text-sm font-semibold text-primary">Neue Werte</h3><PaymentFields kind={kind} value={corrected} onChange={setCorrected} budgetTitles={budgetTitles} preservedTitle={data.budgetTitle}/>{corrected.amount < 0 && <p role="alert" className="mt-3 text-sm text-red-700">Bitte einen gültigen Betrag eingeben, z. B. 1.234,56.</p>}</div></div><label className="block text-sm">Begründung (Pflichtfeld)<textarea rows={4} className="input mt-1" value={reason} onChange={e => setReason(e.target.value)} maxLength={4000}/></label><ConfirmFooter><button type="button" className="btn-secondary" onClick={() => setCorrecting(false)}>Abbrechen</button><button className="btn-primary" disabled={!reason.trim() || !changed.length || corrected.amount < 0} onClick={() => { setError(""); setReview(true); }}>Korrekturbuchung prüfen</button></ConfirmFooter></div>}
  </Modal>
@@ -230,7 +241,7 @@ export function EntryTaskBox({ className }: { className?: string }) {
             {text && <p className="text-sm text-secondary">{text}</p>}
         </div>
         <div className="space-y-4 border-t border-subtle px-5 py-4">
-            {signing && <div className="space-y-3"><h3 className="text-sm font-semibold text-primary">Ort und Datum der Unterschrift</h3><p className="text-small text-muted">Mit „Signieren“ öffnet sich die Anweisungsanordnung. Klicke dort einfach auf dein Unterschriftsfeld (oder ziehe bei Bedarf über „Signieren“ einen eigenen Bereich auf).</p><label className="block text-sm">Ort der Unterschrift<input className="input mt-1" value={c.secondPlace} maxLength={100} onChange={e => c.setSecondPlace(e.target.value)}/></label><div><p className="mb-1 text-sm">Datum der Unterschrift</p><DatePicker ariaLabel="Datum der Unterschrift" portal value={c.secondDate} onChange={c.setSecondDate}/></div><button className="btn-primary w-full" disabled={pending || dirty || !hasForm || !c.secondPlace.trim() || !c.secondDate} onClick={() => void c.prepareSignature()}>Signieren</button></div>}
+            {signing && <div data-live-refresh-managed data-live-refresh-dirty={c.signatureDirty} className="space-y-3"><h3 className="text-sm font-semibold text-primary">Ort und Datum der Unterschrift</h3><p className="text-small text-muted">Mit „Signieren“ öffnet sich die Anweisungsanordnung. Klicke dort einfach auf dein Unterschriftsfeld (oder ziehe bei Bedarf über „Signieren“ einen eigenen Bereich auf).</p><label className="block text-sm">Ort der Unterschrift<input className="input mt-1" value={c.secondPlace} maxLength={100} onChange={e => c.setSecondPlace(e.target.value)}/></label><div><p className="mb-1 text-sm">Datum der Unterschrift</p><DatePicker ariaLabel="Datum der Unterschrift" portal value={c.secondDate} onChange={c.setSecondDate}/></div><button className="btn-primary w-full" disabled={pending || dirty || !hasForm || !c.secondPlace.trim() || !c.secondDate} onClick={() => void c.prepareSignature()}>Signieren</button></div>}
             {main && <button className={clsx(signing ? "btn-secondary" : "btn-primary", "btn-wrap w-full")} disabled={main.disabled} onClick={main.onClick}>{main.label}</button>}
             {(hasForm && !dirty || buttons.length > 0) && <div className="flex flex-col gap-2">
                 {hasForm && !dirty && <AttachmentLink id={c.id} filename="Anweisungsformular.pdf" mime="application/pdf" src={`/api/cashbook/${c.id}/file?revision=${c.revision}`} editable={false} label="Formular ansehen" className="btn-secondary btn-wrap w-full"/>}

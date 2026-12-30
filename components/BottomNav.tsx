@@ -66,6 +66,21 @@ export function BottomNav({
     setMoreOpen(false);
   }, [pathname]);
 
+  // Beim Verbreitern auf Desktop-Breite (md+) schließen, sonst bleibt die Scroll-Sperre aktiv.
+  useEffect(() => {
+    if (!moreOpen) return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    if (mq.matches) {
+      setMoreOpen(false);
+      return;
+    }
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMoreOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [moreOpen]);
+
   const sheet = useRef<HTMLDivElement>(null);
   useDialog(moreOpen, sheet, () => setMoreOpen(false));
 

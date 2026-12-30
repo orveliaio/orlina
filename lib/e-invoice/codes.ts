@@ -9,14 +9,18 @@ const UNITS: Record<string, string> = { C62: "Stück", H87: "Stück", EA: "Stüc
 const NOTES: Record<string, string> = { AAC: "Zusatzbedingungen", AAI: "Allgemeine Angaben", AAJ: "Zusätzliche Bedingungen", AAK: "Preisbedingungen", ABL: "Rechtliche Angaben", ADU: "Hinweis", CUS: "Zollangaben", PMD: "Zahlungsinformation", PMT: "Zahlungshinweis", REG: "Regulatorische Angaben", SUR: "Anmerkungen des Verkäufers", TXD: "Steuerliche Angaben" };
 const TAX_POINT: Record<string, string> = { "3": "Rechnungsdatum", "5": "Rechnungsdatum", "35": "Lieferdatum", "29": "Lieferdatum", "432": "Zahlungsdatum", "72": "Zahlungsdatum" };
 
-const named = (map: Record<string, string>) => (code: string) => (map[code.toUpperCase()] ? `${map[code.toUpperCase()]} (${code})` : code);
-export const typeLabel = (code: string) => TYPES[code] ?? (code ? `Dokumentart ${code}` : "Rechnung");
+const own = (map: Record<string, string>, key: string): string | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
+const named = (map: Record<string, string>) => (code: string) => {
+  const label = own(map, code.toUpperCase());
+  return label ? `${label} (${code})` : code;
+};
+export const typeLabel = (code: string) => own(TYPES, code) ?? (code ? `Dokumentart ${code}` : "Rechnung");
 export const paymentLabel = named(PAYMENT), vatLabel = named(VAT), taxPointLabel = named(TAX_POINT);
-export const unitLabel = (code: string) => UNITS[code.toUpperCase()] ?? code;
+export const unitLabel = (code: string) => own(UNITS, code.toUpperCase()) ?? code;
 /** UBL stellt den Schlüssel als „#AAI#“ vor den Text, CII führt ihn getrennt (BT-21). */
 export function noteParts(code: string, text: string): { label: string; text: string } {
   const match = /^#([A-Z]{3})#([\s\S]*)$/.exec(text), key = code || match?.[1] || "";
-  return { label: NOTES[key] ?? key, text: match ? match[2].trim() : text };
+  return { label: own(NOTES, key) ?? key, text: match ? match[2].trim() : text };
 }
 export function countryLabel(code: string): string {
   if (!/^[A-Z]{2}$/i.test(code)) return code;

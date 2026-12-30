@@ -47,6 +47,7 @@ function FieldRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-live-refresh-block={isDragging}
       className={`flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-1.5 ${
         isDragging ? "opacity-60 ring-2 ring-brand-400" : ""
       }`}
@@ -55,8 +56,8 @@ function FieldRow({
         type="button"
         {...attributes}
         {...listeners}
-        className="cursor-grab touch-none px-1 text-muted hover:text-slate-600 active:cursor-grabbing"
-        aria-label="Zum Sortieren ziehen"
+        className="cursor-grab touch-none rounded px-1 text-muted hover:text-slate-600 focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing"
+        aria-label={`${CARD_FIELD_LABELS[fieldKey as CardFieldKey]} sortieren`}
         title="Ziehen zum Sortieren"
       >
         <Icon icon={GripVertical} />

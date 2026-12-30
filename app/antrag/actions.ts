@@ -34,6 +34,7 @@ const message = (error: unknown, fallback: string) => {
 /** Schritt 1: Studierendenausweis hochladen; erst danach entsteht der Entwurf. */
 export async function createDraftAction(_previous: State, form: FormData): Promise<State> {
   if (!(await allowFormRequest("application-draft"))) return { error: "Zu viele Anfragen. Bitte versuche es in einer Minute erneut." };
+  if (!(await listPortalLocations()).length) return { error: "Derzeit werden über das Antragsportal keine neuen Anträge angenommen." };
   const timing = await checkFormTiming(form.get("ts"), form.get("sig"));
   if (isHoneypotFilled(form.get("website")) || timing === "too_fast") return { error: "Bitte versuche es erneut." , guard: await makeFormGuard() };
   if (timing === "invalid") return { error: FORM_GUARD_EXPIRED_MESSAGE, guard: await makeFormGuard() };

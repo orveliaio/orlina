@@ -53,18 +53,25 @@ export async function verifyDocument(bytes: Buffer, canSeeUnlockedDecision: (car
     const row = versions[0];
     return { status: "application", number: row.number, version: row.version, submittedAt: row.submittedAt, current: row.supersededAt == null, withdrawn: row.withdrawnAt != null, cardId: row.cardId, sealCompromisedAt: row.sealCompromisedAt ?? null };
   }
-  const decisions = await db.select({ cardId: decisionHashes.cardId, attachmentId: decisionHashes.attachmentId, recordedAt: decisionHashes.recordedAt, number: cards.number, decision: cards.applicationDecision, lockedAt: cards.lockedAt })
+  const decisions = await db.select({ id: decisionHashes.id, cardId: decisionHashes.cardId, attachmentId: decisionHashes.attachmentId, recordedAt: decisionHashes.recordedAt, number: cards.number, decision: cards.applicationDecision, lockedAt: cards.lockedAt })
     .from(decisionHashes).innerJoin(cards, and(activeRows.cards, eq(cards.id, decisionHashes.cardId))).where(eq(decisionHashes.sha256, digest)).orderBy(desc(decisionHashes.id));
   for (const row of decisions) {
     const [live] = await db.select({ id: attachments.id }).from(attachments).where(and(eq(attachments.id, row.attachmentId), eq(attachments.kind, "decision")));
     if (!live) continue;
+    // Nur die jüngste Prüfsumme dieses Bescheid-Anhangs gilt als aktuell: frühere
+    // (vor-signierte oder unsignierte Entwurfs-)Stände dürfen nach Signatur/Sperre nicht mehr als echt durchgehen.
+    const [latest] = await db.select({ id: decisionHashes.id }).from(decisionHashes).where(eq(decisionHashes.attachmentId, row.attachmentId)).orderBy(desc(decisionHashes.id)).limit(1);
+    if (!latest || latest.id !== row.id) continue;
     if (row.lockedAt || await canSeeUnlockedDecision(row.cardId)) return { status: "decision", number: row.number, decision: row.decision, recordedAt: row.recordedAt, cardId: row.cardId };
   }
   // Verändert: Die Datei beginnt mit einem bekannten Dokument, wurde danach aber ergänzt.
   const candidates = await db.select({ cardId: applicationVersions.cardId, version: applicationVersions.version, length: applicationVersions.pdfLength, sha: applicationVersions.pdfSha256, number: cards.number })
     .from(applicationVersions).innerJoin(cards, and(activeRows.cards, eq(cards.id, applicationVersions.cardId))).where(lte(applicationVersions.pdfLength, bytes.length - 1));
-  const decisionCandidates = await db.select({ cardId: decisionHashes.cardId, length: decisionHashes.length, sha: decisionHashes.sha256, number: cards.number, lockedAt: cards.lockedAt })
-    .from(decisionHashes).innerJoin(cards, and(activeRows.cards, eq(cards.id, decisionHashes.cardId))).where(lte(decisionHashes.length, bytes.length - 1));
+  const decisionCandidates = await db.select({ id: decisionHashes.id, attachmentId: decisionHashes.attachmentId, cardId: decisionHashes.cardId, length: decisionHashes.length, sha: decisionHashes.sha256, number: cards.number, lockedAt: cards.lockedAt })
+    .from(decisionHashes)
+    .innerJoin(cards, and(activeRows.cards, eq(cards.id, decisionHashes.cardId)))
+    .innerJoin(attachments, and(activeRows.attachments, eq(attachments.id, decisionHashes.attachmentId), eq(attachments.kind, "decision")))
+    .where(lte(decisionHashes.length, bytes.length - 1));
   const lengths = [...new Set([...candidates.map((row) => row.length ?? 0), ...decisionCandidates.map((row) => row.length)])].filter((length) => length > 0).sort((a, b) => a - b);
   if (!lengths.length) return { status: "unknown" };
   // Ein durchlaufender Hash mit Kopien je Länge: linearer Aufwand über die Datei.
@@ -76,6 +83,8 @@ export async function verifyDocument(bytes: Buffer, canSeeUnlockedDecision: (car
   if (modified) return { status: "modified", kind: "application", number: modified.number, version: modified.version, cardId: modified.cardId };
   for (const row of decisionCandidates) {
     if (prefixes.get(row.length) !== row.sha) continue;
+    const [latest] = await db.select({ id: decisionHashes.id }).from(decisionHashes).where(eq(decisionHashes.attachmentId, row.attachmentId)).orderBy(desc(decisionHashes.id)).limit(1);
+    if (!latest || latest.id !== row.id) continue;
     if (row.lockedAt || await canSeeUnlockedDecision(row.cardId)) return { status: "modified", kind: "decision", number: row.number, version: null, cardId: row.cardId };
   }
   return { status: "unknown" };

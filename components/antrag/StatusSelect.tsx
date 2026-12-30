@@ -30,7 +30,7 @@ export function StatusSelect({
         disabled={saving}
         options={statuses.map((s) => ({ value: String(s.id), label: s.name }))}
         onChange={async (v) => {
-          if (v === String(current)) return;
+          if (v === selected) return;
           setSaving(true); setError("");
           try {
             const result = await setCardStatusAction(cardId, Number(v));

@@ -173,7 +173,7 @@ export default async function InventoryBoardSettingsPage({
               <label className="label">Zugriff</label>
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
-            <SubmitButton className="btn-primary">+</SubmitButton>
+            <SubmitButton ariaLabel="Nutzer freigeben" className="btn-primary">+</SubmitButton>
           </ActionForm>
 
           <ActionForm
@@ -197,7 +197,7 @@ export default async function InventoryBoardSettingsPage({
               <label className="label">Zugriff</label>
               <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
             </div>
-            <SubmitButton className="btn-primary">+</SubmitButton>
+            <SubmitButton ariaLabel="Gruppe freigeben" className="btn-primary">+</SubmitButton>
           </ActionForm>
         </div>
 

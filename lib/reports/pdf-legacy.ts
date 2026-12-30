@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
-import { PDFDocument, PDFHexString, PDFName, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFRef } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFHexString, PDFName, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFRef } from "pdf-lib";
 import { tablesToPdf, type Table } from "@/lib/export";
 import { formatDateTime } from "@/lib/dates";
+import { contentDisposition } from "@/lib/attachments";
 import { pdfRgb } from "@/lib/pdf-render/document";
 import { assertPdfWithinLimits } from "@/lib/pdf-guard";
 
@@ -25,15 +26,53 @@ export function wrapText(value: string, font: PDFFont, size: number, width: numb
   }
   if (line) lines.push(line); return lines.length ? lines : ["-"];
 }
+const MAX_FOREIGN_PDF_PAGES = 2_500;
+const MAX_FLATTEN_WIDGETS = 2_000;
+
 /** Fremdes PDF als einfügbare Kopie mit eingefrorenen Formularfeldern; null, wenn es beschädigt, geschützt oder zu umfangreich ist. */
 export async function openForeignPdf(bytes: Uint8Array): Promise<PDFDocument | null> {
   try {
     await assertPdfWithinLimits(bytes);
     const source = await PDFDocument.load(bytes);
+    const pageCount = source.getPageCount();
+    if (!pageCount || pageCount > MAX_FOREIGN_PDF_PAGES) return null;
     // Flatten interactive fields on the in-memory export copy, preserving their appearance.
     const form = source.getForm();
-    if (form.getFields().length) form.flatten({ updateFieldAppearances: false });
-    if (!source.getPageCount()) return null;
+    const fields = form.getFields();
+    if (fields.length) {
+      let widgetCount = 0;
+      for (const field of fields) {
+        widgetCount += field.acroField.getWidgets().length;
+        if (widgetCount > MAX_FLATTEN_WIDGETS) return null;
+      }
+      if (fields.length > MAX_FLATTEN_WIDGETS) return null;
+      // pdf-lib `getObjectRef` scannt `indirectObjects` linear pro Aufruf (O(W*N));
+      // einmalig indexieren und fehlende `/P`-Seitenreferenzen in O(P+A) ergänzen.
+      const refByObj = new Map<unknown, PDFRef>();
+      for (const [ref, obj] of source.context.enumerateIndirectObjects()) refByObj.set(obj, ref);
+      const origRegister = source.context.register.bind(source.context);
+      const origAssign = source.context.assign.bind(source.context);
+      source.context.register = (obj) => { const ref = origRegister(obj); refByObj.set(obj, ref); return ref; };
+      source.context.assign = (ref, obj) => { origAssign(ref, obj); refByObj.set(obj, ref); };
+      source.context.getObjectRef = (obj) => refByObj.get(obj);
+      const pageByWidget = new Map<PDFDict, PDFRef>();
+      for (const page of source.getPages()) {
+        const annots = page.node.Annots();
+        for (let i = 0; i < (annots?.size() ?? 0); i++) {
+          const dict = annots!.lookupMaybe(i, PDFDict);
+          if (dict && dict.get(PDFName.of("Subtype")) === PDFName.of("Widget")) pageByWidget.set(dict, page.ref);
+        }
+      }
+      for (const field of fields) {
+        for (const widget of field.acroField.getWidgets()) {
+          if (!widget.P()) {
+            const pageRef = pageByWidget.get(widget.dict);
+            if (pageRef) widget.dict.set(PDFName.of("P"), pageRef);
+          }
+        }
+      }
+      form.flatten({ updateFieldAppearances: false });
+    }
     // Manche Schäden fallen erst beim Kopieren der Seiten auf; der Report soll dann eine Hinweisseite erhalten.
     await (await PDFDocument.create()).copyPages(source, source.getPageIndices());
     return source;
@@ -99,7 +138,20 @@ export class LegacyReportPdf {
     for(const page of await this.doc.copyPages(source,source.getPageIndices()))this.doc.addPage(page);
   }
   async image(bytes: Uint8Array, mime: string, title: string) {
-    this.bookmark(title,2);const image=mime==="image/png"?await this.doc.embedPng(bytes):await this.doc.embedJpg(bytes); const p=this.page(title);const scale=Math.min(INNER/image.width,650/image.height);const box={x:(595-image.width*scale)/2,y:100+(650-image.height*scale)/2,width:image.width*scale,height:image.height*scale};p.drawImage(image,box);p.drawRectangle({...box,borderColor:hairline,borderWidth:.5});
+    this.importedBytes += bytes.length;
+    if (this.importedBytes > 300 * 1024 * 1024) throw new Error("Die Unterlagen überschreiten 300 MB. Bitte einen kleineren Zeitraum auswählen.");
+    try {
+      const image = mime === "image/png" ? await this.doc.embedPng(bytes) : await this.doc.embedJpg(bytes);
+      this.bookmark(title, 2);
+      const p = this.page(title);
+      const scale = Math.min(INNER / image.width, 650 / image.height);
+      const box = { x: (595 - image.width * scale) / 2, y: 100 + (650 - image.height * scale) / 2, width: image.width * scale, height: image.height * scale };
+      p.drawImage(image, box);
+      p.drawRectangle({ ...box, borderColor: hairline, borderWidth: .5 });
+    } catch {
+      const notice = unreadableFacts(title);
+      await this.facts(notice.title, notice.subtitle, notice.facts, 2);
+    }
   }
   chart(title:string, subtitle:string, rows:{label:string;value:number;display:string}[], marker?:number) {
     if(!rows.length)return;
@@ -127,4 +179,4 @@ export class LegacyReportPdf {
     return Buffer.from(await this.doc.save());
   }
 }
-export function pdfResponse(bytes: Uint8Array, filename:string) { return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/pdf","Content-Disposition":`attachment; filename*=UTF-8''${encodeURIComponent(filename.replace(/[\r\n\/\\]/g,"_"))}`,"Cache-Control":"private, no-store","Vary":"Cookie","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}}); }
+export function pdfResponse(bytes: Uint8Array, filename:string) { return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/pdf","Content-Disposition":contentDisposition(filename,"attachment"),"Cache-Control":"private, no-store","Vary":"Cookie","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}}); }

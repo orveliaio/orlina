@@ -162,6 +162,7 @@ export function KanbanBoard({
   const justDragged = useRef(false);
   const dragging = useRef(false);
   const startOrder = useRef("");
+  const dragStartCols = useRef<Record<number, number[]> | null>(null);
   const [moveError, setMoveError] = useState("");
   const canMoveCard = (card: KanbanCard, target: number) => canEdit || officeCanMove(officeMoveRules, card.statusId, target);
   // Server Actions laufen nacheinander: Die Antwort auf die erste von zwei schnellen
@@ -173,6 +174,16 @@ export function KanbanBoard({
   function restoreCards() {
     setCardById(new Map(latest.current.cards.map(card => [card.id, card])));
     setCols(buildCols(latest.current.statuses, latest.current.cards));
+  }
+  /** Stellt nur die Spaltenordnung vor dem aktuellen Drag wieder her, ohne laufende Moves anderer Karten zu überschreiben. */
+  function revertCurrentDrag() {
+    if (pendingMoves.current > 0 && dragStartCols.current) {
+      setCols(dragStartCols.current);
+      dragStartCols.current = null;
+      return;
+    }
+    dragStartCols.current = null;
+    restoreCards();
   }
 
   // Filter (rein clientseitig)
@@ -316,6 +327,7 @@ export function KanbanBoard({
     justDragged.current = true;
     dragging.current = true;
     startOrder.current = (cols[card.statusId] ?? []).join();
+    dragStartCols.current = cols;
     setActiveId(Number(e.active.id));
   }
 
@@ -371,17 +383,19 @@ export function KanbanBoard({
     const to = containerOfCard(aId);
     const card = cardById.get(aId);
     const dropTarget = over ? containerOf(over.id) : null;
-    if (to == null || !card || dropTarget == null || !canMoveCard(card, dropTarget) || !canMoveCard(card, to)) { restoreCards(); return; }
+    if (to == null || !card || dropTarget == null || !canMoveCard(card, dropTarget) || !canMoveCard(card, to)) { revertCurrentDrag(); return; }
     if (card.statusId !== to && finalStatusIds.includes(to) && bookedCardIds.includes(card.id)) {
       setMoveError("Karten mit Buchungen im Kassenbuch können nicht nach „Verfallen“, „Abgelehnt“ oder „Zurückgezogen“ verschoben werden.");
-      restoreCards();
+      revertCurrentDrag();
       return;
     }
     // Kurz gehalten oder aufgenommen, aber nicht bewegt: nichts zu speichern.
     if (card.statusId === to && (cols[to] ?? []).join() === startOrder.current) {
+      dragStartCols.current = null;
       if (!pendingMoves.current) restoreCards();
       return;
     }
+    dragStartCols.current = null;
     if (card && card.statusId !== to) {
       const next = new Map(cardById);
       next.set(aId, { ...card, statusId: to });
@@ -531,7 +545,7 @@ export function KanbanBoard({
         onDragCancel={() => {
           dragging.current = false;
           setActiveId(null);
-          restoreCards();
+          revertCurrentDrag();
           justDragged.current = false;
         }}
       >
@@ -679,6 +693,7 @@ function SortableCard({
       // Auch ohne Schreibrecht lässt sich die Karte öffnen.
       aria-disabled={undefined}
       aria-describedby={canEdit ? attributes["aria-describedby"] : undefined}
+      aria-roledescription={canEdit ? attributes["aria-roledescription"] : undefined}
       {...listeners}
       onKeyDown={(event) => {
         if (!isDragging && (event.key === "Enter" || (event.key === " " && !canEdit))) {
@@ -688,7 +703,7 @@ function SortableCard({
       }}
       onClick={() => onOpen(card.id)}
       className={clsx(
-        "rounded-xl border bg-surface p-3.5 shadow-xs transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:shadow-md focus-visible:shadow-focus focus-visible:outline-none",
+        "rounded-xl border bg-surface p-3.5 shadow-xs transition-[border-color,box-shadow] duration-fast hover:shadow-md focus-visible:shadow-focus focus-visible:outline-none",
         canEdit ? "cursor-grab touch-manipulation select-none [-webkit-touch-callout:none] active:cursor-grabbing" : "cursor-pointer",
         card.withdrawn ? "border-danger-600 bg-danger-50 ring-1 ring-danger-600/30" : card.pendingLock ? "border-danger-600 ring-1 ring-danger-600/30" : card.resubmitted
           ? "border-warning-300 hover:border-warning-500"
@@ -720,9 +735,10 @@ function CardView({
     card.priorityId != null ? priorityMap[card.priorityId] : undefined;
   const overdue =
     !closed && card.deadline != null && card.deadline < todayInBerlin();
+  const todayYear = todayInBerlin().slice(0, 4);
   const short = (value: string) => {
     const [y, m, d] = value.split("-");
-    return y && m && d ? (y === String(new Date().getFullYear()) ? `${d}.${m}.` : `${d}.${m}.${y}`) : value;
+    return y && m && d ? (y === todayYear ? `${d}.${m}.` : `${d}.${m}.${y}`) : value;
   };
   const hasMeta =
     (visibleSet.has("deadline") && !!card.deadline) ||

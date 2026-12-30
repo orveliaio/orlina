@@ -178,7 +178,7 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
     {visible.length ? <div data-personal-view className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-sm">
         <caption className="sr-only">Buchungen (Ausgaben und Einnahmen). Spaltenüberschriften anklicken, um die Sortierung zu ändern.</caption>
-        <thead className="sticky top-0 z-10 bg-sunken/70">
+        <thead className="bg-sunken">
           <tr>{visible.map(key => <th key={key} scope="col"
             aria-sort={view.sort.key === key ? view.sort.direction === 1 ? "ascending" : "descending" : "none"}
             className={`border-b border-default px-5 py-2.5 text-xs font-medium ${key === "amount" ? "text-right" : "text-left"}`}

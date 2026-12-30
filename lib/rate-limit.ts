@@ -6,7 +6,10 @@ import { deriveKey } from "@/lib/crypto";
 import { processState } from "@/lib/process-state";
 
 // Zweckgebundener HMAC-Schlüssel (nicht das rohe AUTH_SECRET) zur IP-Pseudonymisierung.
-const IP_HMAC_KEY = deriveKey("rate-limit-ip");
+let cachedIpHmacKey: Buffer | null = null;
+function ipHmacKey(): Buffer {
+  return (cachedIpHmacKey ??= deriveKey("rate-limit-ip"));
+}
 
 // In-Memory-Ratenbegrenzung (eine App-Instanz; Deployment = ein Container).
 // Bewusst ohne Persistenz/Redis — DSGVO: es wird KEINE Roh-IP gespeichert,
@@ -52,6 +55,7 @@ const FAMILY_CAPS: Record<string, number> = {
   "inventory-request": 5_000,
   "inventory-contract": 5_000,
   "oidc-login": 5_000,
+  "oidc-callback": 5_000,
 };
 /** Interne, meist pro Nutzer gezählte Familien (pdf-save, cert-upload, …). */
 const DEFAULT_FAMILY_CAP = 2_000;
@@ -155,7 +159,7 @@ export function rateLimit(key: string, limit: number, windowMs: number): boolean
  * abgeleiteten Unterschlüssel) verwendet, nie im Klartext gespeichert.
  */
 export async function clientKey(scope: string): Promise<string> {
-  return `${scope}:${await clientIpHmac(IP_HMAC_KEY)}`;
+  return `${scope}:${await clientIpHmac(ipHmacKey())}`;
 }
 
 /**

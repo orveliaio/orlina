@@ -81,26 +81,38 @@ export function unzipOffice(buffer: Buffer): {name:string;data:Buffer}[] {
   if(end<0)return fail();
   const count=buffer.readUInt16LE(end+10),size=buffer.readUInt32LE(end+12),offset=buffer.readUInt32LE(end+16);
   if(buffer.readUInt16LE(end+4)||buffer.readUInt16LE(end+6)||buffer.readUInt16LE(end+8)!==count||count>2048||offset+size!==end)return fail();
-  const files:{name:string;data:Buffer}[]=[],names=new Set<string>();
-  let cursor=offset,total=0;
+  type Entry={name:string;method:number;crc:number;expanded:number;local:number;dataStart:number;dataEnd:number};
+  const entries:Entry[]=[],names=new Set<string>();
+  let cursor=offset,total=0,totalCompressed=0;
   for(let i=0;i<count;i++){
     if(cursor+46>end||buffer.readUInt32LE(cursor)!==0x02014b50)return fail();
     const flags=buffer.readUInt16LE(cursor+8),method=buffer.readUInt16LE(cursor+10),crc=buffer.readUInt32LE(cursor+16),compressed=buffer.readUInt32LE(cursor+20),expanded=buffer.readUInt32LE(cursor+24);
     const nameLength=buffer.readUInt16LE(cursor+28),extra=buffer.readUInt16LE(cursor+30),comment=buffer.readUInt16LE(cursor+32),local=buffer.readUInt32LE(cursor+42);
     const next=cursor+46+nameLength+extra+comment;
-    if(next>end||flags&1||![0,8].includes(method)||buffer.readUInt16LE(cursor+34)||expanded>32*1024*1024||(total+=expanded)>64*1024*1024)return fail();
+    if(next>end||flags&1||![0,8].includes(method)||buffer.readUInt16LE(cursor+34)||expanded>32*1024*1024||(total+=expanded)>64*1024*1024||(totalCompressed+=compressed)>offset)return fail();
     const name=buffer.subarray(cursor+46,cursor+46+nameLength).toString("utf8");
-    if(!name||name.startsWith("/")||name.includes("\\")||name.includes("\0")||name.split("/").some(part=>part===".."||part===".")||names.has(name))return fail();
-    names.add(name);
+    const segments=(name.endsWith("/")?name.slice(0,-1):name).split("/");
+    const lower=name.toLowerCase();
+    if(!name||name.startsWith("/")||name.includes("\\")||name.includes("\0")||segments.some(part=>!part||part===".."||part===".")||names.has(lower))return fail();
+    names.add(lower);
     if(local+30>offset||buffer.readUInt32LE(local)!==0x04034b50||buffer.readUInt16LE(local+8)!==method)return fail();
-    const localNameLength=buffer.readUInt16LE(local+26),localExtra=buffer.readUInt16LE(local+28),dataStart=local+30+localNameLength+localExtra;
-    if(dataStart+compressed>offset||!buffer.subarray(local+30,local+30+localNameLength).equals(buffer.subarray(cursor+46,cursor+46+nameLength)))return fail();
-    const packed=buffer.subarray(dataStart,dataStart+compressed);
-    const data=method===0?Buffer.from(packed):inflateRawSync(packed,{maxOutputLength:Math.max(1,expanded)});
-    if(data.length!==expanded||crc32(data)!==crc)return fail();
-    if(!name.endsWith("/"))files.push({name,data});
+    const localNameLength=buffer.readUInt16LE(local+26),localExtra=buffer.readUInt16LE(local+28),dataStart=local+30+localNameLength+localExtra,dataEnd=dataStart+compressed;
+    if(dataEnd>offset||!buffer.subarray(local+30,local+30+localNameLength).equals(buffer.subarray(cursor+46,cursor+46+nameLength)))return fail();
+    entries.push({name,method,crc,expanded,local,dataStart,dataEnd});
     cursor=next;
   }
   if(cursor!==end)return fail();
+  // Überlappende oder mehrfach referenzierte Local-Entry-Bereiche vor der Dekompression ablehnen (Schutz vor CPU-DoS durch mehrfach geteilte Deflate-Streams).
+  const byOffset=[...entries].sort((a,b)=>a.local-b.local);
+  for(let i=1;i<byOffset.length;i++){
+    if(byOffset[i-1].dataEnd>byOffset[i].local)return fail();
+  }
+  const files:{name:string;data:Buffer}[]=[];
+  for(const entry of entries){
+    const packed=buffer.subarray(entry.dataStart,entry.dataEnd);
+    const data=entry.method===0?Buffer.from(packed):inflateRawSync(packed,{maxOutputLength:Math.max(1,entry.expanded)});
+    if(data.length!==entry.expanded||crc32(data)!==entry.crc)return fail();
+    if(!entry.name.endsWith("/"))files.push({name:entry.name,data});
+  }
   return files;
 }

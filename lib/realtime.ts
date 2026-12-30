@@ -63,11 +63,13 @@ function startListener(): void {
       downed = true;
       try {
         client.removeAllListeners();
+        // Nach einem DB-Neustart kann dem FATAL-Error unmittelbar ein TCP-ECONNRESET folgen.
+        client.on("error", () => {});
         void client.end().catch(() => {});
       } catch {
         /* ignore */
       }
-      setTimeout(connect, 2000); // Reconnect mit Backoff
+      setTimeout(connect, 2000).unref(); // Reconnect mit Backoff
     };
 
     client.on("notification", (msg) => {
@@ -177,11 +179,12 @@ function startInventoryListener(): void {
       downed = true;
       try {
         client.removeAllListeners();
+        client.on("error", () => {});
         void client.end().catch(() => {});
       } catch {
         /* ignore */
       }
-      setTimeout(connect, 2000);
+      setTimeout(connect, 2000).unref();
     };
     client.on("notification", (msg) => {
       if (msg.channel !== "inventory_change" || !msg.payload) return;

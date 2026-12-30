@@ -15,6 +15,7 @@ import { originalFileDetails } from "@/lib/e-invoice/audit";
 import { lockApplicationCard, LockGateError } from "@/lib/card-lock";
 import { cardFileFields, logFileEvent, userActor } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
+import { parseDbId } from "@/lib/ids";
 export async function lockCardAction(cardId: number, expectedStatusId: number, acknowledgeUnsigned = false): Promise<{ error?: string; unsigned?: boolean }> {
     const user = await requireUser();
     try { await lockApplicationCard(user, cardId, expectedStatusId, { acknowledgeUnsigned }); }
@@ -31,6 +32,7 @@ export async function uploadReceiptAction(cardId: number, _prev: {
     success?: string;
 }, data: FormData) {
     const user = await requireUser();
+    if (parseDbId(cardId) == null) return { error: "Kein Schreibzugriff." };
     const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
     const [board] = card ? await db.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, card.boardId))) : [];
     if (!card || !board || !await canEditBoard(user, board))
@@ -47,8 +49,11 @@ export async function uploadReceiptAction(cardId: number, _prev: {
     catch (error) { return { error: error instanceof EInvoiceError ? error.message : "Die Quittung konnte nicht gespeichert werden." }; }
     try {
         await db.transaction(async (tx) => {
+            const [liveBoard] = await tx.select({ id: boards.id, closedAt: boards.closedAt }).from(boards).where(trashAnd(activeRows.boards, eq(boards.id, board.id))).for("share");
+            if (!liveBoard || liveBoard.closedAt)
+                throw new Error("Board gesperrt.");
             const [fresh] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, card.id))).for("update");
-            if (!fresh)
+            if (!fresh || fresh.boardId !== liveBoard.id)
                 throw new Error("Karte nicht verfügbar.");
             const existing = await tx.select({ filename: attachments.filename }).from(attachments).where(trashAnd(activeRows.attachments, eq(attachments.cardId, card.id)));
             const filename = receiptFileName(fresh.number, nextReceiptIndex(fresh.number, existing.map(a => a.filename)), saved.filename);

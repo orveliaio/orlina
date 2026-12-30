@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { startTransition, useActionState, type FormEvent, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useRevealAlert } from "@/components/reveal-alert";
+import { singleLine, trimmed, useServerValue } from "@/components/useServerValue";
 import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { ACCESS_LEVEL_OPTIONS } from "@/lib/access-level";
@@ -34,6 +35,10 @@ const useRetainedAction = (action: Action) => useActionState((previous: State, d
 function ActionForm({ action, submit, children, className = "space-y-4" }: { action: Action; submit: string; children: ReactNode; className?: string }) {
   const [state, formAction, pending] = useRetainedAction(action);
   const formRef = useRevealAlert(state);
+  // Nach erfolgreichem Speichern den Live-Refresh-Entwurfsstand zurücksetzen, ohne die Eingaben zu leeren.
+  useEffect(() => {
+    if (state.success) formRef.current?.dispatchEvent(new Event("reset", { bubbles: true }));
+  }, [state, formRef]);
   return (
     <form ref={formRef} onSubmit={retainedSubmit(formAction)} className={className} noValidate>
       {children}
@@ -70,7 +75,18 @@ export function CreateRegisterForm({ action }: { action: Action }) {
 }
 
 export function RegisterGeneralForm({ action, name, description }: { action: Action; name: string; description: string | null }) {
-  return <ActionForm action={action} submit="Speichern">{nameField(name)}{descriptionField(description)}</ActionForm>;
+  const [registerName, setRegisterName] = useServerValue(name, singleLine);
+  const [registerDescription, setRegisterDescription] = useServerValue(description ?? "", trimmed);
+  return (
+    <ActionForm action={action} submit="Speichern">
+      <label className="block text-sm"><span className="label">Name (erscheint öffentlich als Unterregister)</span>
+        <input name="name" value={registerName} onChange={(e) => setRegisterName(e.target.value)} maxLength={120} required className="input" placeholder="z. B. Standort Köthen" autoComplete="off" />
+      </label>
+      <label className="block text-sm"><span className="label">Beschreibung (optional, intern)</span>
+        <textarea name="description" value={registerDescription} onChange={(e) => setRegisterDescription(e.target.value)} maxLength={1000} rows={2} className="input" />
+      </label>
+    </ActionForm>
+  );
 }
 
 export function RegisterNumberingForm({ action, numbering }: { action: Action; numbering: ResolutionNumbering }) {
@@ -80,16 +96,22 @@ export function RegisterNumberingForm({ action, numbering }: { action: Action; n
 export function AccessAddForm({ action, kind, options }: { action: Action; kind: "user" | "group"; options: { value: string; label: string }[] }) {
   const [state, formAction, pending] = useRetainedAction(action);
   const formRef = useRevealAlert(state);
+  const [resetKey, setResetKey] = useState(0);
+  useEffect(() => {
+    if (!state.success) return;
+    setResetKey((n) => n + 1);
+    formRef.current?.dispatchEvent(new Event("reset", { bubbles: true }));
+  }, [state, formRef]);
   return (
     <form ref={formRef} onSubmit={retainedSubmit(formAction)} className="space-y-3" noValidate>
       <div>
         <span className="label">{kind === "user" ? "Person freigeben" : "Gruppe freigeben"}</span>
-        <Select name={kind === "user" ? "userId" : "groupId"} ariaLabel={kind === "user" ? "Person" : "Gruppe"} placeholder={kind === "user" ? "Person …" : "Gruppe …"} searchable searchPlaceholder="Suchen …" options={options} />
+        <Select key={`subject-${resetKey}`} name={kind === "user" ? "userId" : "groupId"} ariaLabel={kind === "user" ? "Person" : "Gruppe"} placeholder={kind === "user" ? "Person …" : "Gruppe …"} searchable searchPlaceholder="Suchen …" options={options} />
       </div>
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1">
           <span className="label">Zugriff</span>
-          <Select name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
+          <Select key={`level-${resetKey}`} name="accessLevel" ariaLabel="Zugriff für neue Freigabe" defaultValue="read" options={ACCESS_LEVEL_OPTIONS} />
         </div>
         <button className="btn-primary shrink-0" disabled={pending} aria-label={kind === "user" ? "Person freigeben" : "Gruppe freigeben"}>Freigeben</button>
       </div>

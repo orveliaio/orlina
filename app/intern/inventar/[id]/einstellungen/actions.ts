@@ -19,6 +19,7 @@ import { groups, inventoryBoardAccess, inventoryBoardFields, inventoryBoards, in
 import { requireInventoryBoardManage, requireInventorySettingsAccess } from "@/lib/inventory";
 
 import { createLoanBoardForInventory, LoanTrackingActiveError } from "@/lib/boards";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { INVENTORY_FIELD_KEYS } from "@/lib/inventory-fields";
 
@@ -59,7 +60,7 @@ export async function updateInventoryNumberingAction(
   const boardId = Number(formData.get("boardId"));
   await requireInventorySettingsAccess(boardId);
   const str = (k: string, max: number) =>
-    String(formData.get(k) ?? "").slice(0, max);
+    sanitizeSingleLine(formData.get(k)).slice(0, max);
   const values = {
     enabled: formData.get("enabled") === "on",
     prefix: str("prefix", 20),
@@ -223,6 +224,7 @@ export async function removeInventoryAccessAction(
   accessId: number,
 ): Promise<void> {
   await requireInventorySettingsAccess(boardId);
+  if (parseDbId(accessId) == null) return;
   await db
     .delete(inventoryBoardAccess)
     .where(
@@ -237,7 +239,7 @@ export async function removeInventoryAccessAction(
 export async function updateInventoryAccessLevelAction(boardId: number, accessId: number, formData: FormData): Promise<void> {
   await requireInventorySettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
-  if (!accessLevel || !Number.isSafeInteger(accessId)) return;
+  if (!accessLevel || parseDbId(accessId) == null) return;
   await db.update(inventoryBoardAccess).set({ accessLevel }).where(and(eq(inventoryBoardAccess.id, accessId), eq(inventoryBoardAccess.boardId, boardId)));
   revAccess(boardId);
 }

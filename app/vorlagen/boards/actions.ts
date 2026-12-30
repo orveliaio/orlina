@@ -16,6 +16,7 @@ import { db } from "@/lib/db";
 import { boardTemplates, boardTemplateStatuses } from "@/lib/db/schema";
 import { requireTemplateManager } from "@/lib/auth";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
@@ -65,6 +66,7 @@ export async function renameTemplateAction(
   formData: FormData,
 ): Promise<State> {
   await requireTemplateManager();
+  if (parseDbId(templateId) == null) return { error: "Vorlage nicht gefunden." };
   const parsed = nameSchema.safeParse({
     name: formData.get("name"),
     description: formData.get("description") || undefined,
@@ -73,10 +75,12 @@ export async function renameTemplateAction(
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
   }
   try {
-    await db
+    const updated = await db
       .update(boardTemplates)
       .set({ name: parsed.data.name, description: parsed.data.description ?? null })
-      .where(eq(boardTemplates.id, templateId));
+      .where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.id, templateId)))
+      .returning({ id: boardTemplates.id });
+    if (!updated.length) return { error: "Vorlage nicht gefunden." };
   } catch (error) {
     if (isUniqueViolation(error)) return { error: NAME_TAKEN };
     throw error;
@@ -97,8 +101,11 @@ export async function addTemplateStatusAction(
   formData: FormData,
 ): Promise<void> {
   await requireTemplateManager();
-  const name = sanitizeSingleLine(formData.get("name"));
+  if (parseDbId(templateId) == null) return;
+  const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   if (!name) return;
+  const [tpl] = await db.select({ id: boardTemplates.id }).from(boardTemplates).where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.id, templateId))).limit(1);
+  if (!tpl) return;
   const [row] = await db
     .select({ m: max(boardTemplateStatuses.position) })
     .from(boardTemplateStatuses)
@@ -116,9 +123,12 @@ export async function renameTemplateStatusAction(
   formData: FormData,
 ): Promise<State> {
   await requireTemplateManager();
-  const name = sanitizeSingleLine(formData.get("name"));
+  if (parseDbId(templateId) == null || parseDbId(statusId) == null) return { error: "Ungültige Spalte." };
+  const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   if (!name) return { error: "Name erforderlich." };
-  await db
+  const [tpl] = await db.select({ id: boardTemplates.id }).from(boardTemplates).where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.id, templateId))).limit(1);
+  if (!tpl) return { error: "Vorlage nicht gefunden." };
+  const updated = await db
     .update(boardTemplateStatuses)
     .set({ name })
     .where(
@@ -126,7 +136,9 @@ export async function renameTemplateStatusAction(
         eq(boardTemplateStatuses.id, statusId),
         eq(boardTemplateStatuses.templateId, templateId),
       ),
-    );
+    )
+    .returning({ id: boardTemplateStatuses.id });
+  if (!updated.length) return { error: "Spalte nicht gefunden." };
   rev(templateId);
   return { success: "Gespeichert." };
 }
@@ -137,6 +149,9 @@ export async function reorderTemplateStatusesAction(
   orderedIds: number[],
 ): Promise<void> {
   await requireTemplateManager();
+  if (parseDbId(templateId) == null) return;
+  const [tpl] = await db.select({ id: boardTemplates.id }).from(boardTemplates).where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.id, templateId))).limit(1);
+  if (!tpl) return;
   const rows = await db
     .select({ id: boardTemplateStatuses.id })
     .from(boardTemplateStatuses)
@@ -165,6 +180,9 @@ export async function deleteTemplateStatusAction(
   statusId: number,
 ): Promise<void> {
   await requireTemplateManager();
+  if (parseDbId(templateId) == null || parseDbId(statusId) == null) return;
+  const [tpl] = await db.select({ id: boardTemplates.id }).from(boardTemplates).where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.id, templateId))).limit(1);
+  if (!tpl) return;
   await db
     .delete(boardTemplateStatuses)
     .where(
@@ -179,6 +197,7 @@ export async function deleteTemplateStatusAction(
 /** Template inkl. Spalten duplizieren (Name „… - copy", bei Bedarf nummeriert). */
 export async function duplicateTemplateAction(templateId: number): Promise<void> {
   await requireTemplateManager();
+  if (parseDbId(templateId) == null) return;
   const [orig] = await db
     .select()
     .from(boardTemplates)
@@ -186,44 +205,51 @@ export async function duplicateTemplateAction(templateId: number): Promise<void>
     .limit(1);
   if (!orig) return;
 
-  // Eindeutigen Namen finden (boardTemplates.name ist UNIQUE, auch für Vorlagen im Papierkorb).
-  const existing = new Set(
-    (await db.select({ name: boardTemplates.name }).from(boardTemplates)).map(
-      (r) => r.name,
-    ),
-  );
-  const copyName = (suffix: string) => orig.name.slice(0, 120 - suffix.length) + suffix;
-  let name = copyName(" - copy");
-  for (let i = 2; existing.has(name); i++) name = copyName(` - copy ${i}`);
-
   const cols = await db
     .select()
     .from(boardTemplateStatuses)
     .where(trashAnd(activeRows.boardTemplateStatuses, eq(boardTemplateStatuses.templateId, templateId)))
     .orderBy(asc(boardTemplateStatuses.position));
 
+  const copyName = (suffix: string) => orig.name.slice(0, 120 - suffix.length) + suffix;
   let newId: number | undefined;
-  await db.transaction(async (tx) => {
-    const [tpl] = await tx
-      .insert(boardTemplates)
-      .values({ name, description: orig.description })
-      .returning({ id: boardTemplates.id });
-    newId = tpl.id;
-    if (cols.length) {
-      await tx.insert(boardTemplateStatuses).values(
-        cols.map((c) => ({
-          templateId: tpl.id,
-          name: c.name,
-          position: c.position,
-          isArchiveTrigger: c.isArchiveTrigger,
-          isLockColumn: c.isLockColumn,
-          isReceiptTrigger: c.isReceiptTrigger,
-          allowsAmendment: c.allowsAmendment,
-          role: c.role,
-        })),
-      );
+  for (let attempt = 0; attempt < 5; attempt++) {
+    // Eindeutigen Namen finden (boardTemplates.name ist UNIQUE, auch für Vorlagen im Papierkorb).
+    const existing = new Set(
+      (await db.select({ name: boardTemplates.name }).from(boardTemplates)).map(
+        (r) => r.name,
+      ),
+    );
+    let name = copyName(" - copy");
+    for (let i = 2; existing.has(name); i++) name = copyName(` - copy ${i}`);
+    try {
+      await db.transaction(async (tx) => {
+        const [tpl] = await tx
+          .insert(boardTemplates)
+          .values({ name, description: orig.description })
+          .returning({ id: boardTemplates.id });
+        newId = tpl.id;
+        if (cols.length) {
+          await tx.insert(boardTemplateStatuses).values(
+            cols.map((c) => ({
+              templateId: tpl.id,
+              name: c.name,
+              position: c.position,
+              isArchiveTrigger: c.isArchiveTrigger,
+              isLockColumn: c.isLockColumn,
+              isReceiptTrigger: c.isReceiptTrigger,
+              allowsAmendment: c.allowsAmendment,
+              role: c.role,
+            })),
+          );
+        }
+      });
+      break;
+    } catch (error) {
+      if (isUniqueViolation(error) && attempt < 4) continue;
+      throw error;
     }
-  });
+  }
   revalidatePath("/vorlagen/boards");
   if (newId) redirect(`/vorlagen/boards/${newId}`);
 }
@@ -234,21 +260,27 @@ export async function duplicateTemplateAction(templateId: number): Promise<void>
  */
 export async function saveTemplateRolesAction(templateId: number, _previous: { error?: string; success?: string }, form: FormData): Promise<{ error?: string; success?: string }> {
   await requireTemplateManager();
-  const columns = await db.select({ id: boardTemplateStatuses.id }).from(boardTemplateStatuses)
-    .where(trashAnd(activeRows.boardTemplateStatuses, eq(boardTemplateStatuses.templateId, templateId)));
-  const known = new Set(columns.map((column) => column.id));
-  const pick = (key: string) => { const value = Number(form.get(key)); return known.has(value) ? value : null; };
-  const list = (key: string) => [...new Set(form.getAll(key).map(Number))].filter((id) => known.has(id));
-  const roles = { rejected: pick("rejected"), withdrawn: pick("withdrawn"), expired: pick("expired"), completed: pick("completed"), receipt_target: pick("receipt_target"), resubmit: pick("resubmit") };
-  const singles = Object.values(roles).filter((id): id is number => id != null);
-  if (new Set(singles).size !== singles.length) return { error: "Jede Spalte kann höchstens eine dieser Rollen haben." };
-  await db.transaction(async (tx) => {
+  if (parseDbId(templateId) == null) return { error: "Vorlage nicht gefunden." };
+  const result = await db.transaction(async (tx) => {
+    const [tpl] = await tx.select({ id: boardTemplates.id }).from(boardTemplates)
+      .where(trashAnd(activeRows.boardTemplates, eq(boardTemplates.id, templateId))).for("update");
+    if (!tpl) return { error: "Vorlage nicht gefunden." };
+    const columns = await tx.select({ id: boardTemplateStatuses.id }).from(boardTemplateStatuses)
+      .where(trashAnd(activeRows.boardTemplateStatuses, eq(boardTemplateStatuses.templateId, templateId)));
+    const known = new Set(columns.map((column) => column.id));
+    const pick = (key: string) => { const value = Number(form.get(key)); return known.has(value) ? value : null; };
+    const list = (key: string) => [...new Set(form.getAll(key).map(Number))].filter((id) => known.has(id));
+    const roles = { rejected: pick("rejected"), withdrawn: pick("withdrawn"), expired: pick("expired"), completed: pick("completed"), receipt_target: pick("receipt_target"), resubmit: pick("resubmit") };
+    const singles = Object.values(roles).filter((id): id is number => id != null);
+    if (new Set(singles).size !== singles.length) return { error: "Jede Spalte kann höchstens eine dieser Rollen haben." };
     await tx.update(boardTemplateStatuses).set({ role: null, isLockColumn: false, isReceiptTrigger: false, allowsAmendment: false }).where(eq(boardTemplateStatuses.templateId, templateId));
     for (const [role, id] of Object.entries(roles)) if (id != null) await tx.update(boardTemplateStatuses).set({ role: role as (typeof boardTemplateStatuses.$inferSelect)["role"] }).where(eq(boardTemplateStatuses.id, id));
     for (const id of list("lock")) await tx.update(boardTemplateStatuses).set({ isLockColumn: true }).where(eq(boardTemplateStatuses.id, id));
     for (const id of list("receipt")) await tx.update(boardTemplateStatuses).set({ isReceiptTrigger: true }).where(eq(boardTemplateStatuses.id, id));
     for (const id of list("amendment")) await tx.update(boardTemplateStatuses).set({ allowsAmendment: true }).where(eq(boardTemplateStatuses.id, id));
+    return null;
   });
+  if (result?.error) return result;
   rev(templateId);
   return { success: "Spaltenrollen gespeichert." };
 }

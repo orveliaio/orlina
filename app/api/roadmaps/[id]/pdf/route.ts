@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 import { getCurrentUser } from "@/lib/auth";
 import { parseApiId } from "@/lib/api";
+import { contentDisposition } from "@/lib/attachments";
 import { RoadmapError } from "@/lib/roadmaps/access";
 import { buildRoadmapPdf, isRoadmapPdfContent } from "@/lib/roadmaps/pdf";
 
@@ -19,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   try {
     const { name, bytes } = await buildRoadmapPdf(user, id, content);
     const filename = `Vorhaben ${name.replace(/[\\/:*?"<>|]/g, "-")}.pdf`;
-    return new Response(new Uint8Array(bytes), { headers: { ...headers, "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="Vorhaben-${id}.pdf"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()]/g, escape)}` } });
+    return new Response(new Uint8Array(bytes), { headers: { ...headers, "Content-Type": "application/pdf", "Content-Disposition": contentDisposition(filename, "attachment") } });
   } catch (error) {
     if (error instanceof RoadmapError) return new Response("Nicht verfügbar", { status: 404, headers });
     throw error;

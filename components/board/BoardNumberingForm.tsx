@@ -44,6 +44,24 @@ function preview(c: FormCfg): string {
   return [head, c.year, c.code].filter((p) => p !== "").join(c.separator);
 }
 
+function cleanLine(value: string, max: number): string {
+  return value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function normalizeCfg(c: FormCfg): FormCfg {
+  const padRaw = c.padding.trim();
+  const nextRaw = c.next.trim();
+  return {
+    enabled: c.enabled,
+    prefix: cleanLine(c.prefix, 30),
+    year: cleanLine(c.year, 20),
+    code: cleanLine(c.code, 30),
+    separator: cleanLine(c.separator, 5),
+    padding: padRaw === "" ? "0" : String(Math.max(0, Math.min(10, Number(padRaw) || 0))),
+    next: /^\d+$/.test(nextRaw) ? String(Number(nextRaw)) : nextRaw,
+  };
+}
+
 export function BoardNumberingForm({
   boardId,
   config,
@@ -59,27 +77,34 @@ export function BoardNumberingForm({
     next: number;
   };
 }) {
-  const incoming = JSON.stringify(toForm(config));
-  const [c, setC] = useState<FormCfg>(() => toForm(config));
+  const incomingCfg = normalizeCfg(toForm(config));
+  const incoming = JSON.stringify(incomingCfg);
+  const [c, setC] = useState<FormCfg>(() => incomingCfg);
   const [saved, setSaved] = useState(incoming);
   const [seen, setSeen] = useState(incoming);
-  const dirty = JSON.stringify(c) !== saved;
+  const normalizedCurrent = normalizeCfg(c);
+  const dirty = JSON.stringify(normalizedCurrent) !== saved;
   // Der Zähler läuft mit jeder neuen Karte weiter: Alles, was hier nicht selbst
-  // geändert wurde, folgt dem neuen Stand. Sonst setzte das Speichern ihn zurück.
+  // geändert wurde (oder nach Normalisierung dem neuen Serverstand entspricht), folgt dem neuen Stand.
   if (incoming !== seen) {
-    const before = JSON.parse(saved) as FormCfg, now = toForm(config);
+    const before = JSON.parse(saved) as FormCfg;
     setSeen(incoming);
     setSaved(incoming);
-    setC((current) => Object.fromEntries(Object.entries(now).map(([key, value]) => {
-      const own = current[key as keyof FormCfg];
-      return [key, own === before[key as keyof FormCfg] ? value : own];
-    })) as FormCfg);
+    setC((current) => {
+      const norm = normalizeCfg(current);
+      return Object.fromEntries(Object.entries(incomingCfg).map(([key, value]) => {
+        const k = key as keyof FormCfg;
+        return [key, norm[k] === before[k] || norm[k] === value ? value : current[k]];
+      })) as FormCfg;
+    });
   }
   const set = (patch: Partial<FormCfg>) => setC((p) => ({ ...p, ...patch }));
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<State>({});
 
   function save() {
+    const submitted = normalizeCfg(c);
+    const submittedKey = JSON.stringify(submitted);
     const fd = new FormData();
     if (c.enabled) fd.set("enabled", "on");
     fd.set("prefix", c.prefix);
@@ -88,12 +113,15 @@ export function BoardNumberingForm({
     fd.set("separator", c.separator);
     fd.set("padding", c.padding);
     // Nur ein selbst geänderter Zähler wird geschrieben; sonst läuft der aktuelle Stand auf dem Server weiter.
-    if (c.next !== (JSON.parse(saved) as FormCfg).next) fd.set("next", c.next);
+    if (submitted.next !== (JSON.parse(saved) as FormCfg).next) fd.set("next", c.next);
     startTransition(async () => {
       const res = await callAction(() => setBoardNumberingAction(boardId, {} as State, fd));
       setMsg(res);
-      // Ist der neue Stand schon eingetroffen, gilt er.
-      if (!res.error) setSaved((current) => (current === saved ? JSON.stringify(c) : current));
+      // Ist der neue Stand schon eingetroffen, gilt er; ansonsten normalisierten Stand übernehmen, damit dirty sauber löscht.
+      if (!res.error) {
+        setSaved((current) => (current === saved ? submittedKey : current));
+        setC((live) => (JSON.stringify(normalizeCfg(live)) === submittedKey ? submitted : live));
+      }
     });
   }
 
@@ -174,7 +202,7 @@ export function BoardNumberingForm({
 
       <div className="rounded-md bg-slate-50 p-3 text-sm">
         Nächste Antragsnummer:{" "}
-        <span className="font-semibold text-brand-700">{preview(c) || "—"}</span>
+        <span className="font-semibold text-brand-700">{preview(normalizedCurrent) || "—"}</span>
       </div>
 
       <div className="flex items-center gap-3">
@@ -188,7 +216,7 @@ export function BoardNumberingForm({
         </button>
         {msg.error && <span role="alert" className="text-sm text-red-600">{msg.error}</span>}
         {msg.success && (
-          <span className="text-sm text-green-600">{msg.success}</span>
+          <span role="status" className="text-sm text-green-600">{msg.success}</span>
         )}
       </div>
       <p className="text-xs text-slate-500">

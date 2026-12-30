@@ -18,7 +18,12 @@ import {
 // Client ist großzügig, weil sich viele Personen eine Adresse teilen (Campus-NAT).
 const MAX_SSE_CONNECTIONS = 500;
 const MAX_PUBLIC_SSE_PER_CLIENT = 100;
-const { active, publicClients } = processState("sse", () => ({ active: { public: 0, internal: 0 }, publicClients: new Map<string, number>() }));
+const MAX_INTERNAL_SSE_PER_USER = 20;
+const { active, publicClients, internalClients } = processState("sse", () => ({
+  active: { public: 0, internal: 0 },
+  publicClients: new Map<string, number>(),
+  internalClients: new Map<string, number>(),
+}));
 
 /**
  * Baut eine Server-Sent-Events-Response, die bei jeder passenden Karten-
@@ -32,34 +37,38 @@ function changeSSE<T>(
   match: (c: T) => boolean,
   authorize?: () => Promise<boolean>,
   client = "",
+  group: "public" | "internal" = authorize ? "internal" : "public",
 ): Response {
-  const group = authorize ? "internal" : "public";
-  const ofClient = publicClients.get(client) ?? 0;
-  if (active[group] >= MAX_SSE_CONNECTIONS || (group === "public" && client && ofClient >= MAX_PUBLIC_SSE_PER_CLIENT)) {
+  const clientMap = group === "public" ? publicClients : internalClients;
+  const perClientLimit = group === "public" ? MAX_PUBLIC_SSE_PER_CLIENT : MAX_INTERNAL_SSE_PER_USER;
+  const ofClient = client ? (clientMap.get(client) ?? 0) : 0;
+  if (active[group] >= MAX_SSE_CONNECTIONS || (client && ofClient >= perClientLimit)) {
     return new Response("Zu viele gleichzeitige Live-Verbindungen.", {
       status: 503,
       headers: { "Retry-After": "30" },
     });
   }
   active[group]++;
-  if (group === "public" && client) publicClients.set(client, ofClient + 1);
+  if (client) clientMap.set(client, ofClient + 1);
 
   const encoder = new TextEncoder();
   let released = false;
   let unsub: () => void = () => {};
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Genau einmal aufräumen (Counter, Heartbeat, Subscription).
+  // Genau einmal aufräumen (Counter, Heartbeat, Coalescing-Timer, Subscription).
   const release = () => {
     if (released) return;
     released = true;
     active[group]--;
-    if (group === "public" && client) {
-      const left = (publicClients.get(client) ?? 1) - 1;
-      if (left > 0) publicClients.set(client, left);
-      else publicClients.delete(client);
+    if (client) {
+      const left = (clientMap.get(client) ?? 1) - 1;
+      if (left > 0) clientMap.set(client, left);
+      else clientMap.delete(client);
     }
     if (heartbeat) clearInterval(heartbeat);
+    if (flushTimer) clearTimeout(flushTimer);
     unsub();
   };
 
@@ -84,16 +93,43 @@ function changeSSE<T>(
 
       send("retry: 5000\n\n");
       send(": connected\n\n");
-      const checkedSend = async (value: string) => {
+      // FOR-EACH-ROW-Bursts (z. B. Spalten-Neusortierung mit 100 Karten) pro Stream
+      // auf eine laufende authorize()-Prüfung bündeln, damit der DB-Pool nicht erschöpft wird.
+      let inFlight = false;
+      let pendingChange = false;
+      let pendingPing = false;
+      const runChecked = async () => {
+        if (released || inFlight) return;
+        const payload = pendingChange ? "data: change\n\n" : pendingPing ? ": ping\n\n" : null;
+        if (!payload) return;
+        if (pendingChange) { pendingChange = false; pendingPing = false; }
+        else pendingPing = false;
+        inFlight = true;
         try {
-          if (authorize && !await authorize()) { close(); return; }
-          send(value);
-        } catch { close(); }
+          if (authorize && !(await authorize())) { close(); return; }
+          send(payload);
+        } catch {
+          close();
+          return;
+        } finally {
+          inFlight = false;
+        }
+        if (!released && (pendingChange || pendingPing) && !flushTimer) {
+          flushTimer = setTimeout(() => { flushTimer = null; void runChecked(); }, 75);
+        }
       };
       unsub = subscribe((c) => {
-        if ((c as { resync?: true } | undefined)?.resync || match(c)) void checkedSend("data: change\n\n");
+        if ((c as { resync?: true } | undefined)?.resync || match(c)) {
+          pendingChange = true;
+          if (!flushTimer && !inFlight) {
+            flushTimer = setTimeout(() => { flushTimer = null; void runChecked(); }, 75);
+          }
+        }
       });
-      heartbeat = setInterval(() => void checkedSend(": ping\n\n"), 25000);
+      heartbeat = setInterval(() => {
+        pendingPing = true;
+        if (!flushTimer && !inFlight) void runChecked();
+      }, 25000);
       signal.addEventListener("abort", close, {once:true});
       if(signal.aborted)close();
     },
@@ -126,8 +162,9 @@ export function cardChangeSSE(
   match: (c: CardChange) => boolean,
   authorize?: () => Promise<boolean>,
   client?: string,
+  group?: "public" | "internal",
 ): Response {
-  return changeSSE(signal, subscribeCardChanges, match, authorize, client);
+  return changeSSE(signal, subscribeCardChanges, match, authorize, client, group);
 }
 
 /** SSE der Inventar-Änderungen, gefiltert über `match` (Board-/Karten- bzw. Vorgangs-ID). */
@@ -136,9 +173,35 @@ export function inventoryChangeSSE(
   match: (c: InventoryChange) => boolean,
   authorize?: () => Promise<boolean>,
   client?: string,
+  group?: "public" | "internal",
 ): Response {
-  return changeSSE(signal, subscribeInventoryChanges, match, authorize, client);
+  return changeSSE(signal, subscribeInventoryChanges, match, authorize, client, group);
+}
+
+/** Kombiniertes SSE für die öffentliche Leih-Statusseite (Inventar-Events + Spaltenwechsel der Tracking-Karte). */
+export function inventoryLoanChangeSSE(
+  signal: AbortSignal,
+  loanId: number,
+  cardId: number | null,
+  authorize: () => Promise<boolean>,
+  client?: string,
+): Response {
+  return changeSSE<{ kind: "inventory"; value: InventoryChange } | { kind: "card"; value: CardChange }>(
+    signal,
+    (cb) => {
+      const u1 = subscribeInventoryChanges((value) => cb({ kind: "inventory", value }));
+      const u2 = cardId != null ? subscribeCardChanges((value) => cb({ kind: "card", value })) : () => {};
+      return () => { u1(); u2(); };
+    },
+    (event) =>
+      event.kind === "inventory"
+        ? !!event.value.resync || event.value.loanId === loanId
+        : !!event.value.resync || event.value.cardId === cardId,
+    authorize,
+    client,
+    "public",
+  );
 }
 
 /** Authenticated application-wide invalidation; never contains record data. */
-export function appChangeSSE(signal:AbortSignal,authorize:()=>Promise<boolean>):Response{return changeSSE(signal,cb=>subscribeAppChanges(()=>cb(undefined)),()=>true,authorize);}
+export function appChangeSSE(signal:AbortSignal,authorize:()=>Promise<boolean>,client?:string):Response{return changeSSE(signal,cb=>subscribeAppChanges(()=>cb(undefined)),()=>true,authorize,client);}

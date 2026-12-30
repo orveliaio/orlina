@@ -7,6 +7,7 @@ import { z } from "zod";
 import { resolveApiAttachment } from "@/lib/api-card-extras";
 import { apiError } from "@/lib/api";
 import { absPath } from "@/lib/attachments";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { extractPdfText, PdfTextError } from "@/lib/pdf-text";
 import { MAX_UPLOAD_BYTES } from "@/lib/constants";
 import { rateLimit } from "@/lib/rate-limit";
@@ -41,6 +42,9 @@ export async function attachmentTextApi(
     bytes = await readFile(path);
   } catch {
     return apiError(404, "Datei nicht gefunden.");
+  }
+  if (!(await verifyStoredApplicationPdf(resolved.attachment.id, bytes))) {
+    return apiError(409, "Die Datei ist beschädigt oder wurde verändert.");
   }
   try {
     const result = await extractPdfText(

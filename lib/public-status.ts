@@ -42,35 +42,6 @@ const NAMED_PUBLIC_KINDS = (
 ).map((kind) => ({ kind, label: ATTACHMENT_KIND_LABELS[kind] }));
 
 /**
- * Liegt die Karte zu diesem Token auf einem Leih-System-Board?
- *
- * Jede Karte braucht laut Schema einen Token (`cards.token` ist NOT NULL
- * UNIQUE), also bekommt auch die Tracking-Karte eines Leihvorgangs einen —
- * obwohl sie keinen braucht: Der öffentliche Ausleih-Status hängt an einem
- * EIGENEN Token an der Vorgangszeile (`inventory_loans.token`,
- * `/inventar/status/{token}`) und ist von dieser Sperre nicht betroffen.
- *
- * Ohne die Sperre lieferte `/status/{Karten-Token}` für eine Leihkarte eine
- * vollwertige ANTRAGS-Statusseite samt Gegenstandsname, Entleihername und
- * offenem PDF-Upload — ein Ausgabeweg, den es laut Codekommentar in
- * `maybeCreateTrackingCard` („wird nicht veröffentlicht") gar nicht geben soll.
- */
-async function isLoanTrackingToken(token: string): Promise<boolean> {
-  try {
-    const [row] = await db
-      .select({ inventoryBoardId: boards.inventoryBoardId })
-      .from(cards)
-      .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, cards.boardId)))
-      .where(trashAnd(activeRows.cards, eq(cards.token, token)))
-      .limit(1);
-    return row?.inventoryBoardId != null;
-  } catch (e) {
-    // Token ist Query-Parameter → nie im Fehlertext weiterreichen (Logs).
-    throw dbErrorWithoutParams(e, "loan-tracking-token-check");
-  }
-}
-
-/**
  * Ist dieser Token ein ANTRAGS-Token? Feedback- und Leih-Tracking-Karten sind
  * ganz normale Karten auf einem echten Board — ohne diese Prüfung könnte ein
  * Gremiumsmitglied dort intern eine PDF anhängen, und der Einreicher lüde sie
@@ -115,12 +86,24 @@ export async function resolveApplicationCardId(
  * Darf für diesen Token ein Live-Stream (SSE) laufen?
  *
  * Der Stream unter `/api/status/{token}/stream` bedient BEIDE öffentlichen
- * Kartenseiten (Antrag und Feedback) — Feedback-Tokens dürfen hier deshalb
- * nicht mitgesperrt werden, Leih-Tracking-Karten schon: Für sie gibt es keine
- * öffentliche Kartenseite mehr, ein Änderungs-Ticker wäre nur ein Restsignal.
+ * Kartenseiten (Antrag und Feedback) — Feedback-Tokens bleiben hier erlaubt,
+ * Leih-Tracking-Karten sowie gelöschte/im Papierkorb liegende Karten oder Boards
+ * werden sofort abgewiesen (inkl. laufender Re-Autorisierung im offenen Stream).
  */
 export async function isPublicCardStreamToken(token: string): Promise<boolean> {
-  return isTokenShape(token) && !(await isLoanTrackingToken(token));
+  if (!isTokenShape(token)) return false;
+  try {
+    const [row] = await db
+      .select({ inventoryBoardId: boards.inventoryBoardId })
+      .from(cards)
+      .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, cards.boardId)))
+      .where(trashAnd(activeRows.cards, eq(cards.token, token)))
+      .limit(1);
+    return !!row && row.inventoryBoardId == null;
+  } catch (e) {
+    // Token ist Query-Parameter → nie im Fehlertext weiterreichen (Logs).
+    throw dbErrorWithoutParams(e, "public-card-stream-token-check");
+  }
 }
 
 export type PublicDocument = {

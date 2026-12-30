@@ -160,13 +160,20 @@ export async function applyTriggerAssignments(
 
   for (const kind of active) {
     await db.transaction(async (tx) => {
-      // Kartensperre serialisiert gleichzeitige Trigger derselben Karte.
+      // Konsistente Sperrreihenfolge: boards (FOR SHARE) → cards (FOR UPDATE);
+      // schützt gegen paralleles Sperren der Karte oder Abschließen des Boards nach dem Move-Commit.
+      const [liveBoard] = await tx
+        .select({ id: boards.id, closedAt: boards.closedAt })
+        .from(boards)
+        .where(trashAnd(activeRows.boards, eq(boards.id, board.id)))
+        .for("share");
+      if (!liveBoard || liveBoard.closedAt) return;
       const [locked] = await tx
-        .select({ id: cards.id })
+        .select({ id: cards.id, boardId: cards.boardId, lockedAt: cards.lockedAt })
         .from(cards)
         .where(trashAnd(activeRows.cards, eq(cards.id, cardId)))
         .for("update");
-      if (!locked) return;
+      if (!locked || locked.boardId !== liveBoard.id || locked.lockedAt) return;
       const current = (
         await tx
           .select({ userId: cardAssignees.userId })

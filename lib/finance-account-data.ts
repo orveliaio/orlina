@@ -36,21 +36,23 @@ export type IncomeProjection = { received: Map<string, number>; openingBalance: 
 type Row = { amount: number; budgetTitle: string; accountId?: number | null };
 const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value);
 
-export async function accountFinanceProjection(fb: FinanceBoard): Promise<AccountFinanceProjection> {
+type Reader = Pick<typeof db, "select">;
+
+export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader = db): Promise<AccountFinanceProjection> {
   const accountId = fb.accountId!, year = fb.year!;
-  const [account] = await db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId));
+  const [account] = await reader.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId));
   // System-owned overviews (fiscal years) read all sources; others use the owner's own rights.
-  const [ownerRow] = await db.select().from(users).where(eq(users.id, fb.ownerId));
+  const [ownerRow] = await reader.select().from(users).where(eq(users.id, fb.ownerId));
   const owner = ownerRow ? asResourceViewer(ownerRow) : undefined;
 
   // Payments: every readable cashbook of the account; totals only from this year's book.
-  const books = await accountCashbooks(accountId);
+  const books = await accountCashbooks(accountId, reader);
   const readable = [];
-  for (const book of books) if (owner && ["manage", "read", "write"].includes(await cashbookPermission(owner, book) ?? "")) readable.push(book);
+  for (const book of books) if (ownerRow?.isSystem || (owner && ["manage", "read", "write"].includes(await cashbookPermission(owner, book) ?? ""))) readable.push(book);
   const yearBook = books.find(book => book.year === year) ?? null;
   const readableYearBook = yearBook && readable.some(book => book.id === yearBook.id) ? yearBook : null;
   const entries = readable.length
-    ? effectiveCashbookEntries(await db.select().from(cashbookEntries).where(and(activeRows.cashbookEntries, inArray(cashbookEntries.cashbookId, readable.map(book => book.id))))).filter(entry => entry.state === "posted")
+    ? effectiveCashbookEntries(await reader.select().from(cashbookEntries).where(and(activeRows.cashbookEntries, inArray(cashbookEntries.cashbookId, readable.map(book => book.id))))).filter(entry => entry.state === "posted")
     : [];
   const live = new Map<string, number>(), actual = new Map<string, number>();
   const paidAll = new Map<number, Map<string, number>>(), paidYear = new Map<number, Map<string, number>>();
@@ -71,29 +73,30 @@ export async function accountFinanceProjection(fb: FinanceBoard): Promise<Accoun
 
   // Candidates: plans, budget positions or legacy single values on the account, plus booked cards.
   const containing = sql`${cardBudgetPlans.allocations} @> jsonb_build_array(jsonb_build_object('accountId', ${accountId}::integer))`;
-  const planned = await db.select({ cardId: cardBudgetPlans.cardId }).from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, containing));
-  const positioned = await db.select({ cardId: cardBudgetPositions.cardId }).from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, eq(cardBudgetPositions.accountId, accountId)));
-  const single = await db.select({ cardId: cards.id }).from(cards).where(and(activeRows.cards, eq(cards.budgetMode, "single"), eq(cards.accountId, accountId)));
+  const planned = await reader.select({ cardId: cardBudgetPlans.cardId }).from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, containing));
+  const positioned = await reader.select({ cardId: cardBudgetPositions.cardId }).from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, eq(cardBudgetPositions.accountId, accountId)));
+  const single = await reader.select({ cardId: cards.id }).from(cards).where(and(activeRows.cards, eq(cards.budgetMode, "single"), eq(cards.accountId, accountId)));
   const ids = [...new Set([...planned, ...positioned, ...single].map(row => row.cardId).concat([...paidYear.keys()]))];
-  const cardList = ids.length ? await db.select().from(cards).where(and(activeRows.cards, inArray(cards.id, ids))) : [];
+  const cardList = ids.length ? await reader.select().from(cards).where(and(activeRows.cards, inArray(cards.id, ids))) : [];
   const cardIds = cardList.map(card => card.id);
-  const plans = cardIds.length ? await db.select().from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, inArray(cardBudgetPlans.cardId, cardIds))) : [];
-  const positions = cardIds.length ? await db.select().from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.cardId, cardIds))) : [];
-  const boardRows = cardList.length ? await db.select().from(boards).where(and(activeRows.boards, inArray(boards.id, [...new Set(cardList.map(card => card.boardId))]))) : [];
+  const plans = cardIds.length ? await reader.select().from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, inArray(cardBudgetPlans.cardId, cardIds))) : [];
+  const positions = cardIds.length ? await reader.select().from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.cardId, cardIds))) : [];
+  const boardRows = cardList.length ? await reader.select().from(boards).where(and(activeRows.boards, inArray(boards.id, [...new Set(cardList.map(card => card.boardId))]))) : [];
   const readableBoards = new Set<number>();
-  for (const board of boardRows) if (owner && await canAccessBoard(owner, board)) readableBoards.add(board.id);
-  const years = await cardPlanYears(cardIds);
+  for (const board of boardRows) if (ownerRow?.isSystem || (owner && await canAccessBoard(owner, board))) readableBoards.add(board.id);
+  const years = await cardPlanYears(cardIds, reader);
 
   const cardRows: AntragRow[] = [];
   for (const id of new Set([...cardIds, ...paidYear.keys()])) {
     const card = cardList.find(row => row.id === id), board = card ? boardRows.find(row => row.id === card.boardId) : undefined;
     if (card && (!board || board.inventoryBoardId != null)) continue;
+    const visible = !!card && readableBoards.has(card.boardId);
     const plan = plans.find(row => row.cardId === id);
-    const budgetRows: Row[] = !card ? [] : plan ? plan.allocations
-      : card.budgetMode === "positions" ? positions.filter(row => row.cardId === id).map(row => ({ amount: row.approvedAmount ?? 0, budgetTitle: row.budgetTitle ?? "", accountId: row.accountId }))
-      : [{ amount: card.approvedAmount ?? 0, budgetTitle: card.budgetTitle ?? "", accountId: card.accountId }];
+    const budgetRows: Row[] = !visible ? [] : plan ? plan.allocations
+      : card!.budgetMode === "positions" ? positions.filter(row => row.cardId === id).map(row => ({ amount: row.approvedAmount ?? 0, budgetTitle: row.budgetTitle ?? "", accountId: row.accountId }))
+      : [{ amount: card!.approvedAmount ?? 0, budgetTitle: card!.budgetTitle ?? "", accountId: card!.accountId }];
     const onAccount = budgetRows.filter(row => row.accountId === accountId && row.budgetTitle);
-    const plannedInYear = !!card && onAccount.length > 0 && years.get(id) === year;
+    const plannedInYear = visible && onAccount.length > 0 && years.get(id) === year;
     const booked = paidYear.has(id);
     if (!plannedInYear && !booked) continue;
     const planned = new Map<string, number>();
@@ -102,8 +105,8 @@ export async function accountFinanceProjection(fb: FinanceBoard): Promise<Accoun
     // Amounts show right away; only cashbook selection requires a locked card (lib/cashbook/eligibility.ts).
     const paid = (fb.closedAt ? paidYear : paidAll).get(id) ?? new Map<string, number>();
     // Open applications count at least their plan per title; overpayments and
-    // payments of completed, expired or rejected applications stay as booked.
-    const open = !fb.closedAt && plannedInYear && !!card && !!board && !noForecastStatusIds(board).includes(card.statusId);
+    // payments of completed, expired, rejected or withdrawn applications stay as booked.
+    const open = !fb.closedAt && plannedInYear && visible && !card!.withdrawnAt && !!board && !noForecastStatusIds(board).includes(card!.statusId);
     if (open) {
       for (const [title, value] of planned) { const missing = value - (paid.get(title) ?? 0); if (missing > 0) add(live, title, missing); }
     }
@@ -112,9 +115,8 @@ export async function accountFinanceProjection(fb: FinanceBoard): Promise<Accoun
       // Wie die Live-Ausgaben: Abgeschlossene, verfallene, abgelehnte und zurückgezogene Anträge erhalten nichts mehr;
       // zählt die Einplanung zu einem anderen Haushaltsjahr, steht der offene Betrag dort.
       outstanding: open ? Math.max(0, (planned.get(title) ?? 0) - (paid.get(title) ?? 0)) : 0 }));
-    const visible = !!card && readableBoards.has(card.boardId);
     const sourceEntry = entries.find(entry => entry.data.cardId === id);
-    const number = card?.number ?? sourceEntry?.data.number ?? String(id);
+    const number = visible ? card!.number : sourceEntry?.data.number ?? String(id);
     cardRows.push({
       id, number, title: visible ? card!.title : `Antrag ${number}`, applicant: visible ? card!.applicant : "",
       budgetTitle: titles.join(", "),

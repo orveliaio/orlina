@@ -5,10 +5,12 @@
 
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { AnchoredPopover } from "@/components/AnchoredPopover";
 import { Avatar } from "@/components/Avatar";
 
 type U = {
@@ -61,12 +63,15 @@ export function UserMultiTypeahead({
   const [active, setActive] = useState(0);
   const activeRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
+  const listboxId = useId();
 
   // Beim Klick außerhalb schließen.
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node))
+      const target = e.target as Node;
+      if (rootRef.current && !rootRef.current.contains(target) && !menuRef.current?.contains(target))
         setOpen(false);
     };
     document.addEventListener("mousedown", onDoc);
@@ -114,14 +119,18 @@ export function UserMultiTypeahead({
 
   useEffect(() => setActive(0), [results, selected]);
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    const item = activeRef.current?.parentElement, list = item?.parentElement;
+    if (!item || !list) return;
+    const above = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (above < 0) list.scrollTop += above;
+    else if (above + item.offsetHeight > list.clientHeight) list.scrollTop += above + item.offsetHeight - list.clientHeight;
+  }, [active, open]);
 
   function handleKey(e: ReactKeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) setOpen(true);
-      else setActive((a) => Math.min(a + 1, candidates.length - 1));
+      else setActive((a) => (candidates.length ? Math.min(a + 1, candidates.length - 1) : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
@@ -133,6 +142,8 @@ export function UserMultiTypeahead({
     } else if (e.key === "Escape" && open) {
       // Mit sichtbarer Trefferliste schließt Escape nur sie, nicht den Dialog darum.
       if (candidates.length) e.preventDefault();
+      setOpen(false);
+    } else if (e.key === "Tab" && open) {
       setOpen(false);
     } else if (e.key === "Backspace" && query === "" && selected.length) {
       remove(selected[selected.length - 1].id);
@@ -161,6 +172,11 @@ export function UserMultiTypeahead({
           </span>
         ))}
         <input
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open && candidates.length > 0}
+          aria-controls={open && candidates.length > 0 ? listboxId : undefined}
+          aria-activedescendant={open && candidates[active] ? `${listboxId}-opt-${active}` : undefined}
           aria-label={ariaLabel}
           className="min-w-[8rem] flex-1 border-0 bg-transparent p-0 text-sm outline-none focus:ring-0 disabled:cursor-not-allowed disabled:placeholder:text-transparent"
           placeholder={selected.length ? "Weitere…" : "Tippen zum Suchen…"}
@@ -170,29 +186,47 @@ export function UserMultiTypeahead({
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
+          onBlur={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (!rootRef.current?.contains(next) && !menuRef.current?.contains(next)) setOpen(false);
+          }}
           onKeyDown={handleKey}
         />
       </div>
       {open && candidates.length > 0 && (
-        <ul className="absolute z-10 mt-1.5 max-h-48 w-full overflow-auto rounded-xl border border-subtle bg-surface p-1 shadow-lg">
-          {candidates.map((u, idx) => (
-            <li key={u.id}>
-              <button
-                ref={idx === active ? activeRef : null}
-                type="button"
-                className={
-                  "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm" +
-                  (idx === active ? " bg-brand-50" : " hover:bg-sunken")
-                }
-                onMouseEnter={() => setActive(idx)}
-                onClick={() => add(u)}
-              >
-                <Avatar username={label(u)} src={avatarSrc(u)} size={22} />
-                {label(u)}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <AnchoredPopover anchor={rootRef}>
+          <ul
+            ref={menuRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={ariaLabel}
+            onMouseDown={(e) => e.preventDefault()}
+            className="max-h-48 w-full overflow-auto rounded-xl border border-subtle bg-surface p-1 shadow-lg"
+          >
+            {candidates.map((u, idx) => (
+              <li key={u.id} role="presentation">
+                <button
+                  ref={idx === active ? activeRef : null}
+                  id={`${listboxId}-opt-${idx}`}
+                  type="button"
+                  tabIndex={-1}
+                  role="option"
+                  aria-selected={idx === active}
+                  className={
+                    "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm" +
+                    (idx === active ? " bg-brand-50" : " hover:bg-sunken")
+                  }
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setActive(idx)}
+                  onClick={() => add(u)}
+                >
+                  <Avatar username={label(u)} src={avatarSrc(u)} size={22} />
+                  {label(u)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </AnchoredPopover>
       )}
     </div>
   );

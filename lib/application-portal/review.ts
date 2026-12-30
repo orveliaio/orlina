@@ -11,11 +11,13 @@ import { PDFDocument } from "pdf-lib";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
-  applicationItems, applicationReplacements, applicationVersions, attachments, cardActivity, cards, decisionHashes, sealCertificates,
+  applicationItems, applicationPdfJobs, applicationReplacements, applicationVersions, attachments, cardActivity, cardBudgetPlans, cards, decisionHashes, sealCertificates,
   boards, boardStatuses, type Board, type Card, type User,
 } from "@/lib/db/schema";
+import { cardPlanYear, closedAccountYear } from "@/lib/finance-accounts";
 import { canAccessBoard, canEditBoard, getBoardById } from "@/lib/authz";
 import { absPath, deleteStoredFile, saveAntragBuffer } from "@/lib/attachments";
+import { parseDbId } from "@/lib/ids";
 import { activeRows } from "@/lib/trash-visibility";
 import { documentHasSignatures } from "@/lib/pdf-incremental";
 import { getReceiptBranding } from "@/lib/receipt-branding";
@@ -23,6 +25,7 @@ import { renderDecisionPdf } from "@/lib/application-portal/pdf";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, userActor } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
 import { cardVersions, currentVersion, decisionFingerprint, itemTotals, versionItems, versionPayload } from "@/lib/application-portal/versions";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { itemPlanTitleCodes, itemPlanTitles } from "@/lib/application-portal/item-plan-db";
 
 /** Der Annahmebescheid nennt die eingeplanten Haushaltstitel; die Ablehnung nicht. */
@@ -99,21 +102,44 @@ export async function loadReview(user: User, card: Omit<Card, "token">) {
 }
 
 async function editableCard(user: User, cardId: number, tx: Tx): Promise<{ card: Card; board: Board }> {
+  const denied = "Karte nicht verfügbar oder kein Schreibzugriff auf dieses Antragsboard.";
+  if (parseDbId(cardId) == null) throw new ReviewError(denied);
+  const [peek] = await tx.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
+  if (!peek) throw new ReviewError(denied);
+  const [liveBoard] = await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, peek.boardId))).for("share");
+  if (!liveBoard || !liveBoard.isApplicationBoard || !(await canEditBoard(user, liveBoard))) throw new ReviewError(denied);
+  if (liveBoard.closedAt) throw new ReviewError("Dieses Antragsboard ist abgeschlossen.");
   const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
-  if (!card) throw new ReviewError("Karte nicht gefunden.");
-  const board = await getBoardById(card.boardId);
-  if (!board || !board.isApplicationBoard || !(await canEditBoard(user, board))) throw new ReviewError("Kein Schreibzugriff auf dieses Antragsboard.");
+  if (!card) throw new ReviewError(denied);
+  if (card.boardId !== liveBoard.id) throw new ReviewError("Die Karte wurde inzwischen auf ein anderes Board übertragen. Bitte neu laden.");
   if (card.lockedAt) throw new ReviewError("Diese Karte ist dauerhaft gesperrt.");
-  return { card, board };
+  if (card.withdrawnAt) throw new ReviewError("Der Antrag wurde zurückgezogen.");
+  return { card, board: liveBoard };
+}
+
+/** Verhindert, dass der Trigger `sync_item_plan_amount` Einplanungen in einem abgeschlossenen Konten-Haushaltsjahr verändert. */
+async function assertItemPlanAccountsOpen(tx: Tx, cardId: number, itemIds: number[]): Promise<void> {
+  if (!itemIds.length) return;
+  const [plan] = await tx.select({ allocations: cardBudgetPlans.allocations }).from(cardBudgetPlans).where(eq(cardBudgetPlans.cardId, cardId));
+  if (!plan?.allocations.length) return;
+  const idSet = new Set(itemIds);
+  const accountIds = [...new Set(plan.allocations.filter((row) => row.itemId != null && idSet.has(row.itemId) && row.accountId != null).map((row) => row.accountId!))];
+  if (!accountIds.length) return;
+  const planYear = await cardPlanYear(cardId, tx);
+  if (await closedAccountYear(accountIds, planYear, tx)) {
+    throw new ReviewError(`Die genehmigten Beträge können nicht mehr geändert werden, weil das Haushaltsjahr ${planYear} für mindestens ein eingeplantes Konto bereits abgeschlossen ist.`);
+  }
 }
 
 /** Genehmigten Betrag einer Position der aktuellen Fassung setzen (leer = noch offen). */
 export async function setApprovedAmount(user: User, cardId: number, itemId: number, cents: number | null) {
+  if (parseDbId(cardId) == null || parseDbId(itemId) == null) throw new ReviewError("Die Position gehört nicht zur aktuellen Fassung. Bitte neu laden.");
   if (cents != null && (!Number.isSafeInteger(cents) || cents < 0 || cents > 100_000_000)) throw new ReviewError("Bitte einen Betrag zwischen 0 € und 1.000.000 € eingeben.");
   return db.transaction(async (tx) => {
     await editableCard(user, cardId, tx);
     const version = await currentVersion(cardId, tx);
     if (!version) throw new ReviewError("Für diese Karte gibt es keinen Antrag aus dem Antragsportal.");
+    await assertItemPlanAccountsOpen(tx, cardId, [itemId]);
     const [item] = await tx.update(applicationItems).set({ approvedCents: cents }).where(and(eq(applicationItems.id, itemId), eq(applicationItems.versionId, version.id))).returning();
     if (!item) throw new ReviewError("Die Position gehört nicht zur aktuellen Fassung. Bitte neu laden.");
     await tx.update(cards).set({ updatedAt: new Date() }).where(eq(cards.id, cardId));
@@ -128,10 +154,10 @@ export async function fillApprovedAmounts(user: User, cardId: number, overwrite:
     const version = await currentVersion(cardId, tx);
     if (!version) throw new ReviewError("Für diese Karte gibt es keinen Antrag aus dem Antragsportal.");
     const items = await versionItems(version.id, tx);
+    const toUpdate = items.filter((item) => (item.approvedCents == null || overwrite) && item.approvedCents !== item.requestedCents);
+    await assertItemPlanAccountsOpen(tx, cardId, toUpdate.map((item) => item.id));
     let changed = 0;
-    for (const item of items) {
-      if (item.approvedCents != null && !overwrite) continue;
-      if (item.approvedCents === item.requestedCents) continue;
+    for (const item of toUpdate) {
       await tx.update(applicationItems).set({ approvedCents: item.requestedCents }).where(eq(applicationItems.id, item.id));
       changed++;
     }
@@ -144,10 +170,12 @@ export async function fillApprovedAmounts(user: User, cardId: number, overwrite:
 }
 
 export async function markAmendmentSeen(user: User, cardId: number) {
+  const denied = "Karte nicht verfügbar oder kein Schreibzugriff auf dieses Board.";
+  if (parseDbId(cardId) == null) throw new ReviewError(denied);
   const [card] = await db.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
-  if (!card) throw new ReviewError("Karte nicht gefunden.");
+  if (!card) throw new ReviewError(denied);
   const board = await getBoardById(card.boardId);
-  if (!board || !(await canEditBoard(user, board))) throw new ReviewError("Kein Schreibzugriff auf dieses Board.");
+  if (!board || !(await canEditBoard(user, board))) throw new ReviewError(denied);
   await db.update(cards).set({ amendmentSeenAt: new Date() }).where(eq(cards.id, cardId));
 }
 
@@ -160,14 +188,15 @@ export function decisionFileName(number: string | null, decision: "approved" | "
  * ersetzt; die alte Datei wird endgültig gelöscht (sie lässt sich jederzeit neu erzeugen).
  */
 export async function generateDecision(user: User, cardId: number, decision: "approved" | "rejected", replace: boolean) {
+  const denied = "Karte nicht verfügbar oder kein Schreibzugriff auf dieses Antragsboard.";
   if (decision !== "approved" && decision !== "rejected") throw new ReviewError("Ungültige Entscheidung.");
-  if (!Number.isSafeInteger(cardId) || cardId < 1 || cardId > 2147483647) throw new ReviewError("Karte nicht gefunden.");
+  if (!Number.isSafeInteger(cardId) || cardId < 1 || cardId > 2147483647) throw new ReviewError(denied);
   const [preview] = await db.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
-  if (!preview) throw new ReviewError("Karte nicht gefunden.");
+  if (!preview) throw new ReviewError(denied);
   // Berechtigung vor dem Rendern: sonst könnten Personen ohne Schreibzugriff Chromium
   // auslösen und an den Meldungen den Stand fremder Anträge ablesen.
   const previewBoard = await getBoardById(preview.boardId);
-  if (!previewBoard || !previewBoard.isApplicationBoard || !(await canEditBoard(user, previewBoard))) throw new ReviewError("Kein Schreibzugriff auf dieses Antragsboard.");
+  if (!previewBoard || !previewBoard.isApplicationBoard || !(await canEditBoard(user, previewBoard))) throw new ReviewError(denied);
   if (preview.lockedAt) throw new ReviewError("Diese Karte ist dauerhaft gesperrt.");
   const version = await currentVersion(cardId);
   if (!version) throw new ReviewError("Für diese Karte gibt es keinen Antrag aus dem Antragsportal.");
@@ -226,12 +255,17 @@ async function decisionMismatch(card: Pick<Card, "boardId" | "statusId" | "appli
 }
 
 /** Voraussetzungen der Kartensperre für Portal-Anträge (aktueller, zur Spalte passender Bescheid, fertiges PDF). */
-export async function portalLockGate(card: Pick<Card, "id" | "boardId" | "statusId" | "applicationDecision" | "decisionDataHash" | "applicantNote" | "withdrawnAt">, reader: Reader = db): Promise<LockGate | null> {
+export async function portalLockGate(
+  card: Pick<Card, "id" | "boardId" | "statusId" | "applicationDecision" | "decisionDataHash" | "applicantNote" | "withdrawnAt">,
+  reader: Reader = db,
+  options: { checkSignature?: boolean } = {},
+): Promise<LockGate | null> {
   const version = await currentVersion(card.id, reader);
   if (!version) return null;
   const blocking: string[] = [];
   if (card.withdrawnAt) blocking.push("Der Antrag wurde zurückgezogen und kann nicht mehr gesperrt werden. Bitte in die Spalte „Zurückgezogen“ verschieben.");
-  if (version.pdfState !== "ready") blocking.push("Das Antrags-PDF wird noch erzeugt. Bitte kurz warten.");
+  const [pendingPdfJob] = await reader.select({ versionId: applicationPdfJobs.versionId }).from(applicationPdfJobs).where(eq(applicationPdfJobs.cardId, card.id)).limit(1);
+  if (version.pdfState !== "ready" || pendingPdfJob) blocking.push("Das Antrags-PDF wird noch erzeugt. Bitte kurz warten.");
   const decision = await decisionAttachment(card.id, reader);
   if (!decision) blocking.push("Bitte zuerst den Antragsbescheid erzeugen (Antrag annehmen oder ablehnen).");
   // Ohne festgehaltene Entscheidung stammt die Datei nicht aus „Antrag annehmen/ablehnen".
@@ -240,14 +274,20 @@ export async function portalLockGate(card: Pick<Card, "id" | "boardId" | "status
     const mismatch = await decisionMismatch(card, reader);
     if (mismatch) blocking.push(mismatch);
   }
-  return { blocking, unsigned: !!decision && !(await pdfSigned(decision.path)) };
+  const unsigned = options.checkSignature === false ? false : !!decision && !(await pdfSigned(decision.path));
+  return { blocking, unsigned };
 }
 
 /** Bei der Sperre: endgültige Prüfsumme des Bescheids festhalten (Prüffunktion). */
 export async function recordFinalDecisionHash(tx: Tx, cardId: number) {
   const decision = await decisionAttachment(cardId, tx);
   if (!decision) return;
-  const bytes = await readFile(absPath(decision.path));
+  let bytes: Buffer;
+  try { bytes = await readFile(absPath(decision.path)); }
+  catch { throw new ReviewError("Der gespeicherte Antragsbescheid fehlt oder ist nicht lesbar. Bitte den Bescheid neu erzeugen."); }
+  if (!(await verifyStoredApplicationPdf(decision.id, bytes))) {
+    throw new ReviewError("Der gespeicherte Antragsbescheid ist beschädigt oder wurde verändert. Bitte den Bescheid neu erzeugen.");
+  }
   await recordDecisionHash(cardId, decision.id, bytes, tx);
 }
 

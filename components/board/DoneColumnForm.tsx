@@ -33,7 +33,7 @@ export function DoneColumnForm({
     config.doneStatusId ? String(config.doneStatusId) : "",
   );
   const [time, setTime] = useServerValue(config.doneSweepTime ?? "03:00");
-  const dirty = enabled !== (config.doneStatusId != null) || statusId !== String(config.doneStatusId ?? "") || time !== (config.doneSweepTime ?? "03:00");
+  const dirty = enabled !== (config.doneStatusId != null) || (enabled && (statusId !== String(config.doneStatusId ?? "") || time !== (config.doneSweepTime ?? "03:00")));
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<State>({});
 

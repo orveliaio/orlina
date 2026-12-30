@@ -19,7 +19,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { callAction } from "@/components/callAction";
-import { unordered, useServerValue } from "@/components/useServerValue";
+import { singleLine, useServerValue } from "@/components/useServerValue";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import {
   setArchiveConfigAction,
@@ -56,11 +56,12 @@ export function ArchiveSettings({
   // Imperativer Action-Aufruf (kein <form action>), damit React 19 das Formular
   // nach dem Speichern nicht zurücksetzt — sonst entkoppeln sich die
   // kontrollierten Ordnernamen-Haken kurz (Flackern). Muster wie BoardNumberingForm.
+  const normSep = (value: string) => JSON.stringify(value === "" || value === " " ? " " : value);
   const [archiveEnabled, setArchiveEnabled] = useServerValue(config.enabled);
-  const [ncUrl, setNcUrl] = useServerValue(config.ncUrl ?? "");
-  const [ncUsername, setNcUsername] = useServerValue(config.ncUsername ?? "");
+  const [ncUrl, setNcUrl] = useServerValue(config.ncUrl ?? "", singleLine);
+  const [ncUsername, setNcUsername] = useServerValue(config.ncUsername ?? "", singleLine);
   const [ncPassword, setNcPassword] = useState("");
-  const [targetFolder, setTargetFolder] = useServerValue(config.targetFolder ?? "");
+  const [targetFolder, setTargetFolder] = useServerValue(config.targetFolder ?? "", singleLine);
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<State>({});
 
@@ -71,16 +72,28 @@ export function ArchiveSettings({
   );
 
   // Reihenfolge ALLER Felder: gewählte (in gespeicherter Reihenfolge) zuerst,
-  // danach die übrigen. Auswahl separat als Set.
+  // danach die übrigen. Auswahl separat als Set; Synchronisierung erfolgt über die effektive aktive Reihenfolge.
   const initialEnabled = config.folderFields.filter((k) => ALL_KEYS.includes(k));
-  const [order, setOrder] = useServerValue<string[]>([
+  const initialEffective = initialEnabled.length ? initialEnabled : ["title"];
+  const initialFieldsKey = initialEffective.join(",");
+  const [order, setOrder] = useState<string[]>(() => [
     ...initialEnabled,
     ...ALL_KEYS.filter((k) => !initialEnabled.includes(k)),
   ]);
-  const [enabled, setEnabled] = useServerValue<Set<string>>(new Set(initialEnabled), unordered);
-  // Leeres Feld = Leerzeichen → gespeichertes " " als leeres Feld anzeigen.
+  const [enabled, setEnabled] = useState<Set<string>>(() => new Set(initialEnabled));
+  const [seenFieldsKey, setSeenFieldsKey] = useState(initialFieldsKey);
+  const currentActiveKey = (order.filter((k) => enabled.has(k)).join(",")) || "title";
+  if (initialFieldsKey !== seenFieldsKey) {
+    setSeenFieldsKey(initialFieldsKey);
+    if (currentActiveKey === seenFieldsKey || currentActiveKey === initialFieldsKey) {
+      setOrder([...initialEnabled, ...ALL_KEYS.filter((k) => !initialEnabled.includes(k))]);
+      setEnabled(new Set(initialEnabled));
+    }
+  }
+  // Leeres Feld = Leerzeichen → gespeichertes " " als leeres Feld anzeigen und semantisch gleich behandeln.
   const [sep, setSep] = useServerValue(
     config.folderSeparator === " " ? "" : config.folderSeparator,
+    normSep,
   );
 
   const sensors = useSortSensors();
@@ -96,15 +109,23 @@ export function ArchiveSettings({
 
   const enabledOrdered = order.filter((k) => enabled.has(k));
   const folderFieldsValue = enabledOrdered.join(",");
-  const values = JSON.stringify([archiveEnabled, ncUrl, ncUsername, ncPassword, targetFolder, folderFieldsValue, sep]);
-  const stored = JSON.stringify([config.enabled, config.ncUrl ?? "", config.ncUsername ?? "", "", config.targetFolder ?? "", initialEnabled.join(","), config.folderSeparator === " " ? "" : config.folderSeparator]);
-  const [saved, setSaved] = useState(stored);
+  const effectiveFolderFields = folderFieldsValue || "title";
   const effSep = sep === "" ? " " : sep;
+  const storedSep = config.folderSeparator === "" ? " " : config.folderSeparator;
+  const values = JSON.stringify([archiveEnabled, singleLine(ncUrl), singleLine(ncUsername), ncPassword, singleLine(targetFolder), effectiveFolderFields, effSep]);
+  const stored = JSON.stringify([config.enabled, singleLine(config.ncUrl ?? ""), singleLine(config.ncUsername ?? ""), "", singleLine(config.targetFolder ?? ""), initialFieldsKey, storedSep]);
+  const [saved, setSaved] = useState(stored);
+  const [seenStored, setSeenStored] = useState(stored);
+  if (stored !== seenStored) {
+    setSeenStored(stored);
+    setSaved(stored);
+  }
   const preview =
     enabledOrdered.map((k) => FIELD_EXAMPLE.get(k)).join(effSep) ||
     "(leer → Titel)";
 
   function save() {
+    const submittedKey = JSON.stringify([archiveEnabled, singleLine(ncUrl), singleLine(ncUsername), "", singleLine(targetFolder), effectiveFolderFields, effSep]);
     const fd = new FormData();
     if (archiveEnabled) fd.set("enabled", "on");
     fd.set("ncUrl", ncUrl);
@@ -120,7 +141,13 @@ export function ArchiveSettings({
       if (res.error) return;
       // Das Passwort ist jetzt hinterlegt. Bliebe es im Feld, überschriebe das nächste Speichern ein neueres.
       setNcPassword("");
-      setSaved(JSON.stringify([archiveEnabled, ncUrl, ncUsername, "", targetFolder, folderFieldsValue, sep]));
+      setSaved((current) => (current === saved ? submittedKey : current));
+      // Wenn alle Felder abgewählt waren, fällt der Server auf „title“ zurück → UI unmittelbar angleichen.
+      if (!enabledOrdered.length) {
+        setEnabled(new Set(["title"]));
+        setOrder(["title", ...ALL_KEYS.filter((k) => k !== "title")]);
+      }
+      if (sep === " ") setSep("");
     });
   }
 
@@ -299,20 +326,22 @@ function SortableField({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-live-refresh-block={isDragging}
       className={`flex items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5 text-sm ${
         isDragging ? "opacity-60 shadow" : ""
       }`}
     >
-      <span
+      <button
+        type="button"
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        className="cursor-grab touch-none select-none text-muted active:cursor-grabbing"
+        className="cursor-grab touch-none select-none rounded text-muted active:cursor-grabbing focus-visible:shadow-focus focus-visible:outline-none"
         title="Ziehen zum Sortieren"
-        aria-label="Sortieren"
+        aria-label={`${label} sortieren`}
       >
         <Icon icon={GripVertical} />
-      </span>
+      </button>
       <input
         type="checkbox"
         checked={checked}

@@ -37,11 +37,11 @@ export function SelectSaveForm({
   return (
     <div>
       <form ref={formRef} action={formAction} className="flex flex-wrap items-end gap-2">
-        <div>
+        <div className="w-full min-w-0 sm:w-auto">
           <label className="label">{label}</label>
           <Select ariaLabel={label}
             name={name}
-            className="w-64"
+            className="w-full sm:w-64"
             value={value}
             onChange={setValue}
             options={options}
@@ -50,11 +50,11 @@ export function SelectSaveForm({
         <button type="submit" disabled={pending} className={submitClassName}>
           {submitLabel}
         </button>
+        {state.error && <p role="alert" className="w-full text-sm text-red-600">{state.error}</p>}
+        {state.success && (
+          <p role="status" className="w-full text-sm text-green-600">{state.success}</p>
+        )}
       </form>
-      {state.error && <p role="alert" className="mt-2 text-sm text-red-600">{state.error}</p>}
-      {state.success && (
-        <p className="mt-2 text-sm text-green-600">{state.success}</p>
-      )}
     </div>
   );
 }

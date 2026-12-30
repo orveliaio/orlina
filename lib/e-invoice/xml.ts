@@ -32,7 +32,8 @@ export function decodeXml(bytes: Uint8Array): string {
   else if (bytes[0] === 0 && bytes[1] === 0x3c) encoding = "utf-16be";
   else {
     const declared = /^\s*<\?xml[^>]*?encoding\s*=\s*["']([^"']+)["']/i.exec(Buffer.from(bytes.subarray(0, 300)).toString("latin1"))?.[1];
-    encoding = ENCODINGS[(declared ?? "utf-8").trim().toLowerCase()];
+    const encKey = (declared ?? "utf-8").trim().toLowerCase();
+    encoding = Object.hasOwn(ENCODINGS, encKey) ? ENCODINGS[encKey] : undefined;
     if (!encoding) throw new EInvoiceError("Der Zeichensatz der XML-Datei wird nicht unterstützt.");
   }
   try {
@@ -42,11 +43,13 @@ export function decodeXml(bytes: Uint8Array): string {
   }
 }
 
+const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
 /** Nur die fünf XML-Standardentitäten und Zeichenreferenzen; genau ein Durchlauf. */
 function decodeEntities(value: string): string {
   if (!value.includes("&")) return value;
   return value.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));/gi, (match, hex, dec, name) => {
-    if (name) return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[name] ?? match;
+    if (name) return Object.hasOwn(XML_ENTITIES, name) ? XML_ENTITIES[name] : match;
     const code = parseInt(hex ?? dec, hex ? 16 : 10);
     return code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : "";
   });

@@ -30,7 +30,7 @@ test("complete Excel sorting retains section totals and keeps children with thei
 test("Excel uses a fresh SHA-512 sheet verifier, readable ZIP, filter permissions and typed dates",async()=>{
  const first=unzip(await tablesToXlsx([table],{protect:true})),second=unzip(await tablesToXlsx([table],{protect:true}));
  const sheet=first.get("xl/worksheets/sheet1.xml")!;
- assert.match(sheet,/<sheetProtection[^>]*sheet="1"/);assert.match(sheet,/algorithmName="SHA-512"/);assert.match(sheet,/spinCount="100000"/);assert.match(sheet,/sort="0" autoFilter="0"/);assert.match(sheet,/<autoFilter ref="A1:D4"/);assert.match(sheet,/state="frozen"/);
+ assert.match(sheet,/<sheetProtection[^>]*sheet="1"/);assert.match(sheet,/algorithmName="SHA-512"/);assert.match(sheet,/spinCount="1000"/);assert.match(sheet,/sort="0" autoFilter="0"/);assert.match(sheet,/<autoFilter ref="A1:D4"/);assert.match(sheet,/state="frozen"/);
  assert.notEqual(sheet.match(/hashValue="([^"]+)"/)![1],second.get("xl/worksheets/sheet1.xml")!.match(/hashValue="([^"]+)"/)![1]);
  assert.match(first.get("xl/workbook.xml")!,/lockStructure="1"/);assert.ok(!first.has("EncryptionInfo"));assert.match(sheet,/<c r="C2" s="2"><v>125.5<\/v>/);assert.match(sheet,/<c r="D2" s="10"><v>[\d.]+<\/v>/);assert.ok(!sheet.includes("2026-11-13T"));
  const malicious=unzip(await tablesToXlsx([{...table,rows:[["=1+1","A&B\u0000",0,null]]}],{protect:true})).get("xl/worksheets/sheet1.xml")!;assert.match(malicious,/t="inlineStr"[^>]*><is><t[^>]*>=1\+1/);assert.match(malicious,/A&amp;B/);assert.ok(!malicious.includes('\u0000'));

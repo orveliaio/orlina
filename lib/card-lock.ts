@@ -10,6 +10,7 @@ import { canEditBoard } from "@/lib/authz";
 import { archiveAfterCommit } from "@/lib/archive";
 import { absPath } from "@/lib/attachments";
 import { portalLockGate, recordDecisionHash } from "@/lib/application-portal/review";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 
 export class LockGateError extends Error {
     constructor(message: string, readonly unsigned = false) { super(message); }
@@ -32,9 +33,19 @@ export async function lockApplicationCard(user: User, cardId: number, expectedSt
     const gate = !preview.lockedAt ? await portalLockGate(preview) : null;
     if (gate?.blocking.length) throw new LockGateError(gate.blocking.join(" "));
     if (gate?.unsigned && !options.acknowledgeUnsigned) throw new LockGateError("Der Antragsbescheid ist noch nicht signiert. Bitte signieren oder das Sperren ohne Signatur ausdrücklich bestätigen.", true);
-    // Prüfsumme des Bescheids vor der Transaktion lesen (keine Datei-IO unter Sperren).
+    // Prüfsumme des Bescheids vor der Transaktion lesen und verifizieren (keine Datei-IO unter Sperren).
     const [decision] = gate ? await db.select().from(attachments).where(and(eq(attachments.cardId, cardId), eq(attachments.kind, "decision"))) : [];
-    const decisionBytes = decision ? await readFile(absPath(decision.path)) : null;
+    let decisionBytes: Buffer | null = null;
+    if (decision) {
+        try {
+            decisionBytes = await readFile(absPath(decision.path));
+        } catch {
+            throw new LockGateError("Der gespeicherte Antragsbescheid fehlt oder ist nicht lesbar. Bitte den Bescheid neu erzeugen.");
+        }
+        if (!(await verifyStoredApplicationPdf(decision.id, decisionBytes))) {
+            throw new LockGateError("Der gespeicherte Antragsbescheid ist beschädigt oder wurde verändert. Bitte den Bescheid neu erzeugen.");
+        }
+    }
     await db.transaction(async (tx) => {
         const [identity] = await tx.select({ boardId: cards.boardId }).from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
         if (!identity)
@@ -51,13 +62,13 @@ export async function lockApplicationCard(user: User, cardId: number, expectedSt
         if (!status || card.statusId !== expectedStatusId)
             throw new Error("Die Spalte wurde geändert. Bitte neu laden.");
         if (gate) {
-            const fresh = await portalLockGate(card, tx);
+            const fresh = await portalLockGate(card, tx, { checkSignature: false });
             if (fresh?.blocking.length) throw new LockGateError(fresh.blocking.join(" "));
             const [current] = await tx.select().from(attachments).where(and(eq(attachments.cardId, cardId), eq(attachments.kind, "decision"))).for("update");
             if (!current || !decision || current.id !== decision.id || current.path !== decision.path) throw new LockGateError("Der Antragsbescheid wurde gerade geändert. Bitte neu laden.");
             if (decisionBytes) await recordDecisionHash(cardId, current.id, decisionBytes, tx);
         }
-        await tx.update(cards).set({ lockedAt: new Date(), lockedBy: user.id, updatedAt: new Date() }).where(eq(cards.id, card.id));
+        await tx.update(cards).set({ lockedAt: new Date(), lockedBy: user.id, archivedAt: null, doneSince: null, updatedAt: new Date() }).where(eq(cards.id, card.id));
         await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "locked", detail: gate?.unsigned ? "Karte dauerhaft gesperrt und öffentlicher Status bestätigt (Bescheid ohne Signatur bestätigt)" : "Karte dauerhaft gesperrt und öffentlicher Status bestätigt" });
     });
     // The database trigger queues the archive in the lock transaction.

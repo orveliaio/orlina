@@ -18,6 +18,8 @@ import { organizationName } from "@/lib/attachment-organization";
 import type { State } from "./actions";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, userActor } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
+import { CardFrozenError, requireMutableCard } from "@/lib/card-freeze";
+import { isPortalApplicationPdf } from "@/lib/application-portal/review";
 
 function validId(id: unknown): id is number {
   return Number.isSafeInteger(id) && Number(id) > 0 && Number(id) <= 2_147_483_647;
@@ -37,19 +39,24 @@ export async function createAttachmentFolderAction(cardId: number, _prev: State,
   const { user, card } = await access(cardId);
   const name = organizationName(data.get("name"));
   if (!name) return { error: "Bitte einen gültigen Ordnernamen eingeben (max. 120 Zeichen, keine Pfad- oder Sonderzeichen)." };
-  const result = await db.transaction(async (tx): Promise<State> => {
-    const [current] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, card.id))).for("update");
-    if (!current) return { error: "Das Ticket wurde gelöscht." };
-    const folders = await tx.select().from(attachmentFolders).where(trashAnd(activeRows.attachmentFolders, eq(attachmentFolders.cardId, card.id)));
-    if (folders.some((f) => f.name.toLocaleLowerCase("de-DE") === name.toLocaleLowerCase("de-DE"))) {
-      return { error: "Ein Ordner mit diesem Namen existiert bereits." };
-    }
-    const [folder] = await tx.insert(attachmentFolders).values({ cardId: card.id, name }).returning({ id: attachmentFolders.id });
-    await tx.update(cards).set({ updatedAt: new Date() }).where(eq(cards.id, card.id));
-    await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "attachment_folder_created", detail: `Ordner erstellt: ${name}` });
-    await logFileEvent(tx, { action: "folder_create", actor: userActor(user.id), cardId: card.id, boardId: current.boardId, fileTable: "attachments", folderId: folder.id, folderName: name });
-    return { success: "Ordner erstellt." };
-  });
+  let result: State;
+  try {
+    result = await db.transaction(async (tx): Promise<State> => {
+      const current = await requireMutableCard(tx, card.id);
+      const folders = await tx.select().from(attachmentFolders).where(trashAnd(activeRows.attachmentFolders, eq(attachmentFolders.cardId, card.id)));
+      if (folders.some((f) => f.name.toLocaleLowerCase("de-DE") === name.toLocaleLowerCase("de-DE"))) {
+        return { error: "Ein Ordner mit diesem Namen existiert bereits." };
+      }
+      const [folder] = await tx.insert(attachmentFolders).values({ cardId: card.id, name }).returning({ id: attachmentFolders.id });
+      await tx.update(cards).set({ updatedAt: new Date() }).where(eq(cards.id, card.id));
+      await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "attachment_folder_created", detail: `Ordner erstellt: ${name}` });
+      await logFileEvent(tx, { action: "folder_create", actor: userActor(user.id), cardId: card.id, boardId: current.boardId, fileTable: "attachments", folderId: folder.id, folderName: name });
+      return { success: "Ordner erstellt." };
+    });
+  } catch (error) {
+    if (error instanceof CardFrozenError) return { error: error.message };
+    return { error: "Ordner konnte nicht erstellt werden." };
+  }
   revalidatePath(`/intern/card/${card.id}`);
   return result;
 }
@@ -66,11 +73,13 @@ export async function organizeAttachmentAction(cardId: number, attachmentId: num
   // Prüfsumme außerhalb der Kartensperre (Protokoll, nur bei Altbestand von der Platte).
   const [preFile] = await db.select({ path: attachments.path }).from(attachments).where(and(eq(attachments.id, attachmentId), eq(attachments.cardId, card.id)));
   const hashes = await prehashStoredFiles(preFile ? [{ fileTable: "attachments", fileId: attachmentId, path: preFile.path }] : []);
-  const result = await db.transaction(async (tx): Promise<State> => {
-    const [currentCard] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, card.id))).for("update");
-    if (!currentCard) return { error: "Das Ticket wurde gelöscht." };
-    const [att] = await tx.select().from(attachments).where(trashAnd(activeRows.attachments, and(eq(attachments.id, attachmentId), eq(attachments.cardId, card.id)))).for("update");
-    if (!att || !isCardAttachmentVisible(att, visible)) return { error: "Diese Datei ist nicht verfügbar." };
+  let result: State;
+  try {
+    result = await db.transaction(async (tx): Promise<State> => {
+      const currentCard = await requireMutableCard(tx, card.id);
+      const [att] = await tx.select().from(attachments).where(trashAnd(activeRows.attachments, and(eq(attachments.id, attachmentId), eq(attachments.cardId, card.id)))).for("update");
+      if (!att || !isCardAttachmentVisible(att, visible)) return { error: "Diese Datei ist nicht verfügbar." };
+      if (await isPortalApplicationPdf(att.id, tx)) return { error: "Das eingereichte Antrags-PDF ist gesiegelt und kann nicht verändert werden." };
     // Moving a legacy upload must not require renaming its existing filename.
     const name = rawName === att.filename ? att.filename : requestedName;
     if (!name) return { error: "Bitte einen gültigen Dateinamen eingeben (max. 120 Zeichen, keine Pfad- oder Sonderzeichen)." };
@@ -92,8 +101,12 @@ export async function organizeAttachmentAction(cardId: number, attachmentId: num
     await logFileEvent(tx, { ...cardFileFields({ ...att, filename: name, folderId }), action: renamed && moved ? "rename_move" : renamed ? "rename" : "move", actor: userActor(user.id), boardId: currentCard.boardId,
       folderName: folder?.name ?? null, sha256: await knownFileSha(tx, "attachments", att.id, att.path, hashes),
       details: { ...(renamed ? { filenameBefore: att.filename, filenameAfter: name } : {}), ...(moved ? { folderBefore: att.folderId == null ? null : { id: att.folderId, name: previousFolder?.name ?? null }, folderAfter: folderId == null ? null : { id: folderId, name: folder?.name ?? null } } : {}) } });
-    return { success: "Datei gespeichert." };
-  });
+      return { success: "Datei gespeichert." };
+    });
+  } catch (error) {
+    if (error instanceof CardFrozenError) return { error: error.message };
+    return { error: "Datei konnte nicht gespeichert werden." };
+  }
   revalidatePath(`/intern/card/${card.id}`);
   return result;
 }

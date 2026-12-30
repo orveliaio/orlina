@@ -55,6 +55,39 @@ export type RenderOptions = {
 const IDLE_MS = Number(process.env.PDF_CHROMIUM_IDLE_MS) || (process.env.NODE_TEST_CONTEXT ? 300 : 60_000);
 const MAX_PARALLEL = 2;
 const RENDER_TIMEOUT_MS = 60_000;
+const CLOSE_TIMEOUT_MS = 3_000;
+
+/** Begrenzt auch Operationen ohne eigenes Playwright-Timeout (insbesondere `page.pdf`). */
+async function withDeadline<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+  // Verhindert UnhandledPromiseRejection, falls `work` nach Ablauf des Timeouts beim Schließen rejectet.
+  void work.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} hat das Zeitlimit überschritten.`)), ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function closeContextSafely(
+  browserPromise: Promise<Browser>,
+  browser: Browser,
+  context: Awaited<ReturnType<Browser["newContext"]>>,
+  timedOut: boolean,
+) {
+  const closed = await withDeadline(context.close().then(() => true, () => false), CLOSE_TIMEOUT_MS, "Context-Close").catch(() => false);
+  if (!closed || timedOut) {
+    // Ein hängendes Page.printToPDF blockiert ggf. den Browserprozess: nur genau diese Instanz zurücksetzen.
+    if (shared.browser === browserPromise) shared.browser = null;
+    void browser.close().catch(() => undefined);
+  }
+}
 
 const shared = processState("pdf-chromium", () => ({
   browser: null as Promise<Browser> | null,
@@ -213,64 +246,72 @@ export async function renderPdfWithBoxes(
 ): Promise<{ pdf: Uint8Array; boxes: Record<string, MeasuredPdfBox | null> }> {
   await acquire();
   try {
-    const browser = await getBrowser();
+    const browserPromise = getBrowser();
+    const browser = await browserPromise;
     const context = await browser.newContext({ offline: true, locale: "de-DE", timezoneId: "Europe/Berlin" });
+    let timedOut = false;
     try {
-      const page = await context.newPage();
-      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
-      await page.route("**/*", (route) => (route.request().url().startsWith("data:") ? route.continue() : route.abort()));
-      const margin = options.margin ?? { top: 20, right: 18, bottom: 20, left: 18 };
-      const [shortSide, longSide] = (options.format ?? "A4") === "A3" ? [297, 420] : [210, 297];
-      const [width, height] = options.landscape ? [longSide, shortSide] : [shortSide, longSide];
-      await page.setContent(html, { waitUntil: "load" });
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const renderWork = (async () => {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.route("**/*", (route) => (route.request().url().startsWith("data:") ? route.continue() : route.abort()));
+        const margin = options.margin ?? { top: 20, right: 18, bottom: 20, left: 18 };
+        const [shortSide, longSide] = (options.format ?? "A4") === "A3" ? [297, 420] : [210, 297];
+        const [width, height] = options.landscape ? [longSide, shortSide] : [shortSide, longSide];
+        await page.setContent(html, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-      const headerFooter = !!(options.headerTemplate || options.footerTemplate);
-      const pdfOptions = {
-        width: `${width}mm`,
-        height: `${height}mm`,
-        printBackground: true,
-        preferCSSPageSize: options.preferCSSPageSize ?? false,
-        displayHeaderFooter: headerFooter,
-        headerTemplate: options.headerTemplate ?? "<span></span>",
-        footerTemplate: options.footerTemplate ?? "<span></span>",
-        margin: { top: `${margin.top}mm`, right: `${margin.right}mm`, bottom: `${margin.bottom}mm`, left: `${margin.left}mm` },
-        outline: false,
-      };
+        const headerFooter = !!(options.headerTemplate || options.footerTemplate);
+        const pdfOptions = {
+          width: `${width}mm`,
+          height: `${height}mm`,
+          printBackground: true,
+          preferCSSPageSize: options.preferCSSPageSize ?? false,
+          displayHeaderFooter: headerFooter,
+          headerTemplate: options.headerTemplate ?? "<span></span>",
+          footerTemplate: options.footerTemplate ?? "<span></span>",
+          margin: { top: `${margin.top}mm`, right: `${margin.right}mm`, bottom: `${margin.bottom}mm`, left: `${margin.left}mm` },
+          outline: false,
+        };
 
-      // 1. Sauberes, unverändertes Ziel-PDF (tagged, ohne Mess-Marker).
-      const bytes = await page.pdf({ ...pdfOptions, tagged: true });
-      const pt = (mm: number) => Math.round((mm * 72 / 25.4) * 100) / 100;
-      const exactSize: [number, number] | undefined = options.preferCSSPageSize ? undefined : [pt(width), pt(height)];
-      const pdf = await withMetadata(new Uint8Array(bytes), options.metadata, exactSize);
+        // 1. Sauberes, unverändertes Ziel-PDF (tagged, ohne Mess-Marker).
+        const bytes = await page.pdf({ ...pdfOptions, tagged: true });
+        const pt = (mm: number) => Math.round((mm * 72 / 25.4) * 100) / 100;
+        const exactSize: [number, number] | undefined = options.preferCSSPageSize ? undefined : [pt(width), pt(height)];
+        const pdf = await withMetadata(new Uint8Array(bytes), options.metadata, exactSize);
 
-      if (!selectors.length) return { pdf, boxes: {} };
+        if (!selectors.length) return { pdf, boxes: {} };
 
-      // 2. Layout-neutrale Link-Marker (position: absolute; inset: 0) injizieren
-      // und die tatsächlich paginierten PDF-Rechtecke direkt aus Chromium lesen.
-      await page.evaluate(
-        ({ list, prefix }: { list: readonly string[]; prefix: string }) => {
-          list.forEach((selector, index) => {
-            const el = document.querySelector<HTMLElement>(selector);
-            if (!el) return;
-            if (getComputedStyle(el).position === "static") el.style.position = "relative";
-            const anchor = document.createElement("a");
-            anchor.href = `${prefix}${index}`;
-            anchor.textContent = "\u00A0";
-            anchor.style.cssText =
-              "position:absolute;inset:0;display:block;width:100%;height:100%;margin:0;padding:0;border:0;box-sizing:border-box;text-decoration:none;color:transparent;font-size:1px;line-height:1;overflow:hidden;";
-            el.appendChild(anchor);
-          });
-        },
-        { list: selectors, prefix: MEASURE_URI_PREFIX },
-      );
+        // 2. Layout-neutrale Link-Marker (position: absolute; inset: 0) injizieren
+        // und die tatsächlich paginierten PDF-Rechtecke direkt aus Chromium lesen.
+        await page.evaluate(
+          ({ list, prefix }: { list: readonly string[]; prefix: string }) => {
+            list.forEach((selector, index) => {
+              const el = document.querySelector<HTMLElement>(selector);
+              if (!el) return;
+              if (getComputedStyle(el).position === "static") el.style.position = "relative";
+              const anchor = document.createElement("a");
+              anchor.href = `${prefix}${index}`;
+              anchor.textContent = "\u00A0";
+              anchor.style.cssText =
+                "position:absolute;inset:0;display:block;width:100%;height:100%;margin:0;padding:0;border:0;box-sizing:border-box;text-decoration:none;color:transparent;font-size:1px;line-height:1;overflow:hidden;";
+              el.appendChild(anchor);
+            });
+          },
+          { list: selectors, prefix: MEASURE_URI_PREFIX },
+        );
 
-      const measureBytes = await page.pdf({ ...pdfOptions, tagged: false });
-      const measureDoc = await PDFDocument.load(measureBytes, { updateMetadata: false });
-      const boxes = extractMeasuredBoxes(measureDoc, selectors, exactSize);
-      return { pdf, boxes };
+        const measureBytes = await page.pdf({ ...pdfOptions, tagged: false });
+        const measureDoc = await PDFDocument.load(measureBytes, { updateMetadata: false });
+        const boxes = extractMeasuredBoxes(measureDoc, selectors, exactSize);
+        return { pdf, boxes };
+      })();
+      return await withDeadline(renderWork, RENDER_TIMEOUT_MS, "PDF-Rendering").catch((error) => {
+        if (error instanceof Error && error.message.includes("Zeitlimit")) timedOut = true;
+        throw error;
+      });
     } finally {
-      await context.close().catch(() => undefined);
+      await closeContextSafely(browserPromise, browser, context, timedOut);
     }
   } finally {
     release();
@@ -281,35 +322,43 @@ export async function renderPdfWithBoxes(
 export async function renderPdf(html: string, options: RenderOptions = {}): Promise<Uint8Array> {
   await acquire();
   try {
-    const browser = await getBrowser();
+    const browserPromise = getBrowser();
+    const browser = await browserPromise;
     const context = await browser.newContext({ offline: true, locale: "de-DE", timezoneId: "Europe/Berlin" });
+    let timedOut = false;
     try {
-      const page = await context.newPage();
-      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
-      await page.route("**/*", (route) => (route.request().url().startsWith("data:") ? route.continue() : route.abort()));
-      await page.setContent(html, { waitUntil: "load" });
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      const margin = options.margin ?? { top: 20, right: 18, bottom: 20, left: 18 };
-      const headerFooter = !!(options.headerTemplate || options.footerTemplate);
-      // Exakte ISO-Maße statt Chromiums gerundeter Formatgrößen.
-      const [shortSide, longSide] = (options.format ?? "A4") === "A3" ? [297, 420] : [210, 297];
-      const [width, height] = options.landscape ? [longSide, shortSide] : [shortSide, longSide];
-      const bytes = await page.pdf({
-        width: `${width}mm`,
-        height: `${height}mm`,
-        printBackground: true,
-        preferCSSPageSize: options.preferCSSPageSize ?? false,
-        displayHeaderFooter: headerFooter,
-        headerTemplate: options.headerTemplate ?? "<span></span>",
-        footerTemplate: options.footerTemplate ?? "<span></span>",
-        margin: { top: `${margin.top}mm`, right: `${margin.right}mm`, bottom: `${margin.bottom}mm`, left: `${margin.left}mm` },
-        tagged: true,
-        outline: false,
+      const renderWork = (async () => {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.route("**/*", (route) => (route.request().url().startsWith("data:") ? route.continue() : route.abort()));
+        await page.setContent(html, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const margin = options.margin ?? { top: 20, right: 18, bottom: 20, left: 18 };
+        const headerFooter = !!(options.headerTemplate || options.footerTemplate);
+        // Exakte ISO-Maße statt Chromiums gerundeter Formatgrößen.
+        const [shortSide, longSide] = (options.format ?? "A4") === "A3" ? [297, 420] : [210, 297];
+        const [width, height] = options.landscape ? [longSide, shortSide] : [shortSide, longSide];
+        const bytes = await page.pdf({
+          width: `${width}mm`,
+          height: `${height}mm`,
+          printBackground: true,
+          preferCSSPageSize: options.preferCSSPageSize ?? false,
+          displayHeaderFooter: headerFooter,
+          headerTemplate: options.headerTemplate ?? "<span></span>",
+          footerTemplate: options.footerTemplate ?? "<span></span>",
+          margin: { top: `${margin.top}mm`, right: `${margin.right}mm`, bottom: `${margin.bottom}mm`, left: `${margin.left}mm` },
+          tagged: true,
+          outline: false,
+        });
+        const pt = (mm: number) => Math.round((mm * 72 / 25.4) * 100) / 100;
+        return await withMetadata(new Uint8Array(bytes), options.metadata, options.preferCSSPageSize ? undefined : [pt(width), pt(height)]);
+      })();
+      return await withDeadline(renderWork, RENDER_TIMEOUT_MS, "PDF-Rendering").catch((error) => {
+        if (error instanceof Error && error.message.includes("Zeitlimit")) timedOut = true;
+        throw error;
       });
-      const pt = (mm: number) => Math.round((mm * 72 / 25.4) * 100) / 100;
-      return await withMetadata(new Uint8Array(bytes), options.metadata, options.preferCSSPageSize ? undefined : [pt(width), pt(height)]);
     } finally {
-      await context.close().catch(() => undefined);
+      await closeContextSafely(browserPromise, browser, context, timedOut);
     }
   } finally {
     release();

@@ -4,10 +4,12 @@ import { asResourceViewer } from "@/lib/system-user";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { db, withConnection } from "@/lib/db";
+import { db } from "@/lib/db";
+import { processState } from "@/lib/process-state";
 import { attachments, boards, cards, cardMeetingLinks, cashbooks, cashbookEntries, cashbookSupplements, cashbookDocumentJobs, cashbookActivity, cashbookSupplementArchives, meetingAreas, meetings, meetingResultProtocols, users, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
 import { absPath } from "@/lib/attachments";
+import { sanitizeFileSegment } from "@/lib/attachment-organization";
 import { canAccessBoard } from "@/lib/authz";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
@@ -40,9 +42,12 @@ export async function setCashbookMeeting(user:User,entryId:number,meetingId:numb
   const meeting=meetingId==null?null:await requireMeeting(user,meetingId);
   await db.transaction(async tx=>{
     if(meeting){await tx.select().from(meetingAreas).where(eq(meetingAreas.id,meeting.areaId)).for("share");await tx.select().from(meetings).where(and(activeRows.meetings,eq(meetings.id,meeting.id))).for("share");await requireMeeting(user,meeting.id);}
-    await tx.select().from(cashbooks).where(and(activeRows.cashbooks,eq(cashbooks.id,book.id))).for("share");
+    const [lockedBook]=await tx.select().from(cashbooks).where(and(activeRows.cashbooks,eq(cashbooks.id,book.id))).for("share");
+    if(!lockedBook)throw new Error("Kassenbuch nicht verfügbar.");
+    if(lockedBook.closedAt)throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
     const [actor]=await tx.select().from(users).where(eq(users.id,user.id)).for("share");if(!actor?.isActive)throw new Error("Kein aktiver Schreibzugriff.");await requireCashbook(actor,book.id,"write");
-    await tx.select().from(cashbookEntries).where(eq(cashbookEntries.id,entryId)).for("update");
+    const [lockedEntry]=await tx.select().from(cashbookEntries).where(and(activeRows.cashbookEntries,eq(cashbookEntries.id,entryId))).for("update");
+    if(!lockedEntry||lockedEntry.cashbookId!==book.id)throw new Error("Der Vorgang wurde zwischenzeitlich geändert. Bitte neu laden.");
     await tx.execute(sql`select queue_cashbook_documents(${entryId})`);
     const [current]=await tx.select().from(cashbookSupplements).where(eq(cashbookSupplements.entryId,entryId)).for("update");
     if((current?.revision??-1)!==revision)throw new Error("Die Sitzungszuordnung wurde geändert. Bitte neu laden.");
@@ -53,12 +58,65 @@ export async function setCashbookMeeting(user:User,entryId:number,meetingId:numb
   await syncCashbookDocuments(entry.id).catch(()=>{});
 }
 
-/** Files are prepared without row locks; queue + source revisions protect the publication. */
-export async function syncCashbookDocuments(entryId:number) {
-  await withConnection(async client => {
-    const lock=await client.query<{locked:boolean}>("select pg_try_advisory_lock($1,$2) locked",[0x4344,entryId]);if(!lock.rows[0]?.locked)return;
+/**
+ * Begrenzt gleichzeitige Buchungsbeleg-Synchronisierungen ohne gehaltene DB-Pool-Verbindungen
+ * während Datei-I/O und Chromium-Rendering; die finale Publikation sichert Revisionen atomar per FOR UPDATE.
+ */
+const MAX_DOCUMENT_SYNC_PARALLEL = 3;
+const MAX_DOCUMENT_SYNC_ATTEMPTS = 5;
+const REVISION_CONFLICT = "cashbook-document-revision-conflict";
+const docSyncState = processState("cashbook-document-sync", () => ({
+  inFlight: new Map<number, Promise<void>>(),
+  active: 0,
+  waiting: [] as (() => void)[],
+}));
+
+async function acquireDocSyncSlot(): Promise<void> {
+  if (docSyncState.active < MAX_DOCUMENT_SYNC_PARALLEL) {
+    docSyncState.active++;
+    return;
+  }
+  await new Promise<void>((resolve) => docSyncState.waiting.push(resolve));
+}
+
+function releaseDocSyncSlot(): void {
+  const next = docSyncState.waiting.shift();
+  if (next) {
+    next();
+    return;
+  }
+  docSyncState.active = Math.max(0, docSyncState.active - 1);
+}
+
+/** Files are prepared without DB connections or row locks; queue + source revisions protect the publication. */
+export async function syncCashbookDocuments(entryId:number): Promise<void> {
+  // Laufende Synchronisierung für denselben Vorgang abwarten statt sofort leer zurückzukehren,
+  // damit Exporte/Archivierung niemals den noch unfertigen Beleg verpassen.
+  for (let round = 0; round < 3; round++) {
+    const existing = docSyncState.inFlight.get(entryId);
+    if (existing) {
+      await existing;
+      const [pending] = await db.select({ revision: cashbookDocumentJobs.revision, completedRevision: cashbookDocumentJobs.completedRevision }).from(cashbookDocumentJobs).where(eq(cashbookDocumentJobs.entryId, entryId));
+      if (!pending || pending.completedRevision >= pending.revision) return;
+      continue;
+    }
+    const task = runCashbookDocumentSync(entryId);
+    docSyncState.inFlight.set(entryId, task);
     try {
-      const [job]=await db.select().from(cashbookDocumentJobs).where(eq(cashbookDocumentJobs.entryId,entryId));if(!job||job.completedRevision>=job.revision)return;
+      await task;
+    } finally {
+      if (docSyncState.inFlight.get(entryId) === task) docSyncState.inFlight.delete(entryId);
+    }
+    return;
+  }
+}
+
+async function runCashbookDocumentSync(entryId:number): Promise<void> {
+  for (let attempt = 0; attempt < MAX_DOCUMENT_SYNC_ATTEMPTS; attempt++) {
+    const [job]=await db.select().from(cashbookDocumentJobs).where(eq(cashbookDocumentJobs.entryId,entryId));
+    if(!job||job.completedRevision>=job.revision)return;
+    await acquireDocSyncSlot();
+    try {
       const [row]=await db.select({entry:cashbookEntries,book:cashbooks}).from(cashbookEntries).innerJoin(cashbooks,eq(cashbooks.id,cashbookEntries.cashbookId)).where(and(activeRows.cashbookEntries,eq(cashbookEntries.id,entryId)));if(!row)return;
       const {entry,book}=row, state=await cashbookDocumentState(entryId);
       const [link]=entry.data.cardId==null?[]:await db.select().from(cardMeetingLinks).where(eq(cardMeetingLinks.cardId,entry.data.cardId));
@@ -81,7 +139,7 @@ export async function syncCashbookDocuments(entryId:number) {
       }
       if(snapshot){
         const [protocol]=await db.select().from(meetingResultProtocols).where(eq(meetingResultProtocols.meetingId,snapshot.id)).orderBy(desc(meetingResultProtocols.id)).limit(1);
-        if(protocol){const path=`cashbooks/${book.id}/protocols/${snapshot.id}/${protocol.id}/${protocol.sha256}.pdf`;let bytes:Buffer;try{bytes=await readFile(absPath(path));}catch{bytes=await readFile(absPath(protocol.path));}if(digest(bytes)!==protocol.sha256)throw new Error("Die Prüfsumme des Ergebnisprotokolls stimmt nicht überein.");await publishCopy(path,bytes,protocol.sha256);files.push({id:`protocol-${protocol.id}`,kind:"protocol",filename:`${snapshot.date??"Termin-offen"}_${snapshot.title}_Ergebnisprotokoll.pdf`,path,mime:"application/pdf",sha256:protocol.sha256,sourceMeetingId:snapshot.id,sourceProtocolId:protocol.id});}
+        if(protocol){const path=`cashbooks/${book.id}/protocols/${snapshot.id}/${protocol.id}/${protocol.sha256}.pdf`;let bytes:Buffer;try{bytes=await readFile(absPath(path));}catch{bytes=await readFile(absPath(protocol.path));}if(digest(bytes)!==protocol.sha256)throw new Error("Die Prüfsumme des Ergebnisprotokolls stimmt nicht überein.");await publishCopy(path,bytes,protocol.sha256);files.push({id:`protocol-${protocol.id}`,kind:"protocol",filename:sanitizeFileSegment(`${snapshot.date??"Termin-offen"}_${snapshot.title}_Ergebnisprotokoll.pdf`),path,mime:"application/pdf",sha256:protocol.sha256,sourceMeetingId:snapshot.id,sourceProtocolId:protocol.id});}
       }
       if(entry.state==="posted"&&entry.bookingDate){
         const income=entry.kind==="income";
@@ -111,24 +169,32 @@ export async function syncCashbookDocuments(entryId:number) {
       await verifyCashbookFiles(files);
       const merged=[...state.files.filter(f=>!files.some(n=>n.id===f.id)).map(f=>({...f,obsolete:true})),...files];
       await db.transaction(async tx=>{
-        const [liveBook]=await tx.select().from(cashbooks).where(and(activeRows.cashbooks,eq(cashbooks.id,book.id))).for("share");if(!liveBook)throw new Error("Kassenbuch nicht verfügbar.");
-        const [liveEntry]=await tx.select().from(cashbookEntries).where(eq(cashbookEntries.id,entryId)).for("share");
+        const [liveBook]=await tx.select().from(cashbooks).where(and(activeRows.cashbooks,eq(cashbooks.id,book.id))).for("share");if(!liveBook||liveBook.closedAt)throw new Error("Kassenbuch nicht verfügbar.");
+        const [liveEntry]=await tx.select().from(cashbookEntries).where(and(activeRows.cashbookEntries,eq(cashbookEntries.id,entryId))).for("share");
         const [liveJob]=await tx.select().from(cashbookDocumentJobs).where(eq(cashbookDocumentJobs.entryId,entryId)).for("update");
         const [liveState]=await tx.select().from(cashbookSupplements).where(eq(cashbookSupplements.entryId,entryId)).for("update");
-        if(liveJob.revision!==job.revision||liveEntry.revision!==entry.revision||(liveState?.revision??-1)!==state.revision)throw new Error("Unterlagen wurden zwischenzeitlich geändert. Die Ergänzung wird erneut versucht.");
+        if(!liveEntry||liveEntry.cashbookId!==book.id||!liveJob||liveJob.revision!==job.revision||liveEntry.revision!==entry.revision||(liveState?.revision??-1)!==state.revision)throw new Error(REVISION_CONFLICT);
         if(JSON.stringify(merged)!==JSON.stringify(state.files)||JSON.stringify(snapshot)!==JSON.stringify(state.meeting)){
           await tx.insert(cashbookSupplements).values({entryId,meeting:snapshot,files:merged,revision:state.revision+1}).onConflictDoUpdate({target:cashbookSupplements.entryId,set:{meeting:snapshot,files:merged,revision:state.revision+1}});
           const added=files.filter(f=>!state.files.some(old=>old.id===f.id&&!old.obsolete));
           if(added.length)await tx.insert(cashbookActivity).values({cashbookId:book.id,entryId,userId:book.ownerId,type:"documents_added",detail:{comment:"Buchungsunterlagen automatisch ergänzt",files:added.map(f=>({filename:f.filename,sha256:f.sha256}))}});
-          for(const file of added)if(entry.state==="posted"&&entry.bookingDate&&entry.correctsId==null)await tx.insert(cashbookSupplementArchives).values({entryId,fileId:file.id}).onConflictDoNothing();
+          for(const file of added)if(entry.kind!=="income"&&entry.state==="posted"&&entry.bookingDate&&entry.correctsId==null)await tx.insert(cashbookSupplementArchives).values({entryId,fileId:file.id}).onConflictDoNothing();
         }
         await tx.update(cashbookDocumentJobs).set({completedRevision:job.revision,lastError:null}).where(eq(cashbookDocumentJobs.entryId,entryId));
       });
     } catch(error) {
-      await db.update(cashbookDocumentJobs).set({lastError:reportErrorMessage(error,"Unterlagen konnten nicht ergänzt werden.","cashbook-documents")}).where(eq(cashbookDocumentJobs.entryId,entryId));
-      throw error;
-    } finally { await client.query("select pg_advisory_unlock($1,$2)",[0x4344,entryId]); }
-  });
+      if ((error as Error)?.message === REVISION_CONFLICT && attempt + 1 < MAX_DOCUMENT_SYNC_ATTEMPTS) {
+        continue;
+      }
+      const message = (error as Error)?.message === REVISION_CONFLICT
+        ? "Unterlagen wurden zwischenzeitlich geändert. Die Ergänzung wird erneut versucht."
+        : reportErrorMessage(error,"Unterlagen konnten nicht ergänzt werden.","cashbook-documents");
+      await db.update(cashbookDocumentJobs).set({lastError:message}).where(eq(cashbookDocumentJobs.entryId,entryId));
+      throw (error as Error)?.message === REVISION_CONFLICT ? new Error(message) : error;
+    } finally {
+      releaseDocSyncSlot();
+    }
+  }
 }
 export async function retryCashbookDocuments(){const rows=await db.select({id:cashbookDocumentJobs.entryId}).from(cashbookDocumentJobs).innerJoin(cashbookEntries,eq(cashbookEntries.id,cashbookDocumentJobs.entryId)).where(and(activeRows.cashbookEntries,sql`${cashbookDocumentJobs.completedRevision}<${cashbookDocumentJobs.revision}`)).orderBy(asc(cashbookDocumentJobs.entryId));for(const row of rows)await syncCashbookDocuments(row.id).catch(()=>{});}
 export async function syncCardCashbookDocuments(cardId:number){const rows=await db.select({id:cashbookEntries.id}).from(cashbookEntries).where(and(activeRows.cashbookEntries,sql`${cashbookEntries.data}->>'cardId'=${String(cardId)}`));for(const row of rows)await syncCashbookDocuments(row.id).catch(()=>{});}

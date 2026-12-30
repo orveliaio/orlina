@@ -5,10 +5,12 @@
 
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { AnchoredPopover } from "@/components/AnchoredPopover";
 import { Avatar } from "@/components/Avatar";
 
 type U = {
@@ -49,12 +51,17 @@ export function UserTypeahead({
   const [active, setActive] = useState(0);
   const activeRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
+  const changeBtnRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listboxId = useId();
 
   // Beim Klick außerhalb schließen.
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (rootRef.current && !rootRef.current.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
         setReplacing(false);
       }
@@ -73,6 +80,7 @@ export function UserTypeahead({
     setOpen(false);
     setReplacing(false);
     setQuery("");
+    requestAnimationFrame(() => changeBtnRef.current?.focus({ preventScroll: true }));
   }
 
   // Tastatursteuerung: ↑/↓ navigieren, Enter bestätigt, Esc schließt.
@@ -80,7 +88,7 @@ export function UserTypeahead({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) setOpen(true);
-      else setActive((a) => Math.min(a + 1, results.length - 1));
+      else setActive((a) => (results.length ? Math.min(a + 1, results.length - 1) : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
@@ -89,11 +97,16 @@ export function UserTypeahead({
         e.preventDefault();
         pick(results[active]);
       }
-    } else if (e.key === "Escape" && open) {
+    } else if (e.key === "Escape" && (open || replacing)) {
       // Mit sichtbarer Trefferliste schließt Escape nur sie, nicht den Dialog darum.
       if (results.length || replacing) e.preventDefault();
+      const wasReplacing = replacing && selected != null;
       setOpen(false);
       setReplacing(false);
+      if (wasReplacing) requestAnimationFrame(() => changeBtnRef.current?.focus({ preventScroll: true }));
+    } else if (e.key === "Tab" && open) {
+      // `replacing` erst in `onBlur` beenden, damit der Browser den Tab-Fokus vom Input korrekt weiterführen kann.
+      setOpen(false);
     }
   }
 
@@ -120,11 +133,15 @@ export function UserTypeahead({
     };
   }, [query, open, boardId]);
 
-  // Hervorhebung bei neuen Treffern zurücksetzen und ins Sichtfeld scrollen.
+  // Hervorhebung bei neuen Treffern zurücksetzen und nur die Liste selbst scrollen.
   useEffect(() => setActive(0), [results]);
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    const item = activeRef.current?.parentElement, list = item?.parentElement;
+    if (!item || !list) return;
+    const above = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (above < 0) list.scrollTop += above;
+    else if (above + item.offsetHeight > list.clientHeight) list.scrollTop += above + item.offsetHeight - list.clientHeight;
+  }, [active, open]);
 
   return (
     <div ref={rootRef} className="relative">
@@ -136,6 +153,7 @@ export function UserTypeahead({
             {label(selected)}
           </span>
           <button
+            ref={changeBtnRef}
             type="button"
             onClick={() => {
               setQuery("");
@@ -148,7 +166,10 @@ export function UserTypeahead({
           </button>
           <button
             type="button"
-            onClick={() => choose(null)}
+            onClick={() => {
+              choose(null);
+              requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+            }}
             className="text-xs text-muted hover:text-secondary disabled:hidden"
           >
             entfernen
@@ -157,6 +178,12 @@ export function UserTypeahead({
       ) : (
         <>
           <input
+            ref={inputRef}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open && results.length > 0}
+            aria-controls={open && results.length > 0 ? listboxId : undefined}
+            aria-activedescendant={open && results[active] ? `${listboxId}-opt-${active}` : undefined}
             aria-label={ariaLabel}
             autoFocus={replacing}
             className="input disabled:placeholder:text-transparent"
@@ -169,32 +196,49 @@ export function UserTypeahead({
             onFocus={() => setOpen(true)}
             onBlur={(e) => {
               // Mit Tab verlassen: Es bleibt bei der bisherigen Person.
-              if (!rootRef.current?.contains(e.relatedTarget)) setReplacing(false);
+              const next = e.relatedTarget as Node | null;
+              if (!rootRef.current?.contains(next) && !menuRef.current?.contains(next)) {
+                setOpen(false);
+                setReplacing(false);
+              }
             }}
             onKeyDown={handleKey}
           />
           {open && results.length > 0 && (
-            <ul className="absolute z-10 mt-1.5 max-h-48 w-full overflow-auto rounded-xl border border-subtle bg-surface p-1 shadow-lg">
-              {results.map((u, idx) => (
-                <li key={u.id}>
-                  <button
-                    ref={idx === active ? activeRef : null}
-                    type="button"
-                    className={
-                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm" +
-                      (idx === active ? " bg-brand-50" : " hover:bg-sunken")
-                    }
-                    // Safari gibt Schaltflächen beim Klicken keinen Fokus: Ohne das schlösse onBlur die Liste vor dem Klick.
-                    onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setActive(idx)}
-                    onClick={() => pick(u)}
-                  >
-                    <Avatar username={label(u)} src={avatarSrc(u)} size={22} />
-                    {label(u)}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <AnchoredPopover anchor={rootRef}>
+              <ul
+                ref={menuRef}
+                id={listboxId}
+                role="listbox"
+                aria-label={ariaLabel}
+                onMouseDown={(e) => e.preventDefault()}
+                className="max-h-48 w-full overflow-auto rounded-xl border border-subtle bg-surface p-1 shadow-lg"
+              >
+                {results.map((u, idx) => (
+                  <li key={u.id} role="presentation">
+                    <button
+                      ref={idx === active ? activeRef : null}
+                      id={`${listboxId}-opt-${idx}`}
+                      type="button"
+                      tabIndex={-1}
+                      role="option"
+                      aria-selected={idx === active}
+                      className={
+                        "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm" +
+                        (idx === active ? " bg-brand-50" : " hover:bg-sunken")
+                      }
+                      // Safari gibt Schaltflächen beim Klicken keinen Fokus: Ohne das schlösse onBlur die Liste vor dem Klick.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setActive(idx)}
+                      onClick={() => pick(u)}
+                    >
+                      <Avatar username={label(u)} src={avatarSrc(u)} size={22} />
+                      {label(u)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </AnchoredPopover>
           )}
         </>
       )}

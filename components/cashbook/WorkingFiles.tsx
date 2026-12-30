@@ -28,9 +28,8 @@ export function WorkingFiles({ entryId, files, canAdd }: { entryId: number; file
   const [mode, setMode] = useState<"file" | "link">("file");
   const [fileState, fileAction, filePending, fileForm] = useFormAction(addWorkingFileAction.bind(null, entryId), {} as CashbookActionState);
   const [linkState, linkAction, linkPending, linkForm] = useFormAction(addWorkingLinkAction.bind(null, entryId), {} as CashbookActionState);
-  const state = mode === "file" ? fileState : linkState;
   if (!canAdd && files.length === 0) return null;
-  return <section className="card space-y-4 border-dashed p-5" aria-labelledby="working-files-title">
+  return <section data-live-refresh-block={filePending || linkPending} className="card space-y-4 border-dashed p-5" aria-labelledby="working-files-title">
     <div className="flex flex-wrap items-center gap-2">
       <h2 id="working-files-title" className="text-base font-semibold text-primary">Bearbeitungshilfen</h2>
       <CountPill label={`${files.length} Bearbeitungshilfen`}>{files.length}</CountPill>
@@ -59,6 +58,8 @@ export function WorkingFiles({ entryId, files, canAdd }: { entryId: number; file
       {mode === "file" ? <form ref={fileForm} noValidate action={fileAction} className="space-y-2">
         <p className="text-small text-muted">Tabellen, Textdokumente, PDF oder Bilder hochladen.</p>
         <div className={UPLOAD_ROW}><FileInput name="file" required accept={WORKING_FILE_ACCEPT} /><button className="btn-secondary shrink-0" disabled={filePending}>{filePending ? "Wird hochgeladen …" : "Datei hochladen"}</button></div>
+        {fileState.error && <p role="alert" className="text-sm text-danger-700">{fileState.error}</p>}
+        {fileState.success && <p role="status" className="text-sm text-success-700">{fileState.success}</p>}
       </form> : <form ref={linkForm} noValidate action={linkAction} className="space-y-3">
         <p className="text-small text-muted">Link zu einer Datei, z.&nbsp;B. der interne Dateilink aus der Nextcloud. Er öffnet sich für alle in einem neuen Tab; ob die Datei sichtbar ist, entscheidet das Ziel (z.&nbsp;B. die Nextcloud-Freigabe).</p>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -66,9 +67,9 @@ export function WorkingFiles({ entryId, files, canAdd }: { entryId: number; file
           <label className="block space-y-1 text-sm"><span className="font-medium text-primary">Bezeichnung <span className="font-normal text-muted">(optional)</span></span><input name="label" maxLength={255} placeholder="z. B. Berechnung Fahrtkosten.xlsx" className="input w-full" /></label>
         </div>
         <button className="btn-secondary" disabled={linkPending}>{linkPending ? "Wird hinzugefügt …" : "Link hinzufügen"}</button>
+        {linkState.error && <p role="alert" className="text-sm text-danger-700">{linkState.error}</p>}
+        {linkState.success && <p role="status" className="text-sm text-success-700">{linkState.success}</p>}
       </form>}
-      {state.error && <p role="alert" className="text-sm text-danger-700">{state.error}</p>}
-      {state.success && <p role="status" className="text-sm text-success-700">{state.success}</p>}
     </div>}
   </section>;
 }

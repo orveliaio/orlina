@@ -7,6 +7,7 @@ import { deleteConfirmationError } from "@/lib/confirmation";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
+import { isSessionExpired } from "@/lib/auth/session-expired";
 import {
   canEditInventoryBoard,
   getInventoryBoardById,
@@ -43,7 +44,7 @@ async function assertItemAccess(itemId: number): Promise<{
 }> {
   const user = await requireUser();
   const item = await getInventoryItemById(itemId);
-  if (!item) throw new Error("Gegenstand nicht gefunden.");
+  if (!item) throw new Error("Kein Zugriff.");
   const board = await getInventoryBoardById(item.boardId);
   if (!board || !(await canEditInventoryBoard(user, board))) {
     throw new Error("Kein Zugriff.");
@@ -107,15 +108,23 @@ export async function createLoanAction(_prev: LoanActionState, fd: FormData): Pr
 
 /** Spalte der verknüpften Karte ändern; sie bestimmt den Stand des Vorgangs. */
 export async function setLoanColumnAction(loanId: number, statusId: number): Promise<{ error?: string }> {
-  const loan = await getLoanById(loanId);
-  if (!loan?.cardId || parseDbId(statusId) == null) return { error: "Vorgang nicht gefunden." };
-  const cardId = loan.cardId;
+  const denied = "Vorgang nicht verfügbar oder kein Zugriff.";
   const user = await requireUser();
-  const { item } = await assertItemAccess(loan.itemId);
+  const loan = await getLoanById(loanId);
+  if (!loan?.cardId || parseDbId(statusId) == null) return { error: denied };
+  const cardId = loan.cardId;
+  let item;
+  try {
+    ({ item } = await assertItemAccess(loan.itemId));
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
+    return { error: denied };
+  }
   let moved;
   try {
     moved = await moveCard(user, cardId, statusId);
   } catch (e) {
+    if (isSessionExpired(e)) throw e;
     if (e instanceof LoanCapacityError || e instanceof CardMoveError) return { error: e.message };
     console.error("[inventory] Spaltenwechsel fehlgeschlagen:", e instanceof Error ? e.message : "unbekannt");
   }
@@ -127,8 +136,9 @@ export async function setLoanColumnAction(loanId: number, statusId: number): Pro
 }
 
 export async function returnLoanAction(fd: FormData): Promise<void> {
+  await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return;
+  if (!loan) throw new Error("Kein Zugriff.");
   const { item } = await assertItemAccess(loan.itemId);
   await returnLoan(loan.id);
   revItem(item);
@@ -138,16 +148,27 @@ export async function deleteLoanAction(fd: FormData): Promise<{error?:string}|vo
   return deleteLoanConfirmedAction(Number(fd.get("loanId")),fd.get("confirmation"));
 }
 export async function deleteLoanConfirmedAction(loanId:number,confirmation?:unknown):Promise<{error?:string}|void>{
+  const denied="Vorgang nicht verfügbar oder kein Zugriff.";
+  await requireUser();
   const invalid=deleteConfirmationError(confirmation);if(invalid)return invalid;
-  const loan=await getLoanById(loanId);if(!loan)return {error:"Vorgang nicht gefunden."};
-  const {item,userId}=await assertItemAccess(loan.itemId);
+  const loan=await getLoanById(loanId);if(!loan)return {error:denied};
+  let item,userId;
+  try{({item,userId}=await assertItemAccess(loan.itemId));}catch(e){if(isSessionExpired(e))throw e;return {error:denied};}
   await deleteLoan(loan.id,userId);revItem(item);redirect(`/intern/inventar/item/${item.id}`);
 }
 
 export async function approveLoanAction(_prev: LoanActionState, fd: FormData): Promise<LoanActionState> {
+  const denied = "Vorgang nicht verfügbar oder kein Zugriff.";
+  await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return { error: "Vorgang nicht gefunden." };
-  const { item } = await assertItemAccess(loan.itemId);
+  if (!loan) return { error: denied };
+  let item;
+  try {
+    ({ item } = await assertItemAccess(loan.itemId));
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
+    return { error: denied };
+  }
   const { error } = await approveLoan(loan.id);
   revItem(item);
   revalidatePath(`/intern/inventar/loan/${loan.id}`);
@@ -155,8 +176,9 @@ export async function approveLoanAction(_prev: LoanActionState, fd: FormData): P
 }
 
 export async function rejectLoanAction(fd: FormData): Promise<void> {
+  await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return;
+  if (!loan) throw new Error("Kein Zugriff.");
   const { item } = await assertItemAccess(loan.itemId);
   await rejectLoan(loan.id);
   revItem(item);
@@ -168,24 +190,28 @@ export async function setLoanBorrowerNoteAction(
   _prev: BorrowerNoteState,
   fd: FormData,
 ): Promise<BorrowerNoteState> {
+  const denied = "Vorgang nicht verfügbar oder kein Zugriff.";
+  await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return { error: "Vorgang nicht gefunden." };
+  if (!loan) return { error: denied };
   try {
     const { item } = await assertItemAccess(loan.itemId);
     const note = text(fd, "borrowerNote", 3000, sanitizeMultiLine);
     await setLoanBorrowerNote(loan.id, note);
     revItem(item);
     revalidatePath(`/intern/inventar/loan/${loan.id}`);
-  } catch {
-    return { error: "Kein Zugriff." };
+  } catch (e) {
+    if (isSessionExpired(e)) throw e;
+    return { error: denied };
   }
   return { ok: true };
 }
 
 /** Ein weiteres Stück derselben Gruppe dem Vorgang zuordnen (bestätigte Menge). */
 export async function addLoanItemAction(fd: FormData): Promise<void> {
+  await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return;
+  if (!loan) throw new Error("Kein Zugriff.");
   const { item } = await assertItemAccess(loan.itemId);
   const itemId = parseDbId(fd.get("itemId"));
   if (itemId != null) await addLoanItem(loan.id, itemId);
@@ -195,8 +221,9 @@ export async function addLoanItemAction(fd: FormData): Promise<void> {
 
 /** Ein zugeordnetes Stück aus dem Vorgang entfernen (mind. 1 bleibt). */
 export async function removeLoanItemAction(fd: FormData): Promise<void> {
+  await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) return;
+  if (!loan) throw new Error("Kein Zugriff.");
   const { item } = await assertItemAccess(loan.itemId);
   const itemId = parseDbId(fd.get("itemId"));
   if (itemId != null) await removeLoanItem(loan.id, itemId);
@@ -216,16 +243,18 @@ export async function createDefectAction(fd: FormData): Promise<void> {
 }
 
 export async function toggleDefectAction(fd: FormData): Promise<void> {
+  await requireUser();
   const defect = await getDefectById(Number(fd.get("defectId")));
-  if (!defect) return;
+  if (!defect) throw new Error("Kein Zugriff.");
   const { item } = await assertItemAccess(defect.itemId);
   await setDefectResolved(defect.id, !defect.resolvedAt);
   revItem(item);
 }
 
 export async function deleteDefectAction(fd: FormData): Promise<void> {
+  await requireUser();
   const defect = await getDefectById(Number(fd.get("defectId")));
-  if (!defect) return;
+  if (!defect) throw new Error("Kein Zugriff.");
   const { item } = await assertItemAccess(defect.itemId);
   await deleteDefect(defect.id);
   revItem(item);

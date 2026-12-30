@@ -92,7 +92,7 @@ export function PublicContractSection({
 
       {/* Hochladen nur zwischen Bereitstellung und Einsenden. */}
       {canSubmit && (
-        <form ref={formRef} action={action} className="space-y-2">
+        <form ref={formRef} noValidate action={action} className="space-y-2">
           <p className="label">Unterschriebenen Vertrag hochladen (PDF/Foto)</p>
           <div className="flex flex-wrap items-center gap-2">
             <FileInput

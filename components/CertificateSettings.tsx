@@ -7,6 +7,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { FileInput } from "@/components/FileInput";
 import { SubmitButton } from "@/components/SubmitButton";
 import { useFormAction } from "@/components/useFormAction";
+import { berlinDay, todayInBerlin } from "@/lib/dates";
 import {
   removeCertificateAction,
   uploadCertificateAction,
@@ -21,7 +22,12 @@ type Cert = {
 
 function fmtDate(iso: string | null): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("de-DE");
+  return new Date(iso).toLocaleDateString("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "Europe/Berlin",
+  });
 }
 
 export function CertificateSettings({ cert }: { cert: Cert | null }) {
@@ -30,13 +36,14 @@ export function CertificateSettings({ cert }: { cert: Cert | null }) {
     {},
   );
 
-  const notAfter = cert?.notAfter ? new Date(cert.notAfter) : null;
-  const now = Date.now();
-  const expired = notAfter ? notAfter.getTime() <= now : false;
-  const soon =
-    notAfter && !expired
-      ? notAfter.getTime() - now < 30 * 24 * 60 * 60 * 1000
-      : false;
+  // Kalendertagsvergleich in Europe/Berlin statt Date.now(), um Hydration-Mismatches zu vermeiden.
+  const expiryDay = cert?.notAfter ? berlinDay(cert.notAfter) : null;
+  const today = todayInBerlin();
+  const expired = expiryDay ? expiryDay < today : false;
+  const daysLeft = expiryDay
+    ? Math.round((Date.parse(`${expiryDay}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
+    : null;
+  const soon = daysLeft != null && !expired && daysLeft <= 30;
 
   return (
     <section className="card p-6">

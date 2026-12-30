@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { readFile } from "node:fs/promises";
 import { withOriginals } from "@/lib/e-invoice/files";
+import { absPath } from "@/lib/attachments";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { retryCashbookDocuments } from "@/lib/cashbook/documents";
 import { retryCashbookArchives } from "@/lib/cashbook/archive";
 import { activeRows } from "@/lib/trash-visibility";
@@ -208,6 +211,15 @@ async function archiveLocked(cardId: number, connection: ArchiveDb): Promise<voi
   }).where(eq(nextcloudArchiveJobs.cardId, cardId)).returning({ cardId: nextcloudArchiveJobs.cardId });
   if (!attempt) return;
   try {
+    // Gesiegelte Antrags-PDFs und Bescheide vor der Nextcloud-Archivierung gegen ihre Prüfsumme prüfen.
+    for (const f of files) {
+      if (f.mime === "application/pdf" && (f.kind === "finance_request" || f.kind === "previous_version" || f.kind === "decision")) {
+        const bytes = await readFile(absPath(f.path));
+        if (!(await verifyStoredApplicationPdf(f.id, bytes))) {
+          throw new Error("Gespeicherte Antragsdatei stimmt nicht mit der Prüfsumme überein.");
+        }
+      }
+    }
     const password = decryptSecret(archive.ncPasswordEnc);
     // Ordnername aus der Board-Konfiguration (Felder + Trennzeichen);
     // sanitizeSegment in uploadAntragArchive säubert ihn final.
@@ -239,10 +251,9 @@ async function archiveLocked(cardId: number, connection: ArchiveDb): Promise<voi
     // Erster Fehlschlag (vorher nicht „pending")? → Aktivitäts-Zeile schreiben.
     // Bei Folge-Retrys nur Zeitstempel aktualisieren (kein Feed-Spam).
     const firstFailure = !card.archivePending;
-    // Rohen WebDAV-/Nextcloud-Fehler NUR ins Server-Log (kann interne URLs/
-    // Pfade/Servicedetails enthalten). In DB/UI nur eine generische Meldung;
-    // Manager bekommen Details über „Verbindung testen" in den Board-Einstellungen.
-    console.error(`[archive] Karte #${cardId} fehlgeschlagen:`, e);
+    // Nur Fehlername/Status ins Server-Log (keine WebDAV-Header/URLs/Zugangsdaten).
+    const status = typeof e === "object" && e && "status" in e && typeof (e as { status?: unknown }).status === "number" ? ` (HTTP ${(e as { status: number }).status})` : "";
+    console.error(`[archive] Karte #${cardId} fehlgeschlagen: ${e instanceof Error ? e.name : "Error"}${status}`);
     const generic =
       "Nextcloud-Archivierung fehlgeschlagen (wird automatisch erneut versucht) — bitte Verbindung und Zugangsdaten prüfen.";
     await connection.transaction(async tx => {
@@ -270,7 +281,7 @@ export async function retryPendingArchives(): Promise<number> {
     .orderBy(asc(nextcloudArchiveJobs.requestedAt), asc(cards.id));
   for (const c of pending) {
     await maybeArchive(c.id).catch((e) =>
-      console.error(`[archive-retry] Karte #${c.id}:`, e),
+      console.error(`[archive-retry] Karte #${c.id}:`, e instanceof Error ? e.name : "Error"),
     );
   }
   if (pending.length > 0) {
@@ -296,7 +307,7 @@ export function startArchiveRetryScheduler(): void {
     await Promise.all([
       retryCashbookDocuments().then(()=>retryCashbookArchives()).catch(error=>console.error("[cashbook-archive] Worker failed",error instanceof Error?error.name:"Error")),
       retryPendingArchives().catch((e) =>
-        console.error("[archive-retry] Lauf fehlgeschlagen:", e),
+        console.error("[archive-retry] Lauf fehlgeschlagen:", e instanceof Error ? e.name : "Error"),
       ),
     ]);
     retryRunning = false;

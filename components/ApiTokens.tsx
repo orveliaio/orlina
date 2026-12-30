@@ -5,7 +5,7 @@
 
 import { counted } from "@/lib/plural";
 import { toast } from "@/components/ui/Toaster";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { callAction } from "@/components/callAction";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Select } from "@/components/Select";
@@ -33,6 +33,7 @@ function fmt(iso: string | null): string {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    timeZone: "Europe/Berlin",
   });
 }
 
@@ -58,7 +59,12 @@ export function ApiTokens({
   );
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, startTransition] = useTransition();
+
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
 
   const toggleBoard = (id: number) =>
     setSelected((prev) => {
@@ -93,7 +99,8 @@ export function ApiTokens({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       toast("Token kopiert");
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       /* ignore */
     }

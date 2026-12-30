@@ -23,12 +23,14 @@ import { revalidatePath } from "next/cache";
 import { and, asc, eq, isNull, max, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { accounts, boardAccess, boardOfficeRoles, boardOfficeStatuses, boardArchive, boardCardFields, boardInstructionForms, boardNumbering, boards, boardStatuses, cards, groups, users } from "@/lib/db/schema";
-import { canAccessBoard, requireBoardManage, requireBoardSettingsAccess } from "@/lib/authz";
+import { accounts, boardAccess, boardAccounts, boardOfficeRoles, boardOfficeStatuses, boardArchive, boardCardFields, boardInstructionForms, boardNumbering, boards, boardStatuses, cards, groups, users } from "@/lib/db/schema";
+import { canAccessBoard, canManageBoard, requireBoardManage, requireBoardSettingsAccess } from "@/lib/authz";
 import { isForeignKeyViolation } from "@/lib/db-errors";
 
 import { ARCHIVE_FOLDER_FIELD_KEYS, CARD_FIELD_KEYS, ATTACHMENT_FIELD_KEYS, LEGACY_FINANCE_FIELD_KEYS, DEFAULT_ARCHIVE_FOLDER_SEPARATOR, PDF_MIME } from "@/lib/constants";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { parseDbId } from "@/lib/ids";
+import { yearAccountIds } from "@/lib/fiscal-years";
 import { testConnection } from "@/lib/nextcloud";
 import { isSafeExternalUrl, sameOrigin } from "@/lib/url-guard";
 import { deleteStoredFile, displayFileName, saveNamedBuffer, validateUpload } from "@/lib/attachments";
@@ -104,7 +106,7 @@ export async function renameStatusAction(
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
   // Manipulierte RPC-Argumente dürfen keinen pg-Fehler/500 auslösen.
-  if (!Number.isInteger(statusId)) return { error: "Ungültige Spalte." };
+  if (parseDbId(statusId) == null) return { error: "Ungültige Spalte." };
   const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   if (!name) return { error: "Name erforderlich." };
   await db
@@ -176,7 +178,7 @@ export async function deleteStatusAction(
   statusId: number,
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
-  if (!Number.isInteger(statusId)) return { error: "Ungültige Spalte." };
+  if (parseDbId(statusId) == null) return { error: "Ungültige Spalte." };
   try {
     // Zählen und Löschen unter einem Advisory-Lock je Board („BS" = Board
     // Statuses): Zwei parallele Löschungen der letzten beiden (leeren) Spalten
@@ -285,8 +287,8 @@ async function validBoardStatus(
   boardId: number,
   raw: FormDataEntryValue | null,
 ): Promise<number | null> {
-  const statusId = raw ? Number(raw) : null;
-  if (!statusId || !Number.isInteger(statusId)) return null;
+  const statusId = parseDbId(raw);
+  if (statusId == null) return null;
   const [s] = await db
     .select({ id: boardStatuses.id })
     .from(boardStatuses)
@@ -335,9 +337,9 @@ export async function setReceiptToStatusAction(
 ): Promise<State> {
   const { board } = await requireBoardSettingsAccess(boardId);
   const id = await validBoardStatus(boardId, formData.get("statusId"));
-  if (board.isApplicationBoard && receiptsActive(board)) {
-    if (id == null) return { error: "Auf Antragsboards muss eine Quittungs-Zielspalte festgelegt sein." };
-    if (id === board.withdrawnStatusId) return { error: "Die Spalte „Zurückgezogen“ kann keine Quittungsspalte sein." };
+  if (board.isApplicationBoard) {
+    if (id != null && id === board.withdrawnStatusId) return { error: "Die Spalte „Zurückgezogen“ kann keine Quittungsspalte sein." };
+    if (receiptsActive(board) && id == null) return { error: "Auf Antragsboards muss eine Quittungs-Zielspalte festgelegt sein." };
   }
   await db
     .update(boards)
@@ -419,9 +421,11 @@ export async function setDefaultAccountAction(
   _prev: State,
   formData: FormData,
 ): Promise<State> {
-  await requireBoardSettingsAccess(boardId);
+  const { board } = await requireBoardSettingsAccess(boardId);
   const raw = formData.get("accountId");
-  const accountId = raw ? Number(raw) : null;
+  const rawStr = typeof raw === "string" ? raw.trim() : "";
+  const accountId = rawStr ? parseDbId(rawStr) : null;
+  if (rawStr && accountId == null) return { error: "Konto nicht gefunden." };
   if (accountId != null) {
     const [acc] = await db
       .select({ id: accounts.id })
@@ -429,6 +433,17 @@ export async function setDefaultAccountAction(
       .where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))
       .limit(1);
     if (!acc) return { error: "Konto nicht gefunden." };
+    const yearAccounts = await yearAccountIds(board);
+    if (yearAccounts && !yearAccounts.includes(accountId)) {
+      return { error: "Bitte nur ein Konto des Haushaltsjahres dieses Boards auswählen." };
+    }
+    const allowedRows = await db
+      .select({ accountId: boardAccounts.accountId })
+      .from(boardAccounts)
+      .where(eq(boardAccounts.boardId, boardId));
+    if (allowedRows.length > 0 && !allowedRows.some((r) => r.accountId === accountId)) {
+      return { error: "Das Standardkonto muss zu den ausgewählten Konten gehören." };
+    }
   }
   await db
     .update(boards)
@@ -483,7 +498,7 @@ export async function removeAccessAction(
 ): Promise<void> {
   await requireBoardSettingsAccess(boardId);
   // Manipulierte RPC-Argumente dürfen keinen pg-Fehler/500 auslösen.
-  if (!Number.isInteger(accessId)) return;
+  if (parseDbId(accessId) == null) return;
   await db
     .delete(boardAccess)
     .where(and(eq(boardAccess.id, accessId), eq(boardAccess.boardId, boardId)));
@@ -548,10 +563,10 @@ export async function setBoardNumberingAction(
 ): Promise<State> {
   await requireBoardSettingsAccess(boardId);
   const enabled = formData.get("enabled") === "on";
-  const prefix = String(formData.get("prefix") ?? "").slice(0, 30);
-  const year = String(formData.get("year") ?? "").slice(0, 20);
-  const code = String(formData.get("code") ?? "").slice(0, 30);
-  const separator = String(formData.get("separator") ?? "_").slice(0, 5);
+  const prefix = sanitizeSingleLine(formData.get("prefix")).slice(0, 30);
+  const year = sanitizeSingleLine(formData.get("year")).slice(0, 20);
+  const code = sanitizeSingleLine(formData.get("code")).slice(0, 30);
+  const separator = sanitizeSingleLine(formData.get("separator") ?? "_").slice(0, 5);
 
   const padRaw = String(formData.get("padding") ?? "").trim();
   const padding = padRaw === "" ? 0 : Math.max(0, Math.min(10, Number(padRaw) || 0));
@@ -695,16 +710,20 @@ export async function setInstructionFormAction(
 export async function deleteInstructionFormAction(
   boardId: number,confirmation?:unknown,templateName?:unknown,
 ): Promise<State> {
-  await requireBoardManage(boardId);
+  const { user } = await requireBoardManage(boardId);
   const invalid=deleteConfirmationError(confirmation);if(invalid)return invalid;
   try{
   const oldPath = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
     const [lockedBoard] = await tx
-      .select({ id: boards.id })
+      .select()
       .from(boards)
       .where(trashAnd(activeRows.boards, eq(boards.id, boardId)))
       .for("update");
     if (!lockedBoard) return null;
+    if (!liveUser || !(await canManageBoard(liveUser, lockedBoard))) {
+      throw new Error("Keine Berechtigung zum Entfernen der Vorlage.");
+    }
     const [current] = await tx
       .select({ path: boardInstructionForms.path,filename:boardInstructionForms.filename })
       .from(boardInstructionForms)
@@ -712,7 +731,6 @@ export async function deleteInstructionFormAction(
       .limit(1);
     if (!current) return null;
     if(typeof templateName!=="string"||templateName!==current.filename)throw new Error("Bitte den aktuellen Namen der PDF-Vorlage exakt eingeben.");
-    await requireBoardManage(boardId);
     await tx
       .delete(boardInstructionForms)
       .where(eq(boardInstructionForms.boardId, boardId));
@@ -737,15 +755,18 @@ export async function setArchiveConfigAction(
   if (conflict) return conflict;
   const enabled = formData.get("enabled") === "on";
   const ncUrl = String(formData.get("ncUrl") ?? "").trim() || null;
-  if (ncUrl && !isSafeExternalUrl(ncUrl)) {
+  if (ncUrl && (/[\u0000-\u001f\u007f]/.test(ncUrl) || !isSafeExternalUrl(ncUrl) || new URL(ncUrl).protocol !== "https:")) {
     return {
       error:
-        "Nextcloud-URL muss eine öffentliche http(s)-Adresse sein (keine internen/privaten Hosts).",
+        "Nextcloud-URL muss eine öffentliche https://-Adresse sein (keine internen/privaten Hosts).",
     };
   }
   const ncUsername = String(formData.get("ncUsername") ?? "").trim() || null;
   const targetFolder = String(formData.get("targetFolder") ?? "").trim() || null;
   const newPassword = String(formData.get("ncPassword") ?? "");
+  if ([ncUsername, targetFolder, newPassword].some((v) => v && /[\u0000-\u001f\u007f]/.test(v))) {
+    return { error: "Ungültige Steuerzeichen in den Nextcloud-Angaben." };
+  }
 
   const [existing] = await db
     .select()
@@ -841,7 +862,7 @@ export async function testArchiveAction(
   );
   return res.ok
     ? { success: "Verbindung OK — Zielordner erreichbar." }
-    : { error: `Verbindung fehlgeschlagen: ${res.error}` };
+    : { error: "Verbindung fehlgeschlagen. Bitte URL, Zugangsdaten und Zielordner prüfen." };
 }
 
 export async function deleteBoardAction(
@@ -868,7 +889,7 @@ export async function deleteBoardConfirmedAction(
 export async function updateAccessLevelAction(boardId: number, accessId: number, formData: FormData): Promise<void> {
   await requireBoardSettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
-  if (!accessLevel || !Number.isSafeInteger(accessId)) return;
+  if (!accessLevel || parseDbId(accessId) == null) return;
   await db.update(boardAccess).set({ accessLevel }).where(and(eq(boardAccess.id, accessId), eq(boardAccess.boardId, boardId)));
   rev(boardId);
 }

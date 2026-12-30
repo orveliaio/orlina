@@ -195,13 +195,14 @@ export type PublicApplicationLocation = {id:number;name:string;attachmentFields?
  * (docs/ANTRAGSPORTAL_PLAN.md); seine Standorte erscheinen hier nur für das Portal
  * (`includeFinance`), nicht im bisherigen Formular und nicht in der öffentlichen API.
  */
-export async function listPublicLocations(options:{includeFinance?:boolean}={}):Promise<PublicApplicationLocation[]> {
- const rows=await db.select({id:locations.id,name:locations.name,module:locations.module,boardId:boards.id,attachmentFields:boards.attachmentFields}).from(locations)
+export async function listPublicLocations(options:{includeFinance?:boolean;reader?:Pick<typeof db,"select">}={}):Promise<PublicApplicationLocation[]> {
+ const reader = options.reader ?? db;
+ const rows=await reader.select({id:locations.id,name:locations.name,module:locations.module,boardId:boards.id,attachmentFields:boards.attachmentFields}).from(locations)
  .innerJoin(applicationFormModules,and(eq(applicationFormModules.id,1),eq(applicationFormModules.activeModule,locations.module)))
  .innerJoin(boardStatuses,trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,locations.targetStatusId),eq(boardStatuses.boardId,locations.targetBoardId))))
  .innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,locations.targetBoardId)))
  .where(trashAnd(activeRows.locations, and(eq(locations.enabled,true),isNull(boards.inventoryBoardId),isNull(boards.closedAt),sql`(${locations.module}='locations' OR ${boards.isApplicationBoard}=true)`))).orderBy(asc(locations.position),asc(locations.id));
- const fieldRows=rows.length?await db.select({boardId:boardCardFields.boardId,key:boardCardFields.fieldKey}).from(boardCardFields).where(and(inArray(boardCardFields.boardId,rows.map(row=>row.boardId)),eq(boardCardFields.visible,true))):[];
+ const fieldRows=rows.length?await reader.select({boardId:boardCardFields.boardId,key:boardCardFields.fieldKey}).from(boardCardFields).where(and(inArray(boardCardFields.boardId,rows.map(row=>row.boardId)),eq(boardCardFields.visible,true))):[];
  const result:PublicApplicationLocation[]=[];
  for(const row of rows){
   if(row.module==='finance'&&!options.includeFinance)continue;
@@ -367,8 +368,14 @@ export async function submitPublicApplication<T = never>(
             .limit(1)
         )[0]
       : undefined;
-  // Finanzanträge werden ausschließlich über das Antragsportal gestellt.
-  if (location?.module === "finance") {
+  // Finanzanträge werden ausschließlich über das Antragsportal gestellt (nur melden,
+  // wenn der Standort auch tatsächlich aktiv und geroutet ist — sonst kein Existenz-Orakel).
+  if (
+    location?.module === "finance" &&
+    location.enabled &&
+    moduleState?.activeModule === "finance" &&
+    routedStatus?.isApplicationBoard
+  ) {
     return {
       ok: false,
       reason: "location",

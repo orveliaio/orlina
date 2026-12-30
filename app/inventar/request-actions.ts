@@ -18,6 +18,7 @@ import {
   getInventoryItemById,
 } from "@/lib/inventory-items";
 import { getPublicInventoryBoardById } from "@/lib/inventory-public";
+import { getVisibleInventoryFieldKeys } from "@/lib/inventory-fields";
 import {
   createLoanRequest,
   LoanCapacityError,
@@ -146,13 +147,16 @@ export async function createInventoryLoanRequestAction(
 
   // Drei Varianten: (a) Stückzahl aus einer Obergruppe (mehrere Stücke),
   // (b) Mengen-Gegenstand (eine Nummer, gewünschte Menge), (c) Einzel-Gegenstand.
-  const groupName = String(formData.get("groupName") ?? "").trim();
+  const groupName = sanitizeSingleLine(formData.get("groupName"));
   let units: LoanUnit[];
 
   if (groupName) {
     const board = await getPublicInventoryBoardById(Number(formData.get("boardId")));
     if (!board)
       return { error: "Dieses Inventar ist nicht öffentlich.", values };
+    const visible = await getVisibleInventoryFieldKeys(board.id);
+    if (!visible.has("group"))
+      return { error: "Gruppenanfragen sind für dieses Inventar nicht aktiviert.", values };
     const quantity = Math.floor(Number(values.quantity));
     if (!Number.isFinite(quantity) || quantity < 1)
       return { error: "Bitte eine gültige Stückzahl wählen.", values };
@@ -174,12 +178,10 @@ export async function createInventoryLoanRequestAction(
     }
     units = groupUnits;
   } else {
+    // Einheitliche Meldung für fehlende, private und nicht verfügbare Gegenstände (kein Existenz-Orakel).
     const item = await getInventoryItemById(Number(formData.get("itemId")));
-    if (!item) return { error: "Gegenstand nicht gefunden.", values };
-    const board = await getPublicInventoryBoardById(item.boardId);
-    if (!board)
-      return { error: "Dieses Inventar ist nicht öffentlich.", values };
-    if (!item.lendable || item.condition !== "active")
+    const board = item ? await getPublicInventoryBoardById(item.boardId) : null;
+    if (!item || !board || !item.lendable || item.condition !== "active")
       return { error: "Dieser Gegenstand ist nicht verfügbar.", values };
     if (item.quantity > 1) {
       // Mengen-Gegenstand: gewünschte Menge gegen die Verfügbarkeit prüfen.
@@ -222,12 +224,13 @@ export async function createInventoryLoanRequestAction(
         notes: null,
       },
       saved,
+      { requirePublic: true, requireGroupField: Boolean(groupName) },
     ));
   } catch (e) {
     if (e instanceof LoanCapacityError) {
       return {
         error:
-          "Die gewünschte Menge wurde gerade vergeben. Bitte lade die Seite neu.",
+          e.message || "Die gewünschte Menge wurde gerade vergeben. Bitte lade die Seite neu.",
         values,
       };
     }

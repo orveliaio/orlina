@@ -6,7 +6,7 @@
 // fiscal year of the card's application board; boards outside the year model fall back
 // to the year of the linked meeting, otherwise the creation year.
 import { activeRows } from "@/lib/trash-visibility";
-import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boards, cards, cardMeetingLinks, cashbooks, financeBoards, fiscalYears, meetings } from "@/lib/db/schema";
 import { berlinYearMonth } from "@/lib/dates";
@@ -46,9 +46,13 @@ export async function accountFinanceBoardId(accountId: number, year: number, rea
 /** Ob die Finanzübersicht eines dieser Konten für das Jahr endgültig gesperrt ist. */
 export async function closedAccountYear(accountIds: number[], year: number, reader: Reader = db): Promise<boolean> {
   if (!accountIds.length) return false;
-  const rows = await reader.select({ id: financeBoards.id }).from(financeBoards)
-    .where(and(activeRows.financeBoards, inArray(financeBoards.accountId, accountIds), eq(financeBoards.year, year), isNotNull(financeBoards.closedAt))).for("share");
-  return rows.length > 0;
+  // Auch noch offene Finanzübersichten per FOR SHARE sperren (aufsteigend nach ID),
+  // damit ein paralleles closeFinanceBoard (FOR UPDATE) zuverlässig serialisiert wird.
+  const rows = await reader.select({ id: financeBoards.id, closedAt: financeBoards.closedAt }).from(financeBoards)
+    .where(and(activeRows.financeBoards, inArray(financeBoards.accountId, accountIds), eq(financeBoards.year, year)))
+    .orderBy(asc(financeBoards.id))
+    .for("share");
+  return rows.some((row) => row.closedAt != null);
 }
 
 /** Title catalog of an account for a plan year; falls back to the account's former catalog setting. */

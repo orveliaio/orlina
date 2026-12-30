@@ -30,5 +30,5 @@ export async function GET(
   return cardChangeSSE(request.signal, (c) => c.boardId === boardId, async () => {
     const current = await resolveSessionUser(session);const currentBoard = await getBoardById(boardId);
     return !!current && !!currentBoard && await canAccessBoard(current,currentBoard);
-  });
+  }, String(user.id));
 }

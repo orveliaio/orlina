@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 "use client";
-import { useActionState } from "react";
-import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
 import { useServerSelection, useServerValue } from "@/components/useServerValue";
 import { saveLockColumnsAction } from "@/app/intern/board/[id]/einstellungen/lock-actions";
 
@@ -27,8 +25,7 @@ export function LockColumnsForm({ boardId, statuses, completedStatusId, expiredS
     /** Kennung des gespeicherten Stands (`boardSettingsRevisions`). */
     revision: string;
 }) {
-    const [state, action, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => saveLockColumnsAction(boardId, previous, form)), {});
-    const formRef = useRetainedForm();
+    const [state, action, pending, formRef] = useRetainedFormAction((previous: State, form: FormData): Promise<State> => saveLockColumnsAction(boardId, previous, form), {});
     const [selected, setSelected] = useServerSelection(statuses.filter(s => s.isLockColumn).map(s => s.id));
     const [amendments, setAmendments] = useServerSelection(statuses.filter(s => s.allowsAmendment).map(s => s.id));
     const [completed, setCompleted] = useServerValue(completedStatusId ? String(completedStatusId) : "");

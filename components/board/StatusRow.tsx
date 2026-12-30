@@ -34,6 +34,7 @@ export function StatusRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-live-refresh-block={isDragging}
       className={`card flex flex-wrap items-center gap-2 p-3 ${
         isDragging ? "opacity-60 ring-2 ring-brand-400" : ""
       }`}
@@ -42,8 +43,8 @@ export function StatusRow({
         type="button"
         {...attributes}
         {...listeners}
-        className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted hover:bg-neutral-100 hover:text-slate-600 active:cursor-grabbing"
-        aria-label="Zum Sortieren ziehen"
+        className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted hover:bg-neutral-100 hover:text-slate-600 focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing"
+        aria-label={`Spalte „${status.name}“ sortieren`}
         title="Ziehen zum Sortieren"
       >
         <Icon icon={GripVertical} />
@@ -57,7 +58,7 @@ export function StatusRow({
         </SubmitButton>
         {state.error && <span role="alert" className="text-sm text-red-600 max-sm:order-last max-sm:w-full">{state.error}</span>}
         {state.success && (
-          <span className="text-sm text-green-600 max-sm:order-last max-sm:w-full">{state.success}</span>
+          <span role="status" className="text-sm text-green-600 max-sm:order-last max-sm:w-full">{state.success}</span>
         )}
       </form>
 

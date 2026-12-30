@@ -6,7 +6,7 @@
  * Rechnungsnummer. Nur ein Hinweis, blockiert nie. Genannt werden ausschließlich
  * Stellen, die die Person selbst sehen darf.
  */
-import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { attachments, boards, cards, cashbookEntries, type User } from "@/lib/db/schema";
 import { canAccessBoard } from "@/lib/authz";
@@ -46,9 +46,18 @@ export async function cardInvoiceDuplicates(user: User, cardId: number, files: r
 export async function cashbookInvoiceDuplicates(entry: { id: number; cashbookId: number; files: CashbookFile[] }): Promise<Map<string, InvoiceDuplicate[]>> {
   const result = new Map<string, InvoiceDuplicate[]>(), own = entry.files.filter((file) => !file.obsolete && file.invoice && invoiceKey(file.invoice));
   if (!own.length) return result;
-  const numbers = [...new Set(own.map((file) => file.invoice!.number))];
+  // Alle Vorgänge dieses Kassenbuchs laden, die E-Rechnungsdaten enthalten (plus Korrekturkette),
+  // damit normalisierte Rechnungsnummern („RE-2026-001“ vs. „re 2026/001“) zuverlässig gefunden werden.
   const rows = await db.select({ id: cashbookEntries.id, correctsId: cashbookEntries.correctsId, bookingNumber: cashbookEntries.bookingNumber, files: cashbookEntries.files }).from(cashbookEntries)
-    .where(and(activeRows.cashbookEntries, eq(cashbookEntries.cashbookId, entry.cashbookId), or(eq(cashbookEntries.id, entry.id), and(ne(cashbookEntries.id, entry.id), or(...numbers.map((number) => sql`${cashbookEntries.files} @> ${JSON.stringify([{ invoice: { number } }])}::jsonb`))))))
+    .where(and(
+      activeRows.cashbookEntries,
+      eq(cashbookEntries.cashbookId, entry.cashbookId),
+      or(
+        eq(cashbookEntries.id, entry.id),
+        sql`${cashbookEntries.correctsId} IS NOT NULL`,
+        sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${cashbookEntries.files}) AS f WHERE f ? 'invoice' AND f->>'invoice' IS NOT NULL)`,
+      ),
+    ))
     .orderBy(cashbookEntries.id);
   const corrects = new Map(rows.map((row) => [row.id, row.correctsId]));
   const root = (id: number): number => { let current = id; for (let next = corrects.get(current); next != null; next = corrects.get(current)) current = next; return current; };

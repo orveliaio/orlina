@@ -21,7 +21,9 @@ function internalIssuer(): string {
 function toInternal(url: string): string {
   const pub = publicIssuer();
   const int = internalIssuer();
-  if (pub !== int && url.startsWith(pub)) return int + url.slice(pub.length);
+  if (pub !== int && (url === pub || url.startsWith(`${pub}/`) || url.startsWith(`${pub}?`))) {
+    return int + url.slice(pub.length);
+  }
   return url;
 }
 
@@ -93,10 +95,10 @@ async function getEndpoints(): Promise<Endpoints> {
     eps = {
       authorize: d.authorization_endpoint,
       endSession: d.end_session_endpoint,
-      token: toInternal(d.token_endpoint),
-      userinfo: toInternal(d.userinfo_endpoint),
-      jwks: toInternal(d.jwks_uri),
-      revoke: toInternal(d.revocation_endpoint),
+      token: d.token_endpoint ? toInternal(d.token_endpoint) : "",
+      userinfo: d.userinfo_endpoint ? toInternal(d.userinfo_endpoint) : "",
+      jwks: d.jwks_uri ? toInternal(d.jwks_uri) : "",
+      revoke: d.revocation_endpoint ? toInternal(d.revocation_endpoint) : "",
       introspect: d.introspection_endpoint ? toInternal(d.introspection_endpoint) : "",
     };
     // Pflicht-Endpunkte vorhanden? Sonst Fallback.
@@ -229,6 +231,7 @@ export async function revokeToken(
   if (!token) return;
   try {
     const { revoke } = await getEndpoints();
+    if (!revoke) return;
     const body = new URLSearchParams({ token });
     if (hint) body.set("token_type_hint", hint);
     await fetch(revoke, {
@@ -254,6 +257,7 @@ export async function fetchUserInfo(
   if (!accessToken) return null;
   try {
     const { userinfo } = await getEndpoints();
+    if (!userinfo) return null;
     const res = await fetch(userinfo, {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),

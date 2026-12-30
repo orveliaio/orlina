@@ -12,6 +12,7 @@ import { boardStatuses, cards } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { canEditBoard, getBoardById } from "@/lib/authz";
 import { doneSinceForStatus } from "@/lib/done-archive";
+import { parseDbId } from "@/lib/ids";
 import { CardMoveError, lockColumnOrder, lockOpenBoard } from "@/lib/card-move";
 
 /** Holt eine archivierte Karte zurück aufs Board (erste Spalte, ans Ende). */
@@ -20,6 +21,7 @@ export async function restoreCardAction(
   cardId: number,
 ): Promise<void> {
   const user = await requireUser();
+  if (parseDbId(cardId) == null) return;
   const board = await getBoardById(boardId);
   if (!board || !(await canEditBoard(user, board))) return;
 
@@ -29,29 +31,33 @@ export async function restoreCardAction(
       await lockOpenBoard(tx, board);
       // Nur eine weiterhin weggeräumte Karte: Eine veraltete Archivseite setzte sie sonst zurück in die erste Spalte.
       const [card] = await tx
-        .select({ id: cards.id })
+        .select({ id: cards.id, lockedAt: cards.lockedAt, statusId: cards.statusId })
         .from(cards)
         .where(and(activeRows.cards, eq(cards.id, cardId), eq(cards.boardId, boardId), isNotNull(cards.archivedAt)))
         .for("update");
       if (!card) return;
-      const [first] = await tx
-        .select({ id: boardStatuses.id })
-        .from(boardStatuses)
-        .where(and(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
-        .orderBy(asc(boardStatuses.position))
-        .limit(1);
-      if (!first) return;
+      let targetStatusId = card.statusId;
+      if (!card.lockedAt) {
+        const [first] = await tx
+          .select({ id: boardStatuses.id })
+          .from(boardStatuses)
+          .where(and(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
+          .orderBy(asc(boardStatuses.position))
+          .limit(1);
+        if (!first) return;
+        targetStatusId = first.id;
+      }
       const [maxRow] = await tx
         .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
         .from(cards)
-        .where(and(activeRows.cards, eq(cards.boardId, boardId), eq(cards.statusId, first.id), isNull(cards.archivedAt)));
+        .where(and(activeRows.cards, eq(cards.boardId, boardId), eq(cards.statusId, targetStatusId), isNull(cards.archivedAt)));
       await tx
         .update(cards)
         .set({
           archivedAt: null,
-          statusId: first.id,
+          statusId: targetStatusId,
           position: (maxRow?.m ?? -1) + 1,
-          doneSince: doneSinceForStatus(effectiveDoneStatusId(board), first.id, null),
+          doneSince: card.lockedAt ? null : doneSinceForStatus(effectiveDoneStatusId(board), targetStatusId, null),
           updatedAt: new Date(),
         })
         .where(eq(cards.id, cardId));

@@ -45,7 +45,8 @@ export function UploadQueue({ upload, label = "Dateien hochladen", onBusy, disab
       }
     } finally { running.current = false; onBusy?.(false); }
   }
-  return <div className="space-y-3">
+  const uploading = entries.some((entry) => entry.state === "queued" || entry.state === "uploading");
+  return <div className="space-y-3" data-live-refresh-block={uploading}>
     <FileInput multiple hideStatus label={label} accept={accept} disabled={disabled}
       onFiles={(files) => { beforeQueue?.(files); list.current.push(...files.map((file): Entry => ({ id: nextId.current++, file, state: "queued" }))); publish(); void run(); }} />
     {entries.length > 0 && <ul className="divide-y divide-subtle overflow-hidden rounded-lg border border-subtle bg-surface text-sm" aria-live="polite">

@@ -23,6 +23,7 @@ import { generateCashbookPdf, signCashbookPdf, prepareSecondCashbookSignature, s
 import { addWorkingFile, addWorkingLink, removeWorkingFile } from "@/lib/cashbook/working-files";
 import { MAX_INCOME_DOCUMENTS, postCashbookIncome, type IncomeUpload, saveCashbookOpeningBalance } from "@/lib/cashbook/income";
 import { parseEuroToCents } from "@/lib/money";
+import { parseDbId } from "@/lib/ids";
 import type { SavePdfInput, SavePdfResult } from "@/app/intern/card/[id]/pdf-actions";
 export type CashbookActionState = {
     error?: string;
@@ -42,7 +43,7 @@ catch (error) {
     return { error: error instanceof z.ZodError ? "Bitte alle Einstellungen prüfen: Eine Eingabe ist ungültig oder zu lang." : userMessage(error, "Speichern fehlgeschlagen. Bitte aktualisieren und erneut versuchen.") };
 } }
 export async function configCashbookAction(id: number, revision: number, config: CashbookConfig, financeBoardId?:number|null, year?:number, accountId?:number|null) { const user = await requireUser(); await requireCashbook(user, id, "manage"); return run(() => saveCashbookConfig(user, id, revision, { ...config, templatePath: null, mapping: {} }, financeBoardId, year, accountId)); }
-export async function grantCashbookAction(id: number, kind: "user" | "group", subjectId: number, access: "read" | "write" | "remove") { const user = await requireUser(); if (!["user", "group"].includes(kind) || !["read", "write", "remove"].includes(access) || !Number.isSafeInteger(subjectId) || subjectId < 1)
+export async function grantCashbookAction(id: number, kind: "user" | "group", subjectId: number, access: "read" | "write" | "remove") { const user = await requireUser(); if (!["user", "group"].includes(kind) || !["read", "write", "remove"].includes(access) || parseDbId(subjectId) == null)
     return { error: "Ungültige Freigabe." }; return run(() => saveCashbookGrant(user, id, kind, subjectId, access)); }
 export async function draftCashbookAction(bookId: number, id: number | null, revision: number, data: unknown, role: CashbookRole) { const user = await requireUser(); return run(() => saveCashbookDraft(user, bookId, id, revision, data, role)); }
 export async function transitionCashbookAction(id: number, revision: number, action: "submit" | "return" | "authorize" | "office" | "bookingDate" | "resolveFlag" | "takeOver", options: {
@@ -120,6 +121,7 @@ export async function trashCashbookAction(id:number,confirmation?:string,cashboo
 export async function annexBPayeeAction(bookId: number, cardId: number): Promise<{ holder?: string; iban?: string; bank?: string; error?: string }> {
   const user = await requireUser();
   const { book } = await requireCashbook(user, bookId, "write");
+  if (parseDbId(cardId) == null) return { error: "Dieser Antrag ist in diesem Kassenbuch nicht auswählbar." };
   const candidate = (await cashbookCandidates(user, book)).find((entry) => entry.id === cardId);
   if (!candidate) return { error: "Dieser Antrag ist in diesem Kassenbuch nicht auswählbar." };
   const version = await currentVersion(cardId);

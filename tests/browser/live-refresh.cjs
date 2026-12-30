@@ -25,11 +25,13 @@ writeFileSync(join(output,'index.html'),'<!doctype html><html><body><div id="roo
     close(){window.removeEventListener('fixture-change',this.listener);}
    };
   });
-  const load=async()=>{await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.refreshCount>=1);};
+  const load=async()=>{await page.goto(`http://127.0.0.1:${server.address().port}`);await page.getByLabel('Titel',{exact:true}).waitFor();};
   const changed=()=>page.evaluate(()=>window.dispatchEvent(new Event('fixture-change')));
   const count=()=>page.evaluate(()=>window.refreshCount);
   const quiet=async()=>{await page.waitForTimeout(2600);assert.equal(await page.getByText('Neue Änderungen verfügbar',{exact:true}).count(),0);};
   await load();
+  // Initial stream connect must not trigger a redundant refresh right after SSR hydration.
+  await page.waitForTimeout(600);assert.equal(await count(),0);
   // Pure focus or clean modal quietly delays updates without suggesting a draft.
   await page.getByLabel('Titel',{exact:true}).focus();let before=await count();await changed();await quiet();assert.equal(await count(),before);
   await page.getByLabel('Titel',{exact:true}).blur();await page.waitForFunction(n=>window.refreshCount>n,before);

@@ -64,7 +64,7 @@ function FilterForm({
   const [selected, setSelected] = useServerSelection(selectedRegisters ?? registers.map((r) => r.id));
   const filtered = q !== "" || year !== "" || status !== "active" || selectedRegisters !== null || (visibility ?? "all") !== "all" || sort !== "decided_desc";
   return (
-    <form ref={form} action={action} onSubmit={onSubmit} aria-busy={loading} method="get" autoComplete="off" role="search" aria-label="Beschlüsse durchsuchen" className="card divide-y divide-subtle">
+    <form ref={form} data-live-refresh-filter action={action} onSubmit={onSubmit} aria-busy={loading} method="get" autoComplete="off" role="search" aria-label="Beschlüsse durchsuchen" className="card divide-y divide-subtle">
       <div className="space-y-3 p-3 sm:p-4">
         <div className="flex gap-2">
           <label className="relative block min-w-0 flex-1">

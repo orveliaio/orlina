@@ -6,9 +6,23 @@ import { and as trashAnd } from "drizzle-orm";
 import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boards, cards } from "@/lib/db/schema";
+import { berlinDay } from "@/lib/dates";
+import { berlinInputDate } from "@/lib/meetings/validation";
+
+/** Wandelt einen Berliner Kalendertag + HH:MM unabhängig von TZ des Containers in UTC um. */
+function berlinWallTime(isoDay: string, hh: string, mm: string): Date {
+  const target = `${isoDay}T${hh}:${mm}`;
+  const wall = Date.parse(`${target}:00Z`);
+  let result = wall;
+  for (let i = 0; i < 3; i++) {
+    const represented = Date.parse(`${berlinInputDate(new Date(result))}:00Z`);
+    result += wall - represented;
+  }
+  return new Date(result);
+}
 
 /**
- * Berechnet den letzten Zeitpunkt „HH:MM" am oder vor `now` (lokale Zeit).
+ * Berechnet den letzten Zeitpunkt „HH:MM" am oder vor `now` in Europe/Berlin.
  * Karten, die seit vor diesem Zeitpunkt in der Done-Spalte liegen, werden
  * archiviert — so lebt jede erledigte Karte bis zum nächsten „Tageswechsel".
  */
@@ -18,9 +32,13 @@ export function sweepCutoff(sweepTime: string, now: Date): Date | null {
   const h = Number(m[1]);
   const min = Number(m[2]);
   if (h > 23 || min > 59) return null;
-  const at = (dayOffset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, h, min);
-  const todayT = at(0);
-  return now.getTime() >= todayT.getTime() ? todayT : at(-1);
+  const hh = String(h).padStart(2, "0");
+  const mm = String(min).padStart(2, "0");
+  const todayIso = berlinDay(now);
+  const todayT = berlinWallTime(todayIso, hh, mm);
+  if (now.getTime() >= todayT.getTime()) return todayT;
+  const prevIso = new Date(Date.parse(`${todayIso}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  return berlinWallTime(prevIso, hh, mm);
 }
 
 /** Setzt/entfernt done_since beim Spaltenwechsel. */
@@ -79,17 +97,20 @@ export async function sweepDoneColumns(now: Date = new Date()): Promise<number> 
 
 // --- Scheduler (eine Instanz je Prozess) -----------------------------------
 const g = globalThis as unknown as { __doneSchedulerStarted?: boolean };
+let sweepRunning = false;
 
 /** Startet den Minuten-Scheduler (idempotent). */
 export function startDoneArchiveScheduler(): void {
   if (g.__doneSchedulerStarted) return;
   g.__doneSchedulerStarted = true;
   const tick = () => {
-    sweepDoneColumns().catch((e) =>
-      console.error("[done-archive] Sweep fehlgeschlagen:", e),
-    );
+    if (sweepRunning) return;
+    sweepRunning = true;
+    sweepDoneColumns()
+      .catch((e) => console.error("[done-archive] Sweep fehlgeschlagen:", e instanceof Error ? e.name : "Error"))
+      .finally(() => { sweepRunning = false; });
   };
   // Beim Start einmal laufen, danach jede Minute.
   tick();
-  setInterval(tick, 60 * 1000);
+  setInterval(tick, 60 * 1000).unref();
 }

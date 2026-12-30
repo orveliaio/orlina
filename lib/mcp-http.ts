@@ -23,7 +23,7 @@ export function oauthRate(req: Request, scope: string, limit = 60) {
 }
 export async function oauthForm(req: Request) {
   if (
-    req.headers.get("content-type")?.split(";")[0] !==
+    req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
     "application/x-www-form-urlencoded"
   )
     return null;

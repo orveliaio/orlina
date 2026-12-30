@@ -38,6 +38,7 @@ export async function convertLegacyBoard(user: User, boardId: number, confirmati
     if (!admin?.isActive || admin.role !== "admin") throw new BoardConversionError("Nur Administrationskonten dürfen Boards umwandeln.");
     const [board] = await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, boardId))).for("update");
     if (!board) throw new BoardConversionError("Das Board ist nicht verfügbar.");
+    if (board.closedAt) throw new BoardConversionError("Dieses Board ist bereits gesperrt und kann nicht umgewandelt werden.");
     if (board.isApplicationBoard) throw new BoardConversionError("Dieses Board ist bereits ein Antragsboard.");
     if (board.inventoryBoardId != null) throw new BoardConversionError("Leihvorgangsboards können nicht umgewandelt werden.");
     if (board.attachmentFields != null) throw new BoardConversionError("Nur Boards aus der Zeit vor den Boardtypen können umgewandelt werden. Bitte ein neues Antragsboard anlegen.");

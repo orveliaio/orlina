@@ -36,6 +36,7 @@ export function ResyncProfileButton() {
       </button>
       {msg && (
         <span
+          role={msg.ok ? "status" : "alert"}
           className={`text-sm ${msg.ok ? "text-green-600" : "text-red-600"}`}
         >
           {msg.text}

@@ -4,11 +4,12 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { inventoryBoards, users, type User } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
+import { parseDbId } from "@/lib/ids";
 import { typedConfirmationError } from "@/lib/confirmation";
 export async function setConfirmedInventoryFlag(actor:User,boardId:number,field:"isPublic"|"includeInOverview",enabled:boolean,confirmation:unknown){
   const word=field==="isPublic"?(enabled?"ÖFFENTLICH":"VERBERGEN"):(enabled?"EINBEZIEHEN":"AUSSCHLIESSEN");
   const invalid=typedConfirmationError(confirmation,word);if(invalid)return invalid;
-  if(!Number.isSafeInteger(boardId)||boardId<1||typeof enabled!=="boolean")return {error:"Ungültige Änderung."};
+  if(parseDbId(boardId)==null||typeof enabled!=="boolean")return {error:"Ungültige Änderung."};
   return db.transaction(async tx=>{
     const [board]=await tx.select({id:inventoryBoards.id}).from(inventoryBoards).where(and(activeRows.inventoryBoards,eq(inventoryBoards.id,boardId))).for("update");
     const [user]=await tx.select().from(users).where(eq(users.id,actor.id)).for("share");

@@ -6,7 +6,7 @@
 import { Icon } from "@/components/ui/Icon";
 import { ChevronRight, Package, Search, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { Fragment, memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { InventoryItemView } from "@/lib/inventory-items";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/Segmented";
@@ -61,7 +61,7 @@ const itemHref = (id: number) => `/intern/inventar/item/${id}`;
 /** Spaltenspezifische Zellklassen: Kennungen/Daten/Beträge ohne Umbruch. */
 function cellClass(key: string, first: boolean, indent: boolean): string {
   if (first)
-    return `${T.td} sticky left-0 z-[1] min-w-[15rem] bg-surface transition-colors duration-fast group-hover:bg-surface-hover ${indent ? "pl-10" : ""}`;
+    return `${T.td} min-w-[10rem] bg-surface transition-colors duration-fast group-hover:bg-surface-hover md:sticky md:left-0 md:z-[1] md:min-w-[15rem] ${indent ? "pl-10" : ""}`;
   switch (key) {
     case "number":
     case "serial_number":
@@ -104,6 +104,10 @@ export function InventoryBoardView({
   const router = useRouter();
   const [options, setOptions] = useState<GroupedOpts>(initialOptions);
   const [createOpen, setCreateOpen] = useState(false);
+
+  useEffect(() => {
+    setOptions(initialOptions);
+  }, [initialOptions]);
 
   const [query, setQuery] = useState("");
   // Tippen bleibt flüssig: die Tabelle filtert mit leicht verzögertem Wert.
@@ -323,7 +327,7 @@ export function InventoryBoardView({
                     <th
                       key={c.key}
                       scope="col"
-                      className={`${c.key === "price" ? T.thRight : T.th} ${i === 0 ? "sticky left-0 z-[2] bg-sunken" : ""}`}
+                      className={`${c.key === "price" ? T.thRight : T.th} ${i === 0 ? "bg-sunken md:sticky md:left-0 md:z-[2]" : ""}`}
                     >
                       {c.label}
                     </th>
@@ -442,7 +446,7 @@ const GroupRow = memo(function GroupRow({
           onClick={() => onToggle(groupKey)}
           className="flex min-h-11 w-full items-center px-4 py-2 text-left outline-none focus-visible:shadow-focus"
         >
-          <span className="sticky left-4 inline-flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex flex-wrap items-center gap-2.5 md:sticky md:left-4">
             <span
               className={`inline-flex text-muted transition-transform duration-base ${open ? "rotate-90" : ""}`}
             >
@@ -494,7 +498,7 @@ const ItemRow = memo(function ItemRow({
 
 function NameCell({ item }: { item: BoardItemRow }) {
   return (
-    <span className="flex items-center gap-2 whitespace-nowrap">
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 md:flex-nowrap md:whitespace-nowrap">
       <Link
         href={itemHref(item.id)}
         prefetch={false}

@@ -29,7 +29,7 @@ export function applicationPdfFileName(number: string | null, version: number): 
 export async function versionPdfData(versionId: number, sealFingerprint: string | null): Promise<ApplicationPdfData | null> {
   const [version] = await db.select().from(applicationVersions).where(eq(applicationVersions.id, versionId));
   if (!version) return null;
-  const [card] = await db.select({ number: cards.number }).from(cards).where(eq(cards.id, version.cardId));
+  const [card] = await db.select({ number: cards.number }).from(cards).where(and(activeRows.cards, eq(cards.id, version.cardId)));
   if (!card) return null;
   const payload = versionPayload(version);
   const items = await versionItems(version.id);
@@ -56,6 +56,17 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
     const [version] = await db.select().from(applicationVersions).where(eq(applicationVersions.id, versionId));
     if (!version) return true;
     if (version.pdfAttachmentId != null) { await db.delete(applicationPdfJobs).where(eq(applicationPdfJobs.versionId, versionId)); return true; }
+    const [cardMeta] = await db.select({ lockedAt: cards.lockedAt }).from(cards).where(and(activeRows.cards, eq(cards.id, version.cardId)));
+    if (!cardMeta) return true;
+    // Eine bereits irreversibel gesperrte Karte erlaubt keine neuen Antrags-PDF-Anhänge mehr (Trigger enforce_frozen_card_child).
+    // Abgelaufenen Auftrag sauber abschließen, statt Chromium dauerhaft in einer Endlosschleife zu starten.
+    if (cardMeta.lockedAt) {
+      await db.transaction(async (tx) => {
+        await tx.update(applicationVersions).set({ pdfState: "failed" }).where(and(eq(applicationVersions.id, versionId), sql`${applicationVersions.pdfAttachmentId} is null`));
+        await tx.delete(applicationPdfJobs).where(eq(applicationPdfJobs.versionId, versionId));
+      });
+      return true;
+    }
     const certificate = await activeSealCertificate();
     const data = await versionPdfData(versionId, certificate?.fingerprintSha256 ?? null);
     if (!data) return true;
@@ -65,9 +76,14 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
     const saved = await saveAntragBuffer(version.cardId, applicationPdfFileName(data.number, version.version), bytes, "application/pdf");
     savedPath = saved.relPath;
     const attached = await db.transaction(async (tx) => {
-      const [card] = await tx.select({ id: cards.id, boardId: cards.boardId }).from(cards).where(eq(cards.id, version.cardId)).for("update");
+      const [card] = await tx.select({ id: cards.id, boardId: cards.boardId, lockedAt: cards.lockedAt }).from(cards).where(and(activeRows.cards, eq(cards.id, version.cardId))).for("update");
       const [fresh] = await tx.select().from(applicationVersions).where(eq(applicationVersions.id, versionId)).for("update");
       if (!card || !fresh || fresh.pdfAttachmentId != null) return false;
+      if (card.lockedAt) {
+        await tx.update(applicationVersions).set({ pdfState: "failed" }).where(eq(applicationVersions.id, versionId));
+        await tx.delete(applicationPdfJobs).where(eq(applicationPdfJobs.versionId, versionId));
+        return false;
+      }
       // Eine inzwischen ersetzte Fassung wird direkt als „Frühere Fassung“ abgelegt.
       const kind = fresh.supersededAt ? "previous_version" as const : "finance_request" as const;
       const [attachment] = await tx.insert(attachments).values({ cardId: version.cardId, kind, filename: saved.filename, path: saved.relPath, mime: "application/pdf", size: saved.size }).returning();

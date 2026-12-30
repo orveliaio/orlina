@@ -74,9 +74,12 @@ export function ReceiptSection({ cardId, canUpload, canEdit = false, canAssign =
       {canEdit && <div className="mt-2"><DeleteConfirm action={deleteAttachmentAction.bind(null, cardId, a.id)} requireWord={false} buttonLabel="Quittung entfernen" title="Quittung entfernen" message="Diese Quittung für 30 Tage in den Papierkorb des Boards verschieben? Du kannst sie dort wiederherstellen." /></div>}
     </div>)}
     {!items.length && <p className="text-sm text-muted">Noch keine Quittungen vorhanden.</p>}
-    {canUpload && <form ref={formRef} noValidate action={action} className={UPLOAD_ROW}><FileInput name="file" accept={RECEIPT_ACCEPT} required /><button disabled={pending} className="btn-secondary shrink-0">{pending ? "Wird hochgeladen …" : "Neue Quittung hinzufügen"}</button></form>}
+    {canUpload && <form ref={formRef} noValidate action={action} className={UPLOAD_ROW}>
+      <FileInput name="file" accept={RECEIPT_ACCEPT} required />
+      <button disabled={pending} className="btn-secondary shrink-0">{pending ? "Wird hochgeladen …" : "Neue Quittung hinzufügen"}</button>
+      {state.error && <p role="alert" className="w-full text-sm text-red-700">{state.error}</p>}
+      {state.success && <p role="status" className="w-full text-sm text-success-700">{state.success}</p>}
+    </form>}
     {canUpload && <p className="text-xs text-muted">PDF oder E-Rechnung (XML). Aus einer XML-Rechnung erzeugt Orlina eine lesbare PDF-Fassung; das Original bleibt gespeichert.</p>}
-    {state.error && <p role="alert" className="text-sm text-red-700">{state.error}</p>}
-    {state.success && <p role="status" className="text-sm text-success-700">{state.success}</p>}
   </section>;
 }

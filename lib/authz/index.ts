@@ -27,8 +27,8 @@ import { requireUser } from "@/lib/auth";
 import { archivedFiscalYearIds, isArchiveReader, isFiscalYearArchived } from "@/lib/archive-access";
 
 /** Gruppen-IDs eines Nutzers. */
-export async function getUserGroupIds(userId: number): Promise<number[]> {
-  const rows = await db
+export async function getUserGroupIds(userId: number, reader: Pick<typeof db, "select"> = db): Promise<number[]> {
+  const rows = await reader
     .select({ groupId: userGroups.groupId })
     .from(userGroups)
     .where(trashAnd(activeRows.userGroups, eq(userGroups.userId, userId)));

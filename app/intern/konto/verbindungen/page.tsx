@@ -51,10 +51,7 @@ export default async function ConnectionsPage() {
       )}
       {grants.map(({ grant: g, name }) => (
         <McpConnection
-          key={`${g.id}-${g.scope}-${g.restricted}-${rows
-            .filter((r) => r.grantId === g.id)
-            .map((r) => r.boardId)
-            .join(",")}`}
+          key={g.id}
           boards={boards}
           connection={{
             id: g.id,

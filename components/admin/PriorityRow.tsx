@@ -3,8 +3,8 @@
 
 "use client";
 
-import { useState } from "react";
 import { useFormAction } from "@/components/useFormAction";
+import { singleLine, useServerValue } from "@/components/useServerValue";
 import { Select } from "@/components/Select";
 import { SubmitButton } from "@/components/SubmitButton";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
@@ -24,8 +24,8 @@ export function PriorityRow({
     updatePriorityAction.bind(null, priority.id),
     {} as State,
   );
-  const [label, setLabel] = useState(priority.label);
-  const [color, setColor] = useState(priority.color);
+  const [label, setLabel] = useServerValue(priority.label, singleLine);
+  const [color, setColor] = useServerValue(priority.color);
 
   return (
     <div className="card flex flex-wrap items-end gap-3 p-4">
@@ -64,6 +64,7 @@ export function PriorityRow({
         <SubmitButton className="btn-primary w-full sm:w-32">Speichern</SubmitButton>
         {(state.error || state.success) && (
           <span
+            role={state.error ? "alert" : "status"}
             className={`text-sm ${
               state.error ? "text-red-600" : "text-green-600"
             }`}

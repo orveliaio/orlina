@@ -50,7 +50,7 @@ export function LoanQuantityEditor({
 
   return (
     <div className="card space-y-4 p-5">
-      <div className="flex flex-wrap gap-x-8 gap-y-2">
+      <dl className="flex flex-wrap gap-x-8 gap-y-2">
         <div>
           <dt className="text-xs text-muted">
             Angefragte Stückzahl
@@ -63,7 +63,7 @@ export function LoanQuantityEditor({
           </dt>
           <dd className="text-lg font-semibold text-emerald-700">{confirmed}</dd>
         </div>
-      </div>
+      </dl>
 
       <div>
         <p className="mb-1 text-sm font-medium text-slate-700">

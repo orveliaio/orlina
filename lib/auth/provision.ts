@@ -85,14 +85,32 @@ export async function provisionUser(claims: Claims, { fullProfile = false } = {}
       [user] = await db.select().from(users).where(eq(users.sub, sub)).limit(1);
     }
     if (!user) {
-      [user] = await db
+      const [byName] = await db
         .select()
         .from(users)
         .where(eq(users.username, username))
         .limit(1);
+      if (byName) {
+        if (byName.isSystem || (byName.sub && byName.sub !== sub)) {
+          return { ok: false, error: "username_conflict" };
+        }
+        [user] = await db
+          .update(users)
+          .set({ sub })
+          .where(and(eq(users.id, byName.id), or(isNull(users.sub), eq(users.sub, sub))))
+          .returning();
+        if (!user) {
+          [user] = await db.select().from(users).where(eq(users.id, byName.id)).limit(1);
+          if (user?.isSystem || (user?.sub && user.sub !== sub)) {
+            return { ok: false, error: "username_conflict" };
+          }
+        }
+      }
     }
     if (!user) return { ok: false, error: "provision_failed" };
   }
+
+  if (user.isSystem || user.sub !== sub) return { ok: false, error: "username_conflict" };
 
   // App-seitiger Kill-Switch
   if (!user.isActive) return { ok: false, error: "inactive" };
@@ -104,25 +122,45 @@ export async function provisionUser(claims: Claims, { fullProfile = false } = {}
   // Login. Sonst wäre ein bewusstes Herabstufen des ADMIN_USER wirkungslos
   // (Spec: „wird beim ERSTEN Login automatisch Admin").
 
-  // Profilbild aus dem SSO übernehmen.
+  // Profilbild aus dem SSO übernehmen (Datei-I/O vor DB-Update; alte Datei erst nach Commit entfernen).
+  let newAvatarPath: string | null = null;
+  let clearAvatar = false;
   if (claims.picture) {
     const buf = await fetchPicture(claims.picture);
     if (buf) {
       try {
-        const rel = await processAndSaveAvatar(user.id, buf);
-        if (user.avatarPath) await deleteAvatarFile(user.avatarPath);
-        patch.avatarPath = rel;
+        newAvatarPath = await processAndSaveAvatar(user.id, buf);
+        patch.avatarPath = newAvatarPath;
       } catch {
         /* Bildverarbeitung fehlgeschlagen — ignorieren */
       }
     }
   } else if (fullProfile && user.avatarPath) {
-    await deleteAvatarFile(user.avatarPath);
+    clearAvatar = true;
     patch.avatarPath = null;
   }
 
   if (Object.keys(patch).length) {
-    await db.update(users).set(patch).where(eq(users.id, user.id));
+    let supersededAvatar: string | null = null;
+    try {
+      await db.transaction(async (tx) => {
+        if (newAvatarPath || clearAvatar) {
+          const [locked] = await tx
+            .select({ avatarPath: users.avatarPath })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .for("update");
+          supersededAvatar = locked?.avatarPath ?? null;
+        }
+        await tx.update(users).set(patch).where(eq(users.id, user.id));
+      });
+    } catch (err) {
+      if (newAvatarPath) await deleteAvatarFile(newAvatarPath).catch(() => {});
+      throw err;
+    }
+    if (supersededAvatar && supersededAvatar !== newAvatarPath) {
+      await deleteAvatarFile(supersededAvatar).catch(() => {});
+    }
   }
   return { ok: true, userId: user.id, sessionVersion: user.sessionVersion };
 }

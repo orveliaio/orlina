@@ -20,6 +20,7 @@ const card = (boardId: number, statusId: number, title: string, more: Partial<ty
 test("Karten in Done- und Abschlussspalten gelten nicht mehr als überfällig", async () => {
   const [user] = await db.insert(s.users).values({ username: `zahlen-${randomUUID()}`, role: "user" }).returning();
   const [applications, tasks] = await db.insert(s.boards).values([{ name: "Anträge", ownerId: user.id, isApplicationBoard: true }, { name: "Aufgaben", ownerId: user.id }]).returning();
+  await db.insert(s.boardCardFields).values([{ boardId: applications.id, fieldKey: "assignee", visible: true, position: 0 }, { boardId: tasks.id, fieldKey: "assignee", visible: true, position: 0 }]);
   const [open, paid, expired] = await db.insert(s.boardStatuses).values([{ boardId: applications.id, name: "Offen" }, { boardId: applications.id, name: "Bezahlt" }, { boardId: applications.id, name: "Verfallen" }]).returning();
   const [todo, done] = await db.insert(s.boardStatuses).values([{ boardId: tasks.id, name: "Offen" }, { boardId: tasks.id, name: "Fertig" }]).returning();
   await db.update(s.boards).set({ completedStatusId: paid.id, expiredStatusId: expired.id }).where(eq(s.boards.id, applications.id));

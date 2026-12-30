@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { randomBytes } from "node:crypto";
 import {
   PDFArray,
   PDFHexString,
@@ -19,16 +20,104 @@ import {
   pushGraphicsState,
   rgb,
 } from "pdf-lib";
-import { SignPdf } from "@signpdf/signpdf";
 import { P12Signer } from "@signpdf/signer-p12";
 import { pdflibAddPlaceholder } from "@signpdf/placeholder-pdf-lib";
 import { appendPdfRevision, documentHasSignatures, EncryptedPdfError } from "@/lib/pdf-incremental";
-import { placeVisibleBox, refreshFieldAppearances, sanitizeWinAnsi } from "@/lib/pdf-edit";
+import { placeVisibleBox, refreshFieldAppearances, safeFieldName, sanitizeWinAnsi } from "@/lib/pdf-edit";
 
 const SIGNATURE_LENGTH = 30000;
-// Gleiche Werte wie die Voreinstellungen von @signpdf (Platzhalter, PKCS#7 detached).
-const DEFAULT_BYTE_RANGE_PLACEHOLDER = "**********";
 const SUBFILTER_ADOBE_PKCS7_DETACHED = "adbe.pkcs7.detached";
+
+/** Erzeugt einen unvorhersehbaren Platzhalter-Namen pro Signaturvorgang. */
+function makeByteRangePlaceholder(): string {
+  return `ORLINA_BR_${randomBytes(12).toString("hex")}`;
+}
+
+/**
+ * Sucht genau das neu erzeugte Signaturobjekt `sigRef` (von hinten, damit inkrementelle
+ * Updates nicht von älteren Byte-Sequenzen im Originaldokument abgelenkt werden) und
+ * ersetzt ausschließlich darin `/ByteRange` und `/Contents`.
+ */
+async function embedCmsSignature(
+  pdfBuffer: Buffer,
+  sigRef: PDFRef,
+  byteRangePlaceholder: string,
+  signer: P12Signer,
+): Promise<Buffer> {
+  let pdf = Buffer.from(pdfBuffer);
+  while (pdf.length > 0 && (pdf[pdf.length - 1] === 0x0a || pdf[pdf.length - 1] === 0x0d)) {
+    pdf = pdf.subarray(0, pdf.length - 1);
+  }
+  const objHeader = Buffer.from(`${sigRef.objectNumber} ${sigRef.generationNumber} obj`, "latin1");
+  let objStart = -1;
+  let searchFrom = pdf.length;
+  while (searchFrom >= 0) {
+    const idx = pdf.lastIndexOf(objHeader, searchFrom);
+    if (idx < 0) break;
+    const beforeOk = idx === 0 || pdf[idx - 1] === 0x0a || pdf[idx - 1] === 0x0d;
+    const afterPos = idx + objHeader.length;
+    const afterOk = afterPos < pdf.length && (pdf[afterPos] === 0x0a || pdf[afterPos] === 0x0d || pdf[afterPos] === 0x20);
+    if (beforeOk && afterOk) {
+      objStart = idx;
+      break;
+    }
+    searchFrom = idx - 1;
+  }
+  if (objStart < 0) throw new Error("Signaturobjekt im PDF nicht gefunden.");
+  let objEnd = -1;
+  let endSearch = objStart + objHeader.length;
+  while (endSearch < pdf.length) {
+    const idx = pdf.indexOf(Buffer.from("endobj", "latin1"), endSearch);
+    if (idx < 0) break;
+    const beforeOk = pdf[idx - 1] === 0x0a || pdf[idx - 1] === 0x0d || pdf[idx - 1] === 0x20;
+    const afterPos = idx + 6;
+    const afterOk = afterPos === pdf.length || pdf[afterPos] === 0x0a || pdf[afterPos] === 0x0d || pdf[afterPos] === 0x20;
+    if (beforeOk && afterOk) {
+      objEnd = idx;
+      break;
+    }
+    endSearch = idx + 6;
+  }
+  if (objEnd < 0) throw new Error("Signaturobjekt im PDF unvollständig.");
+
+  const objSlice = pdf.subarray(objStart, objEnd).toString("latin1");
+  const brRe = new RegExp(`/ByteRange\\s*\\[\\s*0\\s+/${byteRangePlaceholder}\\s+/${byteRangePlaceholder}\\s+/${byteRangePlaceholder}\\s*\\]`);
+  const brMatch = brRe.exec(objSlice);
+  if (!brMatch || brMatch.index == null) throw new Error("ByteRange-Platzhalter im Signaturobjekt nicht gefunden.");
+  const byteRangeStart = objStart + brMatch.index;
+  const byteRangeLen = brMatch[0].length;
+  const byteRangeEnd = byteRangeStart + byteRangeLen;
+
+  const contentsTagPos = pdf.indexOf(Buffer.from("/Contents", "latin1"), byteRangeEnd);
+  if (contentsTagPos < 0 || contentsTagPos >= objEnd) throw new Error("Contents-Platzhalter im Signaturobjekt nicht gefunden.");
+  const placeholderPos = pdf.indexOf(0x3c /* '<' */, contentsTagPos);
+  const placeholderEnd = placeholderPos >= 0 ? pdf.indexOf(0x3e /* '>' */, placeholderPos + 1) : -1;
+  if (placeholderPos < 0 || placeholderEnd < 0 || placeholderEnd >= objEnd) {
+    throw new Error("Contents-Begrenzung im Signaturobjekt ungültig.");
+  }
+  const placeholderLengthWithBrackets = placeholderEnd + 1 - placeholderPos;
+  const placeholderLength = placeholderLengthWithBrackets - 2;
+  if (placeholderLength !== SIGNATURE_LENGTH || placeholderLength % 2 !== 0) {
+    throw new Error("Unerwartete Länge des Signatur-Platzhalters.");
+  }
+  for (let i = placeholderPos + 1; i < placeholderEnd; i++) {
+    if (pdf[i] !== 0x00) throw new Error("Signatur-Platzhalter ist nicht leer.");
+  }
+
+  const byteRange = [0, placeholderPos, placeholderPos + placeholderLengthWithBrackets, pdf.length - (placeholderPos + placeholderLengthWithBrackets)];
+  let actualByteRange = `/ByteRange [${byteRange.join(" ")}]`;
+  if (actualByteRange.length > byteRangeLen) throw new Error("ByteRange passt nicht in den Platzhalter.");
+  actualByteRange += " ".repeat(byteRangeLen - actualByteRange.length);
+
+  pdf = Buffer.concat([pdf.subarray(0, byteRangeStart), Buffer.from(actualByteRange, "latin1"), pdf.subarray(byteRangeEnd)]);
+  const payload = Buffer.concat([pdf.subarray(0, byteRange[1]), pdf.subarray(byteRange[2], byteRange[2] + byteRange[3])]);
+  const raw = await signer.sign(payload);
+  if (raw.length * 2 > placeholderLength) {
+    throw new Error(`Signatur überschreitet Platzhalterlänge (${raw.length * 2} > ${placeholderLength}).`);
+  }
+  const signatureHex = raw.toString("hex") + "0".repeat(placeholderLength - raw.length * 2);
+  return Buffer.concat([pdf.subarray(0, byteRange[1]), Buffer.from(`<${signatureHex}>`, "latin1"), pdf.subarray(byteRange[2])]);
+}
 
 // Sichtbare Platzierung der Signatur: Anteile der Seitenmaße von OBEN-LINKS.
 export type SignPlacement = {
@@ -116,14 +205,14 @@ export async function signPdf(pdf: Buffer, opts: SignOptions): Promise<Buffer> {
     widgetRect = [rect.x, rect.y, rect.x+rect.width, rect.y+rect.height];
   }
 
-  await addSignaturePlaceholder(doc, targetPage, opts, widgetRect);
+  const byteRangePlaceholder = makeByteRangePlaceholder();
+  const sigRef = await addSignaturePlaceholder(doc, targetPage, opts, widgetRect, byteRangePlaceholder);
   refreshFieldAppearances(doc.getForm());
 
-  // @signpdf braucht die ByteRange/Contents im Klartext → keine Object Streams.
+  // ByteRange/Contents müssen unkomprimiert im Signaturobjekt liegen → keine Object Streams.
   const withPlaceholder = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   const signer = new P12Signer(opts.p12, { passphrase: opts.passphrase });
-  const signed = await new SignPdf().sign(Buffer.from(withPlaceholder), signer);
-  return signed;
+  return embedCmsSignature(Buffer.from(withPlaceholder), sigRef, byteRangePlaceholder, signer);
 }
 
 /**
@@ -146,12 +235,12 @@ function pdfStringContent(value: string): string {
  * Der Platzhalter von @signpdf liegt als vorab serialisiertes Objekt vor; es wird
  * mit denselben Einträgen plus /Reference neu geschrieben.
  */
-function certifySignature(doc: PDFDocument, widget: PDFDict, permission: 1 | 2 | 3, opts: SignOptions, signingTime: Date) {
+function certifySignature(doc: PDFDocument, widget: PDFDict, permission: 1 | 2 | 3, opts: SignOptions, signingTime: Date, byteRangePlaceholder: string) {
   const signatureRef = widget.get(PDFName.of("V"));
   if (!(signatureRef instanceof PDFRef)) throw new Error("Signaturwörterbuch fehlt.");
   const byteRange = PDFArray.withContext(doc.context);
   byteRange.push(PDFNumber.of(0));
-  for (let i = 0; i < 3; i++) byteRange.push(PDFName.of(DEFAULT_BYTE_RANGE_PLACEHOLDER));
+  for (let i = 0; i < 3; i++) byteRange.push(PDFName.of(byteRangePlaceholder));
   const signature = doc.context.obj({
     Type: "Sig", Filter: "Adobe.PPKLite", SubFilter: SUBFILTER_ADOBE_PKCS7_DETACHED, ByteRange: byteRange,
     Contents: PDFHexString.of(String.fromCharCode(0).repeat(SIGNATURE_LENGTH)),
@@ -167,18 +256,25 @@ function certifySignature(doc: PDFDocument, widget: PDFDict, permission: 1 | 2 |
 }
 
 /** The upstream placeholder always uses Signature1; PDF field names must be unique. */
-async function addSignaturePlaceholder(doc: PDFDocument, page: PDFPage, opts: SignOptions, widgetRect: number[]) {
-  const usedNames = new Set(doc.getForm().getFields().map(field => field.getName()));
+async function addSignaturePlaceholder(doc: PDFDocument, page: PDFPage, opts: SignOptions, widgetRect: number[], byteRangePlaceholder: string): Promise<PDFRef> {
+  const decodeCache = new WeakMap<object, string>();
+  const usedNames = new Set<string>();
+  for (const field of doc.getForm().getFields()) {
+    const name = safeFieldName(field, decodeCache);
+    if (name) usedNames.add(name);
+  }
   let counter = 1;
   while (usedNames.has(`Signature${counter}`)) counter++;
   const signingTime = new Date();
   pdflibAddPlaceholder({pdfPage:page, reason:pdfStringContent(opts.reason ?? "Digitale Signatur"), contactInfo:"", name:pdfStringContent(opts.signerName),
-    location:pdfStringContent(opts.location ?? ""), signingTime, widgetRect, appName:"Orlina", signatureLength:SIGNATURE_LENGTH});
+    location:pdfStringContent(opts.location ?? ""), signingTime, widgetRect, appName:"Orlina", signatureLength:SIGNATURE_LENGTH, byteRangePlaceholder});
   const fields = doc.catalog.lookup(PDFName.of("AcroForm"), PDFDict).lookup(PDFName.of("Fields"), PDFArray);
   const widget = fields.lookup(fields.size()-1, PDFDict);
   widget.set(PDFName.of("T"), PDFString.of(`Signature${counter}`));
-  if (opts.certify) certifySignature(doc, widget, opts.certify, opts, signingTime);
-  if (!opts.placement) return;
+  const signatureRef = widget.get(PDFName.of("V"));
+  if (!(signatureRef instanceof PDFRef)) throw new Error("Signaturwörterbuch fehlt.");
+  if (opts.certify) certifySignature(doc, widget, opts.certify, opts, signingTime, byteRangePlaceholder);
+  if (!opts.placement) return signatureRef;
   const box = placeVisibleBox(page, opts.placement, {width:60,height:28});
   const scratch = PDFPage.create(doc);
   scratch.setSize(box.width,box.height);
@@ -198,6 +294,7 @@ async function addSignaturePlaceholder(doc: PDFDocument, page: PDFPage, opts: Si
   // Temporary drawing page/streams are not part of the document or its revision.
   for (const ref of contents.asArray()) if (ref instanceof PDFRef) doc.context.delete(ref);
   doc.context.delete(scratch.ref);
+  return signatureRef;
 }
 
 /**
@@ -380,13 +477,16 @@ export function appendPdfTextIncremental(pdf: Buffer, annotations: NonNullable<S
 
 /** Append a signature revision without rewriting bytes covered by an earlier signature. */
 export async function signPdfIncremental(pdf: Buffer, opts: SignOptions): Promise<Buffer> {
+  const byteRangePlaceholder = makeByteRangePlaceholder();
+  let sigRef: PDFRef | null = null;
   const prepared = await appendPdfRevision(pdf, async doc => {
     prepareAcroFormForSigning(doc);
     await drawAdditionalText(doc, opts.additionalText ?? []);
     const page = doc.getPages()[opts.placement?.page ?? 0];
     if (!page) throw new Error("Ungültige Signaturseite.");
     const box = opts.placement ? placeVisibleBox(page,opts.placement,{width:60,height:28}).rect : {x:0,y:0,width:0,height:0};
-    await addSignaturePlaceholder(doc,page,opts,[box.x,box.y,box.x+box.width,box.y+box.height]);
+    sigRef = await addSignaturePlaceholder(doc,page,opts,[box.x,box.y,box.x+box.width,box.y+box.height],byteRangePlaceholder);
   });
-  return new SignPdf().sign(prepared,new P12Signer(opts.p12,{passphrase:opts.passphrase}));
+  if (!sigRef) throw new Error("Signatur-Platzhalter konnte nicht erstellt werden.");
+  return embedCmsSignature(prepared, sigRef, byteRangePlaceholder, new P12Signer(opts.p12,{passphrase:opts.passphrase}));
 }

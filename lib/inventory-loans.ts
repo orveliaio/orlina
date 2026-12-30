@@ -28,6 +28,7 @@ import {
   cardActivity,
   cards,
   inventoryAttachments,
+  inventoryBoardFields,
   inventoryBoards,
   inventoryDefects,
   inventoryItems,
@@ -341,11 +342,11 @@ export async function addLoanItem(
       sql`SELECT pg_advisory_xact_lock(${LOAN_ITEMS_LOCK_NS}, ${loanId})`,
     );
     const [loan] = await tx
-      .select({ itemId: inventoryLoans.itemId })
+      .select({ itemId: inventoryLoans.itemId, status: inventoryLoans.status })
       .from(inventoryLoans)
       .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
       .limit(1);
-    if (!loan) return;
+    if (!loan || ["returned", "rejected", "withdrawn"].includes(loan.status)) return;
     const [lead] = await tx
       .select({
         boardId: inventoryItems.boardId,
@@ -412,6 +413,12 @@ export async function removeLoanItem(
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(${LOAN_ITEMS_LOCK_NS}, ${loanId})`,
     );
+    const [loanCheck] = await tx
+      .select({ status: inventoryLoans.status })
+      .from(inventoryLoans)
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
+      .limit(1);
+    if (!loanCheck || ["returned", "rejected", "withdrawn"].includes(loanCheck.status)) return;
     const rows = await tx
       .select({
         id: inventoryLoanItems.itemId,
@@ -541,10 +548,22 @@ export async function createLoan(
 
 /** Vorgang als zurückgegeben markieren (beendet den laufenden Entleihzeitraum). */
 export async function returnLoan(loanId: number): Promise<void> {
-  await db
-    .update(inventoryLoans)
-    .set({ returnedAt: new Date(), status: "returned" })
-    .where(eq(inventoryLoans.id, loanId));
+  await db.transaction(async (tx) => {
+    const [loan] = await tx
+      .select({ id: inventoryLoans.id, status: inventoryLoans.status, cardId: inventoryLoans.cardId, loanBoardId: inventoryBoards.loanBoardId, loanActiveStatusId: inventoryBoards.loanActiveStatusId })
+      .from(inventoryLoans)
+      .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId))
+      .innerJoin(inventoryBoards, eq(inventoryBoards.id, inventoryItems.boardId))
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
+      .for("update", { of: inventoryLoans });
+    if (!loan || loan.status !== "active") return;
+    // Bei aktivem Kartentracking steuert ausschließlich die Spalte auf dem Leihboard den Status.
+    if (loan.cardId != null && loan.loanBoardId != null && loan.loanActiveStatusId != null) return;
+    await tx
+      .update(inventoryLoans)
+      .set({ returnedAt: new Date(), status: "returned" })
+      .where(and(eq(inventoryLoans.id, loanId), eq(inventoryLoans.status, "active")));
+  });
 }
 
 export async function deleteLoan(loanId: number, actorUserId: number | null = null): Promise<void> {
@@ -704,6 +723,7 @@ export async function createLoanRequest(
   units: LoanUnit[],
   rawData: LoanInput,
   studentCard: { filename: string; relPath: string; mime: string; size: number; sha256?: string },
+  options?: { requirePublic?: boolean; requireGroupField?: boolean },
 ): Promise<{ id: number; token: string }> {
   const data = normalizeLoanInput(rawData);
   const totalQty = units.reduce((s, u) => s + u.quantity, 0);
@@ -723,6 +743,29 @@ export async function createLoanRequest(
             await tx.execute(
               sql`SELECT pg_advisory_xact_lock(${LOAN_REQUEST_LOCK_NS}, ${lockItemId})`,
             );
+          }
+          if (options?.requirePublic) {
+            const [leadRow] = await tx
+              .select({ boardId: inventoryItems.boardId })
+              .from(inventoryItems)
+              .where(trashAnd(activeRows.inventoryItems, eq(inventoryItems.id, leadItemId)))
+              .limit(1);
+            const [invBoard] = leadRow
+              ? await tx
+                  .select({ id: inventoryBoards.id, isPublic: inventoryBoards.isPublic })
+                  .from(inventoryBoards)
+                  .where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, leadRow.boardId)))
+                  .for("share")
+              : [];
+            if (!invBoard?.isPublic) throw new LoanCapacityError("Dieses Inventar ist nicht mehr öffentlich verfügbar.");
+            if (options.requireGroupField) {
+              const [groupField] = await tx
+                .select({ fieldKey: inventoryBoardFields.fieldKey })
+                .from(inventoryBoardFields)
+                .where(and(eq(inventoryBoardFields.boardId, invBoard.id), eq(inventoryBoardFields.fieldKey, "group"), eq(inventoryBoardFields.visible, true)))
+                .limit(1);
+              if (!groupField) throw new LoanCapacityError("Gruppenanfragen sind für dieses Inventar nicht aktiviert.");
+            }
           }
           // Verfügbarkeit INNERHALB der Sperren erneut prüfen — die Werte aus der
           // Server-Action können zwischenzeitlich veraltet sein.
@@ -851,24 +894,29 @@ export async function syncLoanFromCard(
     if (!cfg) return;
 
     if (cfg.returnedId != null && curStatus === cfg.returnedId) {
-      // Rückgabe: nur wenn noch nicht zurückgegeben.
+      // Rückgabe: nur wenn noch nicht zurückgegeben und nicht bereits abgelehnt/zurückgezogen.
       await tx
         .update(inventoryLoans)
         .set({ status: "returned", returnedAt: new Date() })
         .where(
-          and(eq(inventoryLoans.id, loan.id), isNull(inventoryLoans.returnedAt)),
+          and(
+            eq(inventoryLoans.id, loan.id),
+            isNull(inventoryLoans.returnedAt),
+            notInArray(inventoryLoans.status, ["rejected", "withdrawn"]),
+          ),
         );
     } else if (cfg.activeId != null && curStatus === cfg.activeId) {
       // Ausgeliehen: aus einem Pending-Zustand (Anfrage → Ausleihe) ODER zurück
       // aus „zurückgegeben". Karte in der Aktiv-Spalte = Gegenstand entliehen ⇒
       // Vorgang aktiv, `returnedAt` zurücksetzen (Kartenposition ist maßgeblich).
-      // Bereits aktive Vorgänge bleiben unberührt (No-op).
+      // Bereits aktive sowie abgelehnte/zurückgezogene Vorgänge bleiben unberührt.
       await tx
         .update(inventoryLoans)
         .set({ status: "active", returnedAt: null })
         .where(
           and(
             eq(inventoryLoans.id, loan.id),
+            notInArray(inventoryLoans.status, ["rejected", "withdrawn"]),
             or(
               inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
               isNotNull(inventoryLoans.returnedAt),
@@ -947,9 +995,20 @@ async function loanShortageError(tx: Tx, loanId: number): Promise<string | null>
     .select({ itemId: inventoryLoanItems.itemId, quantity: inventoryLoanItems.quantity })
     .from(inventoryLoanItems)
     .where(eq(inventoryLoanItems.loanId, loanId));
-  for (const lockItemId of loanRequestLockIds(await readUnits())) await lockItemStock(tx, lockItemId);
+  const lockedIds = new Set(loanRequestLockIds(await readUnits()));
+  for (const lockItemId of lockedIds) await lockItemStock(tx, lockItemId);
   await lockLoanItems(tx, loanId);
   const itemIds = (await readUnits()).map((unit) => unit.itemId);
+  // Wurde zwischen Stück-Lock und Vorgangs-Lock ein weiteres Stück hinzugefügt,
+  // nicht blockierend nachsperren (sonst Deadlock gegen item → loan), sondern per try-lock prüfen.
+  for (const id of [...new Set(itemIds)].sort((a, b) => a - b)) {
+    if (lockedIds.has(id)) continue;
+    const got = await tx.execute<{ ok: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${LOAN_REQUEST_LOCK_NS}, ${id}) AS ok`);
+    if (!got.rows[0]?.ok) {
+      return "Die zugeordneten Gegenstände wurden gerade geändert. Bitte erneut versuchen.";
+    }
+    lockedIds.add(id);
+  }
   const remaining = await getFreeQuantities(itemIds, { excludeLoanId: loanId, tx, allowNegative: true });
   const shortId = itemIds.find((id) => (remaining.get(id) ?? 0) < 0);
   if (shortId == null) return null;
@@ -964,6 +1023,8 @@ async function loanShortageError(tx: Tx, loanId: number): Promise<string | null>
  * danach und könnte den Engpass nur noch feststellen.
  */
 export async function loanActivationError(tx: Tx, cardId: number, statusId: number): Promise<string | null> {
+  // Serialisiert gegen paralleles withdrawLoan / syncLoanFromCard auf derselben Karte.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOAN_SYNC_LOCK_NS}, ${cardId})`);
   const [loan] = await tx
     .select({ id: inventoryLoans.id, status: inventoryLoans.status })
     .from(inventoryLoans)
@@ -986,6 +1047,20 @@ export async function approveLoan(loanId: number): Promise<{ error?: string }> {
   return db.transaction(async (tx) => {
     const error = await loanShortageError(tx, loanId);
     if (error) return { error };
+    const [loan] = await tx
+      .select({ id: inventoryLoans.id, status: inventoryLoans.status, cardId: inventoryLoans.cardId, loanBoardId: inventoryBoards.loanBoardId, loanActiveStatusId: inventoryBoards.loanActiveStatusId })
+      .from(inventoryLoans)
+      .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId))
+      .innerJoin(inventoryBoards, eq(inventoryBoards.id, inventoryItems.boardId))
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
+      .for("update", { of: inventoryLoans });
+    if (!loan) return { error: "Vorgang nicht gefunden." };
+    if (loan.cardId != null && loan.loanBoardId != null && loan.loanActiveStatusId != null) {
+      return { error: "Bei aktiviertem Aufgabentracking wird der Vorgang über die Karte auf dem Leihboard angenommen." };
+    }
+    if (!PENDING_LOAN_STATUSES.includes(loan.status as (typeof PENDING_LOAN_STATUSES)[number])) {
+      return { error: "Dieser Vorgang kann nicht mehr angenommen werden." };
+    }
     await tx
       .update(inventoryLoans)
       .set({ status: "active" })
@@ -1001,20 +1076,46 @@ export async function approveLoan(loanId: number): Promise<{ error?: string }> {
 
 /** Anfrage ablehnen (jederzeit vor der Annahme möglich). */
 export async function rejectLoan(loanId: number): Promise<void> {
-  await db
-    .update(inventoryLoans)
-    .set({ status: "rejected" })
-    .where(
-      and(
-        eq(inventoryLoans.id, loanId),
-        inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    const [meta] = await tx
+      .select({ cardId: inventoryLoans.cardId, loanBoardId: inventoryBoards.loanBoardId, loanActiveStatusId: inventoryBoards.loanActiveStatusId })
+      .from(inventoryLoans)
+      .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId))
+      .innerJoin(inventoryBoards, eq(inventoryBoards.id, inventoryItems.boardId))
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
+      .limit(1);
+    if (!meta) return;
+    if (meta.cardId != null && meta.loanBoardId != null && meta.loanActiveStatusId != null) return;
+    if (meta.cardId != null) await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOAN_SYNC_LOCK_NS}, ${meta.cardId})`);
+    await tx
+      .update(inventoryLoans)
+      .set({ status: "rejected" })
+      .where(
+        and(
+          eq(inventoryLoans.id, loanId),
+          inArray(inventoryLoans.status, [...PENDING_LOAN_STATUSES]),
+        ),
+      );
+  });
 }
 
 /** Anfrage vom Einreicher zurückziehen (öffentlich). */
 export async function withdrawLoan(loanId: number): Promise<void> {
   await db.transaction(async (tx) => {
+    const [meta] = await tx
+      .select({ cardId: inventoryLoans.cardId, loanActiveStatusId: inventoryBoards.loanActiveStatusId, loanReturnedStatusId: inventoryBoards.loanReturnedStatusId })
+      .from(inventoryLoans)
+      .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryLoans.itemId))
+      .innerJoin(inventoryBoards, eq(inventoryBoards.id, inventoryItems.boardId))
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId)))
+      .limit(1);
+    if (!meta) return;
+    if (meta.cardId != null) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOAN_SYNC_LOCK_NS}, ${meta.cardId})`);
+      const [card] = await tx.select({ statusId: cards.statusId }).from(cards).where(trashAnd(activeRows.cards, eq(cards.id, meta.cardId))).limit(1);
+      // Wurde die Karte bereits in „in Ausleihe“ / „zurückgegeben“ verschoben, ist kein Rückzug mehr möglich.
+      if (card && (card.statusId === meta.loanActiveStatusId || card.statusId === meta.loanReturnedStatusId)) return;
+    }
     const [loan] = await tx
       .update(inventoryLoans)
       .set({ status: "withdrawn" })

@@ -62,8 +62,20 @@ export function MultiSelect({
       const target = e.target as Node;
       if (ref.current && !ref.current.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+      }
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -74,9 +86,14 @@ export function MultiSelect({
   }, [open, searchable]);
 
   useEffect(() => setActive(0), [open, query]);
+  // Nur die Liste selbst scrollen; `scrollIntoView` verschöbe beim Öffnen auch die Seite.
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    const item = activeRef.current?.parentElement, list = item?.parentElement;
+    if (!item || !list) return;
+    const above = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (above < 0) list.scrollTop += above;
+    else if (above + item.offsetHeight > list.clientHeight) list.scrollTop += above + item.offsetHeight - list.clientHeight;
+  }, [active, open]);
 
   function close() {
     setOpen(false);
@@ -92,11 +109,11 @@ export function MultiSelect({
   function handleKey(e: ReactKeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((a) => Math.min(a + 1, visibleOptions.length - 1));
+      setActive((a) => (visibleOptions.length ? Math.min(a + 1, visibleOptions.length - 1) : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
-    } else if (e.key === "Enter" || (e.key === " " && !searchable)) {
+    } else if (e.key === "Enter" || (e.key === " " && e.target !== searchRef.current)) {
       e.preventDefault();
       const opt = visibleOptions[active];
       if (opt) onToggle(opt.value);
@@ -110,12 +127,15 @@ export function MultiSelect({
     }
   }
 
+  const activeOptionId = open && visibleOptions[active] ? `${menuId}-opt-${active}` : undefined;
   const menu = (
     <div
       ref={menuRef}
       className={`${portal ? "" : "absolute z-popover mt-1.5 "}w-full animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-sm shadow-lg`}
       onKeyDown={(e) => {
-        if (e.key === "Escape" || e.key === "Tab") handleKey(e);
+        // Das Suchfeld ruft handleKey selbst auf; ohne diese Sperre liefen Pfeiltasten zweimal.
+        if (e.target === searchRef.current) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " " || e.key === "Escape" || e.key === "Tab") handleKey(e);
       }}
     >
       {searchable && (
@@ -124,6 +144,11 @@ export function MultiSelect({
             ref={searchRef}
             autoFocus={portal}
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={menuId}
+            aria-activedescendant={activeOptionId}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKey}
@@ -133,19 +158,22 @@ export function MultiSelect({
           />
         </div>
       )}
-      <ul id={menuId} role="listbox" aria-multiselectable="true" aria-label={ariaLabel} className="max-h-60 overflow-auto">
+      <ul id={menuId} role="listbox" aria-multiselectable="true" aria-label={ariaLabel} onMouseDown={(e) => e.preventDefault()} className="max-h-60 overflow-auto">
         {visibleOptions.length === 0 ? (
-          <li className="px-2.5 py-2 text-small text-muted">Keine Treffer</li>
+          <li role="presentation" className="px-2.5 py-2 text-small text-muted">Keine Treffer</li>
         ) : (
           visibleOptions.map((o, idx) => {
             const selected = values.includes(o.value);
             return (
-              <li key={o.value}>
+              <li key={o.value} role="presentation">
                 <button
                   ref={idx === active ? activeRef : null}
+                  id={`${menuId}-opt-${idx}`}
                   type="button"
+                  tabIndex={-1}
                   role="option"
                   aria-selected={selected}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onToggle(o.value)}
                   onMouseEnter={() => setActive(idx)}
                   className={clsx(
@@ -176,17 +204,18 @@ export function MultiSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        aria-activedescendant={!searchable ? activeOptionId : undefined}
         title={summary || undefined}
         disabled={disabled}
-        // Wie Select: Tastatur-„Klicks" (detail 0) übernimmt onKeyDown.
-        onClick={(e) => {
-          if (e.detail === 0) return;
+        // Wie Select: Klick, <label htmlFor>, Screenreader und Enter/Space (wenn geschlossen) öffnen/schließen;
+        // im geöffneten Menü fängt handleKey Enter/Space mit preventDefault ab.
+        onClick={() => {
           if (!disabled) setOpen((o) => !o);
         }}
         onKeyDown={(e) => {
           if (disabled) return;
           if (!open) {
-            if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               setOpen(true);
             }

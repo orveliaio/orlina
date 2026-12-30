@@ -91,9 +91,11 @@ export function GoalFacts({ goalId, status, progress, sectionId, targetDate, ass
   const key = assigneeIds.join();
   useEffect(() => { setPeople(key ? key.split(",").map(Number) : []); }, [key]);
   function toggle(value: string) {
+    if (pending) return;
     const id = Number(value), next = people.includes(id) ? people.filter((entry) => entry !== id) : [...people, id];
+    const previous = people;
     setPeople(next);
-    run(() => setGoalAssigneesAction(goalId, next), { rollback: () => setPeople(assigneeIds) });
+    run(() => setGoalAssigneesAction(goalId, next), { rollback: () => setPeople(previous) });
   }
   return (
     <div className="space-y-4" data-live-refresh-block={pending}>
@@ -101,7 +103,7 @@ export function GoalFacts({ goalId, status, progress, sectionId, targetDate, ass
       {status !== "dropped" && <PercentField goalId={goalId} status={status} progress={progress} />}
       <div><span className="label">Abschnitt</span><Select portal ariaLabel="Abschnitt" placeholder="Ohne Abschnitt" value={sectionId == null ? "" : String(sectionId)} disabled={pending} options={sectionOptions(sections)} onChange={(value) => run(() => moveGoalAction(goalId, value ? Number(value) : null))} /></div>
       <div><span className="label">Genauer Termin</span><DatePicker portal ariaLabel="Genauer Termin" placeholder="Kein genauer Termin" value={targetDate ?? ""} disabled={pending} onChange={(value) => run(() => setGoalDateAction(goalId, value))} /></div>
-      <div><span className="label">Verantwortlich</span><MultiSelect ariaLabel="Verantwortlich" placeholder="Niemand" searchable options={personOptions(members)} values={people.map(String)} onToggle={toggle} /></div>
+      <div><span className="label">Verantwortlich</span><MultiSelect ariaLabel="Verantwortlich" placeholder="Niemand" searchable disabled={pending} options={personOptions(members)} values={people.map(String)} onToggle={toggle} /></div>
     </div>
   );
 }
@@ -132,15 +134,25 @@ function StepRow({ goalId, step, canEdit }: { goalId: number; step: StepView; ca
 
 export function GoalSteps({ goalId, steps: initial, canEdit }: { goalId: number; steps: StepView[]; canEdit: boolean }) {
   const [steps, setSteps] = useState(initial), [title, setTitle] = useState(""), [waiting, setWaiting] = useState<string[]>([]), [halted, setHalted] = useState(false);
+  const [draggingState, setDraggingState] = useState(false), [syncTick, setSyncTick] = useState(0);
+  const dragging = useRef(false), lastServer = useRef(initial);
   const field = useRef<HTMLInputElement>(null), saveNext = useRef(() => {});
   const { pending, run } = useRoadmapAction();
-  useEffect(() => setSteps(initial), [initial]);
+  useEffect(() => {
+    if (dragging.current || pending || initial === lastServer.current) return;
+    lastServer.current = initial;
+    setSteps(initial);
+  }, [initial, pending, syncTick]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   function onDragEnd({ active, over }: DragEndEvent) {
+    dragging.current = false;
+    setDraggingState(false);
+    setSyncTick((n) => n + 1);
     if (!over || active.id === over.id) return;
+    const previous = steps;
     const next = arrayMove(steps, steps.findIndex((step) => step.id === active.id), steps.findIndex((step) => step.id === over.id));
     setSteps(next);
-    run(() => reorderStepsAction(goalId, next.map((step) => step.id)), { rollback: () => setSteps(initial) });
+    run(() => reorderStepsAction(goalId, next.map((step) => step.id)), { rollback: () => setSteps(previous) });
   }
   function add(event: FormEvent) {
     event.preventDefault();
@@ -156,9 +168,9 @@ export function GoalSteps({ goalId, steps: initial, canEdit }: { goalId: number;
   useEffect(() => { if (waiting.length && !halted && !pending) saveNext.current(); }, [waiting, halted, pending]);
   useUnsavedGuard(waiting.length > 0);
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-live-refresh-block={draggingState || pending}>
       {!steps.length && !canEdit && <p className="text-sm text-muted">Keine Unterpunkte.</p>}
-      <DndContext id={`dnd-steps-${goalId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={{ screenReaderInstructions: { draggable: "Drücke die Leertaste zum Aufnehmen, die Pfeiltasten zum Verschieben und erneut die Leertaste zum Ablegen." } }}>
+      <DndContext id={`dnd-steps-${goalId}`} sensors={sensors} collisionDetection={closestCenter} onDragStart={() => { dragging.current = true; setDraggingState(true); }} onDragEnd={onDragEnd} onDragCancel={() => { dragging.current = false; setDraggingState(false); setSyncTick((n) => n + 1); }} accessibility={{ screenReaderInstructions: { draggable: "Drücke die Leertaste zum Aufnehmen, die Pfeiltasten zum Verschieben und erneut die Leertaste zum Ablegen." } }}>
         <SortableContext items={steps.map((step) => step.id)} strategy={verticalListSortingStrategy}><ul>{steps.map((step) => <StepRow key={step.id} goalId={goalId} step={step} canEdit={canEdit} />)}</ul></SortableContext>
       </DndContext>
       {!halted && waiting.length > 0 && <ul aria-label="Wird gespeichert" className="space-y-1 px-1 text-sm text-muted">{waiting.map((entry, index) => <li key={index} className="break-words">{entry} <span className="text-xs">· wird gespeichert …</span></li>)}</ul>}

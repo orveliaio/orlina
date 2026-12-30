@@ -39,7 +39,7 @@ export function CreateAccountForm({financeBoards=[]}:{financeBoards?:{id:number;
           required
         />
       </div>
-      <div className="min-w-64 flex-1">
+      <div className="min-w-0 basis-full flex-1 sm:min-w-64 sm:basis-auto">
         <label className="label" htmlFor="new-account-iban">IBAN *</label>
         <input
           id="new-account-iban"

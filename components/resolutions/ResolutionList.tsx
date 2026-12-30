@@ -77,17 +77,19 @@ export function ResolutionList({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id} className="relative border-b border-subtle align-top transition-colors duration-fast last:border-0 hover:bg-surface-hover has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-brand-500">
+              <tr key={row.id} className="border-b border-subtle align-top transition-colors duration-fast last:border-0 hover:bg-surface-hover has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-brand-500">
                 <td className="whitespace-nowrap px-4 py-3 text-small font-semibold tabular-nums text-brand-700">
-                  <Link href={detailHref(row)} className="after:absolute after:inset-0 focus-visible:outline-none">{row.number}</Link>
+                  <Link href={detailHref(row)} className="hover:underline focus-visible:outline-none">{row.number}</Link>
                 </td>
                 <td className="min-w-0 px-4 py-3">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="min-w-0 break-words font-semibold text-primary">{row.title}</span>
-                    {showVisibility && !row.isPublic && <Badge tone="locked" icon={EyeOff}>Nicht öffentlich</Badge>}
-                  </div>
-                  <p className="mt-0.5 line-clamp-1 text-small text-secondary">{excerpt(row.body)}</p>
-                  {row.meetingLabel && <p className="mt-1 line-clamp-1 text-xs text-muted">Sitzung: {row.meetingLabel}</p>}
+                  <Link href={detailHref(row)} className="group block focus-visible:outline-none">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="min-w-0 break-words font-semibold text-primary group-hover:text-brand-700 group-hover:underline">{row.title}</span>
+                      {showVisibility && !row.isPublic && <Badge tone="locked" icon={EyeOff}>Nicht öffentlich</Badge>}
+                    </div>
+                    <p className="mt-0.5 line-clamp-1 text-small text-secondary">{excerpt(row.body)}</p>
+                    {row.meetingLabel && <p className="mt-1 line-clamp-1 text-xs text-muted">Sitzung: {row.meetingLabel}</p>}
+                  </Link>
                 </td>
                 {showRegister && <td className="px-4 py-3 text-small text-secondary"><span className="block max-w-[15rem] truncate" title={row.registerName}>{row.registerName}</span></td>}
                 <td className="whitespace-nowrap px-4 py-3 text-small tabular-nums text-secondary">{de(row.decidedOn) ?? <span className="text-disabled">—</span>}</td>

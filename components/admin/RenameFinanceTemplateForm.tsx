@@ -46,6 +46,7 @@ export function RenameFinanceTemplateForm({
       </button>
       {(state.error || state.success) && (
         <p
+          role={state.error ? "alert" : "status"}
           className={`text-sm sm:col-span-3 ${
             state.error ? "text-red-600" : "text-green-600"
           }`}

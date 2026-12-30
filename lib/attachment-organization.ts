@@ -5,17 +5,26 @@ import { sanitizeSingleLine } from "@/lib/text";
 
 export type AttachmentFolder = { id: number; name: string };
 
+const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+function isWindowsReservedName(name: string): boolean {
+  const dot = name.indexOf(".");
+  const base = (dot >= 0 ? name.slice(0, dot) : name).replace(/[\s.]+$/, "");
+  return WINDOWS_RESERVED.test(base);
+}
+
 /** Keep newly entered names portable and unchanged in the cloud archive. */
 export function organizationName(raw: unknown): string | null {
   if (typeof raw !== "string" || /[\x00-\x1f\x7f]/.test(raw)) return null;
   const name = sanitizeSingleLine(raw).normalize("NFC");
   if (!name || name.length > 120 || Buffer.byteLength(name, "utf8") > 255 ||
       /[\\/:*?"<>|\x00-\x1f\x7f]/.test(name) || name.startsWith(".") ||
-      name.endsWith(".") || name.includes("..")) return null;
+      name.endsWith(".") || name.includes("..") || isWindowsReservedName(name)) return null;
   return name;
 }
 
-const portable = (s: string) => s.replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, "_")
+const portable = (s: string) => s.normalize("NFC")
+  .replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, "_")
   .replace(/\.{2,}/g, "_").replace(/^\.+/, "")
   .replace(/\s+/g, " ").trim();
 
@@ -28,17 +37,35 @@ function limited(value: string, maxLength: number, maxBytes: number): string {
   return result;
 }
 
+function defangWindowsReserved(name: string): string {
+  if (!isWindowsReservedName(name)) return name;
+  return `_${limited(name, 119, 254)}`;
+}
+
 export function sanitizeSegment(s: string): string {
-  return limited(portable(s), 120, 255) || "ordner";
+  const cleaned = limited(portable(s), 120, 255).replace(/[.\s]+$/, "");
+  return cleaned ? defangWindowsReserved(cleaned) : "ordner";
 }
 
 /** Wie `sanitizeSegment`, aber mit erhaltener Dateiendung: Ohne sie ließe sich die Datei nicht mehr öffnen. */
-function sanitizeFileSegment(s: string): string {
+export function sanitizeFileSegment(s: string): string {
   const cleaned = portable(s);
   const extension = /\.[A-Za-z0-9]{1,10}$/.exec(cleaned)?.[0] ?? "";
   const stem = extension && cleaned.slice(0, -extension.length);
-  if (!stem) return sanitizeSegment(s);
-  return `${limited(stem, 120 - extension.length, 255 - extension.length).trimEnd()}${extension}`;
+  if (!stem) {
+    const truncated = limited(cleaned, 120, 255);
+    // Verhindern, dass ein 120-Zeichen-Schnitt eine vorher maskierte Endung (z. B. `...exe.!` oder `...exe\u200E!`) am Ende freilegt.
+    const safe = truncated.length < cleaned.length
+      ? truncated.replace(/\.([A-Za-z0-9][A-Za-z0-9_-]*)[\p{Cf}.\s]*$/u, "_$1").replace(/\.+$/, "")
+      : truncated.replace(/\.+$/, "");
+    return safe ? defangWindowsReserved(safe) : "ordner";
+  }
+  const safeStem = limited(stem, 120 - extension.length, 255 - extension.length).replace(/[.\s]+$/, "");
+  if (!safeStem) return defangWindowsReserved(`datei${extension}`);
+  const combined = `${safeStem}${extension}`;
+  return isWindowsReservedName(combined)
+    ? `_${limited(safeStem, 119 - extension.length, 254 - extension.length).replace(/[.\s]+$/, "") || "datei"}${extension}`
+    : combined;
 }
 
 function shortenUtf8(value: string, budget: number): string {

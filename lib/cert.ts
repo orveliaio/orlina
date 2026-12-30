@@ -142,8 +142,14 @@ if (!kdf.installed) {
   };
 }
 
+/** Obergrenze für .p12-Passwörter, damit die synchrone KDF nicht mit Megabyte-Eingaben belastet wird. */
+export const MAX_CERT_PASSPHRASE_LENGTH = 1024;
+
 /** Öffnet eine .p12 aus fremder Hand mit begrenztem Rechenaufwand. */
 export function openP12(p12Der: Buffer, passphrase: string): forge.pkcs12.Pkcs12Pfx {
+  if (passphrase.length > MAX_CERT_PASSPHRASE_LENGTH) {
+    throw new CertError("Das Passwort ist zu lang.");
+  }
   kdf.budget = MAX_KDF_ITERATIONS;
   try {
     const asn1 = forge.asn1.fromDer(

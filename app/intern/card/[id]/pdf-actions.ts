@@ -4,6 +4,7 @@
 "use server";
 
 import { isPortalApplicationPdf, recordDecisionHash } from "@/lib/application-portal/review";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
@@ -25,6 +26,7 @@ import { cardFileFields, logFileEvent, prehashStoredFile, userActor } from "@/li
 import { describeCardFile, formatFileSize } from "@/lib/file-audit-display";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
+import { CardFrozenError, requireMutableCard } from "@/lib/card-freeze";
 
 export type SavePdfInput = {
   attachmentId: number;
@@ -73,20 +75,19 @@ export async function savePdfEditsAction(
     .from(attachments)
     .where(trashAnd(activeRows.attachments, eq(attachments.id, input.attachmentId)))
     .limit(1);
-  if (!att) return { ok: false, error: "Anhang nicht gefunden." };
+  const [card] = att
+    ? await db
+        .select()
+        .from(cards)
+        .where(trashAnd(activeRows.cards, eq(cards.id, att.cardId)))
+        .limit(1)
+    : [];
+  const board = card ? await getBoardById(card.boardId) : null;
+  if (!att || !card || !board || !(await canEditBoard(user, board))) {
+    return { ok: false, error: "Kein Zugriff auf dieses Board." };
+  }
   if (att.mime !== "application/pdf") {
     return { ok: false, error: "Nur PDF-Dateien können bearbeitet werden." };
-  }
-
-  const [card] = await db
-    .select()
-    .from(cards)
-    .where(trashAnd(activeRows.cards, eq(cards.id, att.cardId)))
-    .limit(1);
-  if (!card) return { ok: false, error: "Karte nicht gefunden." };
-  const board = await getBoardById(card.boardId);
-  if (!board || !(await canEditBoard(user, board))) {
-    return { ok: false, error: "Kein Zugriff auf dieses Board." };
   }
   if (card.lockedAt) return { ok: false, error: "Diese Karte ist dauerhaft gesperrt." };
   const visible = await getVisibleFieldKeys(board.id);
@@ -115,6 +116,12 @@ export async function savePdfEditsAction(
   } catch {
     return { ok: false, error: "Originaldatei nicht lesbar." };
   }
+  if (!(await verifyStoredApplicationPdf(att.id, pdf))) {
+    return {
+      ok: false,
+      error: "Die gespeicherte Datei ist beschädigt oder wurde verändert. Bitte die Administration informieren.",
+    };
+  }
 
   // Gemeinsamer Kern mit Inventar und Anweisungsvorlage (Bearbeiten + Signieren).
   const result = await applyEditsAndSign(user, input, pdf);
@@ -137,11 +144,7 @@ export async function savePdfEditsAction(
     const beforeSha = await prehashStoredFile("attachments", att.id, oldPath);
     try {
       await db.transaction(async (tx) => {
-        const [lockedCard] = await tx
-          .select({ id: cards.id })
-          .from(cards)
-          .where(trashAnd(activeRows.cards, eq(cards.id, card.id)))
-          .for("update");
+        await requireMutableCard(tx, card.id);
         const [current] = await tx
           .select({ path: attachments.path, folderId: attachments.folderId })
           .from(attachments)
@@ -152,7 +155,7 @@ export async function savePdfEditsAction(
             )),
           )
           .for("update");
-        if (!lockedCard || !current || current.path !== oldPath) {
+        if (!current || current.path !== oldPath) {
           throw new Error("attachment-changed");
         }
         await tx
@@ -183,6 +186,7 @@ export async function savePdfEditsAction(
       });
     } catch (error) {
       await deleteStoredFile(saved.relPath);
+      if (error instanceof CardFrozenError) return { ok: false, error: error.message };
       if ((error as Error)?.message === "attachment-changed") {
         return {
           ok: false,
@@ -202,11 +206,7 @@ export async function savePdfEditsAction(
   let attachmentId: number;
   try {
     attachmentId = await db.transaction(async (tx) => {
-      const [lockedCard] = await tx
-        .select({ id: cards.id })
-        .from(cards)
-        .where(trashAnd(activeRows.cards, eq(cards.id, card.id)))
-        .for("update");
+      await requireMutableCard(tx, card.id);
       const [current] = await tx
         .select({ path: attachments.path, folderId: attachments.folderId })
         .from(attachments)
@@ -214,7 +214,7 @@ export async function savePdfEditsAction(
           trashAnd(activeRows.attachments, and(eq(attachments.id, att.id), eq(attachments.cardId, card.id))),
         )
         .for("update");
-      if (!lockedCard || !current || current.path !== att.path) {
+      if (!current || current.path !== att.path) {
         throw new Error("attachment-changed");
       }
       const [inserted] = await tx
@@ -246,6 +246,7 @@ export async function savePdfEditsAction(
     });
   } catch (error) {
     await deleteStoredFile(saved.relPath);
+    if (error instanceof CardFrozenError) return { ok: false, error: error.message };
     if ((error as Error)?.message === "attachment-changed") {
       return {
         ok: false,

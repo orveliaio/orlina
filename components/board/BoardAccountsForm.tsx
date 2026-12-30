@@ -2,11 +2,9 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
-import { useActionState } from "react";
-import { callAction } from "@/components/callAction";
 import { Select } from "@/components/Select";
 import { useServerSelection, useServerValue } from "@/components/useServerValue";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
 import { saveBoardAccountsAction } from "@/app/intern/board/[id]/einstellungen/account-actions";
 
 type State = { error?: string; success?: string };
@@ -21,8 +19,7 @@ export function BoardAccountsForm({ boardId, accounts, allowedIds, defaultAccoun
   defaultAccountId: number | null;
   revision: string;
 }) {
-  const [state, action, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => saveBoardAccountsAction(boardId, previous, form)), {});
-  const formRef = useRetainedForm();
+  const [state, action, pending, formRef] = useRetainedFormAction((previous: State, form: FormData): Promise<State> => saveBoardAccountsAction(boardId, previous, form), {});
   const [selected, setSelected] = useServerSelection(allowedIds);
   const [defaultId, setDefaultId] = useServerValue(defaultAccountId ? String(defaultAccountId) : "");
   const defaultOptions = selected.length ? accounts.filter((a) => selected.includes(a.id)) : accounts;

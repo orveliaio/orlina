@@ -9,8 +9,9 @@ import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import forge from "node-forge";
 import { desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { sealCertificates, type SealCertificate, type User } from "@/lib/db/schema";
+import { sealCertificates, users, type SealCertificate, type User } from "@/lib/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { parseDbId } from "@/lib/ids";
 import { inspectP12, openP12 } from "@/lib/cert";
 import { signPdf } from "@/lib/sign";
 
@@ -110,11 +111,20 @@ export async function uploadSealCertificate(user: User, p12: Buffer, passphrase:
 /** Markiert ein Zertifikat als kompromittiert und legt es still. */
 export async function markSealCompromised(user: User, id: number): Promise<void> {
   requireAdmin(user);
-  const now = new Date();
-  const [row] = await db.select().from(sealCertificates).where(eq(sealCertificates.id, id));
-  if (!row) throw new SealError("Zertifikat nicht gefunden.");
-  if (row.compromisedAt) return;
-  await db.update(sealCertificates).set({ compromisedAt: now, retiredAt: row.retiredAt ?? now }).where(eq(sealCertificates.id, id));
+  const sealId = parseDbId(id);
+  if (sealId == null) throw new SealError("Zertifikat nicht gefunden.");
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${0x5345414c})`);
+    const [liveUser] = await tx.select({ role: users.role, isActive: users.isActive }).from(users).where(eq(users.id, user.id)).for("share");
+    if (!liveUser || !liveUser.isActive || liveUser.role !== "admin") {
+      throw new SealError("Nur Administrationskonten verwalten das Siegelzertifikat.");
+    }
+    const [row] = await tx.select().from(sealCertificates).where(eq(sealCertificates.id, sealId)).for("update");
+    if (!row) throw new SealError("Zertifikat nicht gefunden.");
+    if (row.compromisedAt) return;
+    const now = new Date();
+    await tx.update(sealCertificates).set({ compromisedAt: now, retiredAt: row.retiredAt ?? now }).where(eq(sealCertificates.id, sealId));
+  });
 }
 
 export async function listSealCertificates(): Promise<SealCertificate[]> {

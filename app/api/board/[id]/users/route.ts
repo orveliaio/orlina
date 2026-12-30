@@ -11,13 +11,14 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const noStore = { headers: { "Cache-Control": "private, no-store" } };
   const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ users: [] }, { status: 401 });
+  if (!user) return NextResponse.json({ users: [] }, { status: 401, ...noStore });
 
   const { id } = await params;
   const board = await getBoardById(Number(id));
   if (!board || !(await canAccessBoard(user, board))) {
-    return NextResponse.json({ users: [] }, { status: 403 });
+    return NextResponse.json({ users: [] }, { status: 403, ...noStore });
   }
 
   const q = (new URL(request.url).searchParams.get("q") ?? "")
@@ -31,5 +32,5 @@ export async function GET(
         (m.name ?? "").toLowerCase().includes(q),
     );
   }
-  return NextResponse.json({ users: members.slice(0, 10) });
+  return NextResponse.json({ users: members.slice(0, 10) }, noStore);
 }

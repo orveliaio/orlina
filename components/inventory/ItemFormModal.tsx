@@ -90,7 +90,8 @@ export function ItemFormModal({
     return Array.from(set).sort((a, b) => a.localeCompare(b, "de"));
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleteWord,setDeleteWord]=useState("");
+  const [deleteWord, setDeleteWord] = useState("");
+  const [dismissedDelState, setDismissedDelState] = useState<typeof delState | null>(null);
 
   const done = (state.ok && !state.skipped) || delState.ok;
   useEffect(() => {
@@ -142,7 +143,7 @@ export function ItemFormModal({
       title={isEdit ? "Gegenstand bearbeiten" : "Neuer Gegenstand"}
       maxWidth="max-w-4xl"
     >
-      <form ref={formRef} action={formAction} noValidate>
+      <form id="inventory-item-form" ref={formRef} action={formAction} noValidate>
         {isEdit ? (
           <>
             <input type="hidden" name="itemId" value={item.id} />
@@ -390,82 +391,89 @@ export function ItemFormModal({
           categoryIds.map((id) => (
             <input key={id} type="hidden" name="categoryIds" value={id} />
           ))}
+      </form>
 
-        {/* Fußzeile bleibt beim Scrollen am unteren Rand des Dialogs sichtbar. */}
-        <div className="sticky -bottom-6 z-[1] -mx-6 -mb-6 mt-2 space-y-3 border-t border-subtle bg-surface px-6 py-4">
-          {(state.error || delState.error) && (
-            <p role="alert" className="text-sm text-danger-700">
-              {state.error || delState.error}
+      {/* Fußzeile bleibt beim Scrollen am unteren Rand des Dialogs sichtbar; Lösch-Formular getrennt gegen versehentliches Enter-Löschen. */}
+      <div className="sticky -bottom-6 z-[1] -mx-6 -mb-6 mt-2 space-y-3 border-t border-subtle bg-surface px-6 py-4">
+        {!confirmDelete && state.error && (
+          <p role="alert" className="text-sm text-danger-700">
+            {state.error}
+          </p>
+        )}
+        {isEdit && confirmDelete && (
+          <form action={delAction} className="flex flex-wrap items-end gap-2 rounded-lg bg-danger-50 p-3">
+            <input type="hidden" name="itemId" value={item.id} />
+            {leaveAfterDelete && <input type="hidden" name="leaveAfterDelete" value="1" />}
+            <p className="w-full text-small text-danger-800">
+              {item.lentQuantity > 0 && <strong className="font-semibold">Der Gegenstand ist aktuell verliehen{item.activeBorrower ? ` (${item.activeBorrower})` : ""}. </strong>}
+              Leihvorgänge, die nur diesen Gegenstand betreffen, werden mit Karte und Unterlagen gelöscht. Vorgänge mit weiteren Gegenständen bleiben bestehen.
             </p>
-          )}
-          {isEdit && confirmDelete && (
-            <div className="flex flex-wrap items-end gap-2 rounded-lg bg-danger-50 p-3">
-              <p className="w-full text-small text-danger-800">
-                {item.lentQuantity > 0 && <strong className="font-semibold">Der Gegenstand ist aktuell verliehen{item.activeBorrower ? ` (${item.activeBorrower})` : ""}. </strong>}
-                Leihvorgänge, die nur diesen Gegenstand betreffen, werden mit Karte und Unterlagen gelöscht. Vorgänge mit weiteren Gegenständen bleiben bestehen.
+            {!delPending && delState.error && delState !== dismissedDelState && (
+              <p role="alert" className="w-full text-sm text-danger-700">
+                {delState.error}
               </p>
-              <label className="flex min-w-0 flex-col text-small text-danger-800">
-                Zum endgültigen Löschen LÖSCHEN eingeben
-                <input
-                  className="input mt-1.5 w-44"
-                  name="confirmation"
-                  placeholder="LÖSCHEN"
-                  value={deleteWord}
-                  onChange={(event) => setDeleteWord(event.target.value)}
-                  autoComplete="off"
-                />
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  formAction={delAction}
-                  name="itemId"
-                  value={item.id}
-                  disabled={delPending || deleteWord.trim().toUpperCase() !== "LÖSCHEN"}
-                  className="btn-danger-outline"
-                >
-                  Wirklich löschen
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmDelete(false);
-                    setDeleteWord("");
-                  }}
-                  className="btn-ghost"
-                >
-                  Abbrechen
-                </button>
-              </div>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {isEdit && !confirmDelete ? (
+            )}
+            <label className="flex min-w-0 flex-col text-small text-danger-800">
+              Zum endgültigen Löschen LÖSCHEN eingeben
+              <input
+                className="input mt-1.5 w-44"
+                name="confirmation"
+                placeholder="LÖSCHEN"
+                value={deleteWord}
+                onChange={(event) => setDeleteWord(event.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={pending || delPending || deleteWord.trim().toUpperCase() !== "LÖSCHEN"}
+                className="btn-danger-outline"
+              >
+                Wirklich löschen
+              </button>
               <button
                 type="button"
                 onClick={() => {
-                  setConfirmDelete(true);
+                  setConfirmDelete(false);
                   setDeleteWord("");
+                  setDismissedDelState(delState);
                 }}
-                className="btn-ghost -ml-2 text-danger-700 hover:bg-danger-50 hover:text-danger-800"
+                className="btn-ghost"
               >
-                <Icon icon={Trash2} />
-                Löschen
-              </button>
-            ) : (
-              <span aria-hidden />
-            )}
-            <div className="ml-auto flex gap-2">
-              <button type="button" onClick={onClose} disabled={pending || delPending} className="btn-secondary">
                 Abbrechen
               </button>
-              <button type="submit" disabled={pending} className="btn-primary">
-                {isEdit ? "Speichern" : "Anlegen"}
-              </button>
             </div>
+          </form>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {isEdit && !confirmDelete ? (
+            <button
+              type="button"
+              disabled={pending || delPending}
+              onClick={() => {
+                setConfirmDelete(true);
+                setDeleteWord("");
+                setDismissedDelState(delState);
+              }}
+              className="btn-ghost -ml-2 text-danger-700 hover:bg-danger-50 hover:text-danger-800"
+            >
+              <Icon icon={Trash2} />
+              Löschen
+            </button>
+          ) : (
+            <span aria-hidden />
+          )}
+          <div className="ml-auto flex gap-2">
+            <button type="button" onClick={onClose} disabled={pending || delPending} className="btn-secondary">
+              Abbrechen
+            </button>
+            <button type="submit" form="inventory-item-form" disabled={pending || delPending || confirmDelete} className="btn-primary">
+              {isEdit ? "Speichern" : "Anlegen"}
+            </button>
           </div>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 }
@@ -774,7 +782,7 @@ function AddOption({
           Hinzufügen
         </button>
       </div>
-      {err && <p className="mt-1 text-xs text-danger-700">{err}</p>}
+      {err && <p role="alert" className="mt-1 text-xs text-danger-700">{err}</p>}
     </div>
   );
 }

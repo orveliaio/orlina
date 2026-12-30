@@ -61,7 +61,7 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
         // above the plan stay visible. Completed, expired, rejected and withdrawn
         // applications count only their payments.
         const board=card&&sourceBoards.find(row=>row.id===card.boardId);
-        const finished=!!card&&!!board&&(config?.source.expiredStatusId===card.statusId||noForecastStatusIds(board).includes(card.statusId));
+        const finished=!!card&&!!board&&(card.withdrawnAt!=null||config?.source.expiredStatusId===card.statusId||noForecastStatusIds(board).includes(card.statusId));
         if(eligible&&card&&!finished){
             for(const [title,value] of forecast){const missing=value-(paid.get(title)??0);if(missing>0)live.set(title,(live.get(title)??0)+missing);}
         }

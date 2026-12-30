@@ -11,17 +11,20 @@ import { apiTokenBoards, apiTokens, users } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { refreshIdentity } from "@/lib/auth/session-identity";
 import { getSession, saveSession } from "@/lib/auth/session";
+import { invalidateSsoSession } from "@/lib/auth/sso";
 import { provisionUser } from "@/lib/auth/provision";
 import { getAccessibleBoards } from "@/lib/authz";
 import { generateApiToken } from "@/lib/api-token";
 import { fetchUserInfo, refreshAccessToken } from "@/lib/oidc";
 import { allowRequest } from "@/lib/rate-limit";
-import { CertError, encryptCert, inspectP12 } from "@/lib/cert";
+import { CertError, encryptCert, inspectP12, MAX_CERT_PASSPHRASE_LENGTH } from "@/lib/cert";
 import { CERTIFICATE_EXT, MAX_CERTIFICATE_BYTES } from "@/lib/constants";
 import {
   deleteSignatureFile,
   processAndSaveSignature,
 } from "@/lib/signature";
+import { parseDbId } from "@/lib/ids";
+import { sanitizeSingleLine } from "@/lib/text";
 
 const MAX_TOKENS_PER_USER = 20;
 
@@ -53,7 +56,7 @@ export async function createApiTokenAction(
   ) {
     return { ok: false, error: "Ungültige Eingabe." };
   }
-  const clean = input.name.trim().slice(0, 80);
+  const clean = sanitizeSingleLine(input.name).slice(0, 80);
   if (!clean) return { ok: false, error: "Bitte einen Namen angeben." };
 
   const scope = input.scope === "read" ? "read" : "write";
@@ -121,11 +124,13 @@ export async function resyncProfileAction(): Promise<{
   const session = await getSession();
   let accessToken=session.accessToken;
   if(session.refreshToken){
-    const refreshed=await refreshAccessToken(session.refreshToken);
+    const previousRefreshToken=session.refreshToken;
+    const refreshed=await refreshAccessToken(previousRefreshToken);
     if(!refreshed)return {ok:false,error:"Das Profil konnte beim SSO nicht aktualisiert werden. Bitte später erneut versuchen."};
     accessToken=refreshed.access_token;
     if(refreshed.refresh_token){session.refreshToken=refreshed.refresh_token;Object.assign(session,refreshIdentity(user.sub!,refreshed.refresh_token));}
     await saveSession(session);
+    if(refreshed.refresh_token&&refreshed.refresh_token!==previousRefreshToken)invalidateSsoSession({refreshToken:previousRefreshToken});
   }
   const claims = await fetchUserInfo(accessToken);
   if (!claims || claims.sub !== user.sub) {
@@ -143,9 +148,11 @@ export async function resyncProfileAction(): Promise<{
 /** Widerruft (löscht) einen eigenen API-Token. */
 export async function revokeApiTokenAction(tokenId: number): Promise<void> {
   const user = await requireUser();
+  const validId = parseDbId(tokenId);
+  if (validId == null) return;
   await db
     .delete(apiTokens)
-    .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, user.id)));
+    .where(and(eq(apiTokens.id, validId), eq(apiTokens.userId, user.id)));
   revalidatePath("/intern/konto");
 }
 
@@ -167,6 +174,9 @@ export async function uploadCertificateAction(
   }
   const file = formData.get("file");
   const passphrase = String(formData.get("passphrase") ?? "");
+  if (passphrase.length > MAX_CERT_PASSPHRASE_LENGTH) {
+    return { error: "Das Passwort ist zu lang." };
+  }
   if (!(file instanceof File) || file.size === 0) {
     return { error: "Keine Datei ausgewählt." };
   }
@@ -256,12 +266,25 @@ export async function uploadSignatureAction(
   } catch {
     return { error: "Bild konnte nicht verarbeitet werden (PNG/JPG)." };
   }
-  const old = user.signaturePath;
-  await db
-    .update(users)
-    .set({ signaturePath: rel })
-    .where(eq(users.id, user.id));
-  if (old) await deleteSignatureFile(old);
+  let old: string | null = null;
+  try {
+    await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ signaturePath: users.signaturePath })
+        .from(users)
+        .where(eq(users.id, user.id))
+        .for("update");
+      old = locked?.signaturePath ?? null;
+      await tx
+        .update(users)
+        .set({ signaturePath: rel })
+        .where(eq(users.id, user.id));
+    });
+  } catch (err) {
+    await deleteSignatureFile(rel).catch(() => {});
+    throw err;
+  }
+  if (old && old !== rel) await deleteSignatureFile(old).catch(() => {});
   revalidatePath("/intern/konto");
   return { success: "Unterschriftsbild gespeichert." };
 }
@@ -269,10 +292,19 @@ export async function uploadSignatureAction(
 export async function removeSignatureAction(confirmation?:unknown): Promise<{error?:string}|void> {
   const user = await requireUser();
   const invalid=typedConfirmationError(confirmation,"ENTFERNEN");if(invalid)return invalid;
-  if (user.signaturePath) await deleteSignatureFile(user.signaturePath);
-  await db
-    .update(users)
-    .set({ signaturePath: null })
-    .where(eq(users.id, user.id));
+  let old: string | null = null;
+  await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ signaturePath: users.signaturePath })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .for("update");
+    old = locked?.signaturePath ?? null;
+    await tx
+      .update(users)
+      .set({ signaturePath: null })
+      .where(eq(users.id, user.id));
+  });
+  if (old) await deleteSignatureFile(old).catch(() => {});
   revalidatePath("/intern/konto");
 }

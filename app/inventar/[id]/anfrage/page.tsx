@@ -11,6 +11,7 @@ import {
   getInventoryItemById,
   listInventoryGroupNames,
 } from "@/lib/inventory-items";
+import { getVisibleInventoryFieldKeys } from "@/lib/inventory-fields";
 import {
   PublicLoanRequestForm,
   type LoanRequestTarget,
@@ -44,6 +45,9 @@ export default async function PublicLoanRequestPage({
 
   let target: LoanRequestTarget;
   if (groupParam) {
+    // Ausgeblendetes Gruppenfeld darf öffentlich nicht über ?group= abfragbar sein.
+    const visible = await getVisibleInventoryFieldKeys(board.id);
+    if (!visible.has("group")) notFound();
     // Nur Obergruppen zulassen, die auch in der öffentlichen Liste stehen —
     // eine rein interne Gruppe darf hier nicht einmal ihre Existenz bestätigen.
     const groups = await listInventoryGroupNames(board.id, { publicOnly: true });

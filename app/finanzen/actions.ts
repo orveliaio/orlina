@@ -16,10 +16,12 @@ import { and, eq, inArray, max } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { accounts, boardStatuses, financeBoards, financeBoardAccess, financeBoardAccounts, financeBoardExpenseAccounts, financeBoardSources, financePlanItems, groups, users } from "@/lib/db/schema";
 import { requireAdmin, requireUser } from "@/lib/auth";
+import { isSessionExpired } from "@/lib/auth/session-expired";
 import { savePersonalOrder } from "@/lib/board-order";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
 import { getAccessibleFinanceBoards, requireFinanceManage, requireFinanceWrite, resolveSourceBoards } from "@/lib/finance";
 import { parseEuroToCents } from "@/lib/money";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 import { canCarryYearEndReserve, davonSum, davonSumWithinLimit, parseYearEndReserveInput } from "@/lib/finance-plan";
 
@@ -76,8 +78,8 @@ export async function addFinanceAccountAction(
   formData: FormData,
 ): Promise<void> {
   await requireFinanceManage(id);
-  const accountId = Number(formData.get("accountId"));
-  if (!accountId) return;
+  const accountId = parseDbId(formData.get("accountId"));
+  if (accountId == null) return;
   const [acc] = await db
     .select({ id: accounts.id })
     .from(accounts)
@@ -96,6 +98,7 @@ export async function removeFinanceAccountAction(
   accountId: number,
 ): Promise<void> {
   await requireFinanceManage(id);
+  if (parseDbId(accountId) == null) return;
   await db.transaction(async (tx) => {
     await tx
       .delete(financeBoardAccounts)
@@ -128,8 +131,8 @@ export async function addFinanceExpenseAccountAction(
   formData: FormData,
 ): Promise<void> {
   await requireFinanceManage(id);
-  const accountId = Number(formData.get("accountId"));
-  if (!accountId) return;
+  const accountId = parseDbId(formData.get("accountId"));
+  if (accountId == null) return;
   const [belongs] = await db
     .select({ accountId: financeBoardAccounts.accountId })
     .from(financeBoardAccounts)
@@ -153,6 +156,7 @@ export async function removeFinanceExpenseAccountAction(
   accountId: number,
 ): Promise<void> {
   await requireFinanceManage(id);
+  if (parseDbId(accountId) == null) return;
   await db
     .delete(financeBoardExpenseAccounts)
     .where(
@@ -170,11 +174,13 @@ export async function addFinanceSourceAction(
   formData: FormData,
 ): Promise<State> {
   const { user, fb } = await requireFinanceManage(id);
-  const boardId = Number(formData.get("boardId"));
-  if (!boardId) return { error: "Bitte ein Board auswählen." };
+  const boardId = parseDbId(formData.get("boardId"));
+  if (boardId == null) return { error: "Bitte ein Board auswählen." };
   const board = await getBoardById(boardId);
   if (!board || !(await canAccessBoard(user, board))) return { error: "Das Board ist nicht verfügbar." }; // nur eigene Boards
-  const accountId = Number(formData.get("accountId")) || null;
+  const rawAcc = String(formData.get("accountId") ?? "").trim();
+  const accountId = rawAcc ? parseDbId(rawAcc) : null;
+  if (rawAcc && accountId == null) return { error: "Das Konto ist nicht verfügbar." };
   if (fb.cashbookId && (!board.isApplicationBoard || !accountId)) return { error: "Bitte ein Antragsboard und ein zugehöriges Konto auswählen." };
   if (accountId && !(await db.select({id:accounts.id}).from(accounts).where(trashAnd(activeRows.accounts, eq(accounts.id,accountId)))).length) return { error: "Das Konto ist nicht verfügbar." };
   await db
@@ -190,6 +196,7 @@ export async function removeFinanceSourceAction(
   boardId: number,
 ): Promise<void> {
   await requireFinanceManage(id);
+  if (parseDbId(boardId) == null) return;
   await db
     .delete(financeBoardSources)
     .where(
@@ -208,6 +215,7 @@ export async function setFinanceSourceExpiredStatusAction(
   formData: FormData,
 ): Promise<State> {
   const { fb } = await requireFinanceManage(id);
+  if (parseDbId(boardId) == null) return { error: "Das Quell-Board ist nicht verfügbar." };
   const raw = formData.get("expiredStatusId");
   if (typeof raw !== "string") return { error: "Ungültige Spalte." };
   const statusId = raw === "" ? null : Number(raw);
@@ -282,6 +290,7 @@ export async function removeFinanceAccessAction(
   accessId: number,
 ): Promise<void> {
   await requireFinanceManage(id);
+  if (parseDbId(accessId) == null) return;
   await db
     .delete(financeBoardAccess)
     .where(
@@ -300,35 +309,46 @@ export async function addPlanItemAction(
   kind: "income" | "expense" = "expense",
 ): Promise<void> {
   await requireFinanceWrite(id);
+  if (parentId != null && parseDbId(parentId) == null) return;
   // davon-Positionen erben die Art (Einnahme/Ausgabe) ihres Haushaltstitels und
   // erhalten nie eine eigene Titelnummer.
-  let effectiveKind: "income" | "expense" = kind === "income" ? "income" : "expense";
-  if (parentId) {
-    const [p] = await db
-      .select({
-        kind: financePlanItems.kind,
-        boardId: financePlanItems.financeBoardId,
-        parentId: financePlanItems.parentId,
-      })
-      .from(financePlanItems)
-      .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.id, parentId)))
-      .limit(1);
-    // Haushaltstitel muss zu DIESEM Finanzboard gehören (keine board-übergreifende
-    // Verknüpfung über manipuliertes parentId) und selbst ein Titel sein (eine Ebene).
-    if (!p || p.boardId !== id || p.parentId != null) return;
-    effectiveKind = p.kind;
+  let inserted = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id);
+      let effectiveKind: "income" | "expense" = kind === "income" ? "income" : "expense";
+      if (parentId) {
+        const [p] = await tx
+          .select({
+            kind: financePlanItems.kind,
+            boardId: financePlanItems.financeBoardId,
+            parentId: financePlanItems.parentId,
+          })
+          .from(financePlanItems)
+          .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.id, parentId)))
+          .for("share");
+        // Haushaltstitel muss zu DIESEM Finanzboard gehören (keine board-übergreifende
+        // Verknüpfung über manipuliertes parentId) und selbst ein Titel sein (eine Ebene).
+        if (!p || p.boardId !== id || p.parentId != null) return;
+        effectiveKind = p.kind;
+      }
+      const [row] = await tx
+        .select({ m: max(financePlanItems.position) })
+        .from(financePlanItems)
+        .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, id)));
+      await tx.insert(financePlanItems).values({
+        financeBoardId: id,
+        parentId: parentId ?? null,
+        kind: effectiveKind,
+        position: (row?.m ?? -1) + 1,
+      });
+      inserted = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
   }
-  const [row] = await db
-    .select({ m: max(financePlanItems.position) })
-    .from(financePlanItems)
-    .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, id)));
-  await db.insert(financePlanItems).values({
-    financeBoardId: id,
-    parentId: parentId ?? null,
-    kind: effectiveKind,
-    position: (row?.m ?? -1) + 1,
-  });
-  rev(id);
+  if (inserted) rev(id);
 }
 
 async function planItemBoardId(itemId: number): Promise<number | null> {
@@ -341,6 +361,18 @@ async function planItemBoardId(itemId: number): Promise<number | null> {
 }
 
 type PlanTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Serialisiert Planänderungen gegen ein paralleles Sperren der Finanzübersicht. */
+async function lockOpenFinanceBoard(tx: PlanTx, fbId: number): Promise<void> {
+  const [fb] = await tx
+    .select({ id: financeBoards.id, closedAt: financeBoards.closedAt })
+    .from(financeBoards)
+    .where(trashAnd(activeRows.financeBoards, eq(financeBoards.id, fbId)))
+    .for("share");
+  if (!fb || fb.closedAt) {
+    throw new PlanItemError("Diese Finanzübersicht ist abgeschlossen und kann nicht mehr geändert werden.");
+  }
+}
 
 /** Summe der davon-Beträge eines Haushaltstitels (innerhalb der Transaktion gelesen). */
 async function planDavonSum(tx: PlanTx, titleId: number): Promise<number | null> {
@@ -371,21 +403,31 @@ export async function editPlanItemAction(
   _prev: State,
   formData: FormData,
 ): Promise<State> {
-  const fbId = await planItemBoardId(itemId);
-  if (!fbId) return { error: "Position nicht gefunden." };
-  await requireFinanceWrite(fbId);
+  const denied = "Position nicht verfügbar oder kein Schreibzugriff.";
+  await requireUser();
+  const validItemId = parseDbId(itemId);
+  if (validItemId == null) return { error: denied };
+  const fbId = await planItemBoardId(validItemId);
+  if (!fbId) return { error: denied };
+  try {
+    await requireFinanceWrite(fbId);
+  } catch (error) {
+    if (isSessionExpired(error)) throw error;
+    return { error: denied };
+  }
   // Der Editor sendet nur geänderte Felder: Ein fehlendes Feld bleibt, wie es (evtl. inzwischen von einer anderen Person) gespeichert ist.
-  const title = formData.has("title") ? String(formData.get("title")).slice(0, 200) : undefined;
+  const title = formData.has("title") ? sanitizeSingleLine(formData.get("title")).slice(0, 200) : undefined;
   const rawAmount = String(formData.get("plannedAmount") ?? "").trim();
   const parsedAmount = parseEuroToCents(rawAmount);
   const invalidAmount = rawAmount !== "" && parsedAmount === null;
   const plannedAmount = formData.has("plannedAmount") ? parsedAmount : undefined;
   try {
     await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, fbId);
       const [item] = await tx
         .select({ id: financePlanItems.id, parentId: financePlanItems.parentId, fb: financePlanItems.financeBoardId })
         .from(financePlanItems)
-        .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.id, itemId)))
+        .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.id, validItemId)))
         .limit(1);
       if (!item || item.fb !== fbId) throw new PlanItemError("Position nicht gefunden.");
       // Den Haushaltstitel sperren: serialisiert parallele Änderungen seiner
@@ -396,7 +438,11 @@ export async function editPlanItemAction(
         // davon-Position: nur Bezeichnung + Betrag. Eine gesendete Titelnummer
         // wird ignoriert; eine bisherige (Alt-)Nummer bleibt unverändert gespeichert.
         if (invalidAmount) throw new PlanItemError("Betrag ungültig oder zu groß (max. 20.000.000,00 €).");
-        await tx.update(financePlanItems).set({ title, plannedAmount }).where(eq(financePlanItems.id, itemId));
+        const patch: Partial<typeof financePlanItems.$inferInsert> = {};
+        if (title !== undefined) patch.title = title;
+        if (plannedAmount !== undefined) patch.plannedAmount = plannedAmount;
+        if (Object.keys(patch).length === 0) return;
+        await tx.update(financePlanItems).set(patch).where(eq(financePlanItems.id, validItemId));
         const error = await syncPlanTitleAmount(tx, titleId);
         if (error) throw new PlanItemError(error);
         return;
@@ -407,12 +453,17 @@ export async function editPlanItemAction(
       if (sum != null) {
         // Ansatz = Summe der davon-Beträge; eine manuelle Eingabe wird ignoriert.
         if (!davonSumWithinLimit(sum)) throw new PlanItemError("Die Summe der davon-Positionen ist zu groß (max. 20.000.000,00 €).");
-        await tx.update(financePlanItems).set({ haushaltstitel, title, plannedAmount: sum }).where(eq(financePlanItems.id, itemId));
+        await tx.update(financePlanItems).set({ ...(haushaltstitel !== undefined ? { haushaltstitel } : {}), ...(title !== undefined ? { title } : {}), plannedAmount: sum }).where(eq(financePlanItems.id, validItemId));
         return;
       }
       // Nicht-leere, aber ungültige/zu große Eingabe NICHT still als „leer" speichern.
       if (invalidAmount) throw new PlanItemError("Betrag ungültig oder zu groß (max. 20.000.000,00 €).");
-      await tx.update(financePlanItems).set({ haushaltstitel, title, plannedAmount }).where(eq(financePlanItems.id, itemId));
+      const patch: Partial<typeof financePlanItems.$inferInsert> = {};
+      if (haushaltstitel !== undefined) patch.haushaltstitel = haushaltstitel;
+      if (title !== undefined) patch.title = title;
+      if (plannedAmount !== undefined) patch.plannedAmount = plannedAmount;
+      if (Object.keys(patch).length === 0) return;
+      await tx.update(financePlanItems).set(patch).where(eq(financePlanItems.id, validItemId));
     });
   } catch (error) {
     if (error instanceof PlanItemError) return { error: error.message };
@@ -423,22 +474,39 @@ export async function editPlanItemAction(
 }
 
 export async function deletePlanItemAction(itemId: number): Promise<void> {
-  const fbId = await planItemBoardId(itemId);
+  await requireUser();
+  const validItemId = parseDbId(itemId);
+  if (validItemId == null) return;
+  const fbId = await planItemBoardId(validItemId);
   if (!fbId) return;
-  await requireFinanceWrite(fbId);
-  await db.transaction(async (tx) => {
-    const [item] = await tx
-      .select({ parentId: financePlanItems.parentId, fb: financePlanItems.financeBoardId })
-      .from(financePlanItems)
-      .where(eq(financePlanItems.id, itemId))
-      .limit(1);
-    if (!item || item.fb !== fbId) return;
-    if (item.parentId != null) await tx.select({ id: financePlanItems.id }).from(financePlanItems).where(eq(financePlanItems.id, item.parentId)).for("update");
-    await tx.delete(financePlanItems).where(eq(financePlanItems.id, itemId));
-    // Löschen einer davon-Position aktualisiert den Ansatz ihres Haushaltstitels.
-    if (item.parentId != null) await syncPlanTitleAmount(tx, item.parentId);
-  });
-  rev(fbId);
+  // Fehlenden Zugriff identisch zu fehlender Position behandeln (kein HTTP-200-vs.-404-Existenzorakel).
+  try {
+    await requireFinanceWrite(fbId);
+  } catch (error) {
+    if (isSessionExpired(error)) throw error;
+    return;
+  }
+  let deleted = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, fbId);
+      const [item] = await tx
+        .select({ parentId: financePlanItems.parentId, fb: financePlanItems.financeBoardId })
+        .from(financePlanItems)
+        .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.id, validItemId)))
+        .limit(1);
+      if (!item || item.fb !== fbId) return;
+      if (item.parentId != null) await tx.select({ id: financePlanItems.id }).from(financePlanItems).where(eq(financePlanItems.id, item.parentId)).for("update");
+      await tx.delete(financePlanItems).where(eq(financePlanItems.id, validItemId));
+      // Löschen einer davon-Position aktualisiert den Ansatz ihres Haushaltstitels.
+      if (item.parentId != null) await syncPlanTitleAmount(tx, item.parentId);
+      deleted = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
+  if (deleted) rev(fbId);
 }
 
 // --- Restbetrag zum Jahresende ------------------------------------------
@@ -462,11 +530,12 @@ export async function saveYearEndReserveAction(
   const { itemId, amount, previous } = input;
   try {
     await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, fbId);
       const ids = [...new Set([itemId, previous].filter((v): v is number => v != null))].sort((a, b) => a - b);
       const rows = await tx
         .select({ id: financePlanItems.id, fb: financePlanItems.financeBoardId, parentId: financePlanItems.parentId, kind: financePlanItems.kind, reserve: financePlanItems.yearEndReserve })
         .from(financePlanItems)
-        .where(inArray(financePlanItems.id, ids))
+        .where(trashAnd(activeRows.financePlanItems, inArray(financePlanItems.id, ids)))
         .orderBy(financePlanItems.id)
         .for("update");
       const target = rows.find((r) => r.id === itemId);
@@ -487,18 +556,28 @@ export async function saveYearEndReserveAction(
 /** Entfernt den Restbetrag zum Jahresende eines Haushaltstitels (der Titel bleibt). */
 export async function removeYearEndReserveAction(fbId: number, itemId: number): Promise<void> {
   await requireFinanceWrite(fbId);
-  if (!Number.isSafeInteger(itemId) || itemId < 1) return;
-  await db
-    .update(financePlanItems)
-    .set({ yearEndReserve: null })
-    .where(and(eq(financePlanItems.id, itemId), eq(financePlanItems.financeBoardId, fbId)));
-  rev(fbId);
+  if (parseDbId(itemId) == null) return;
+  let updated = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, fbId);
+      await tx
+        .update(financePlanItems)
+        .set({ yearEndReserve: null })
+        .where(trashAnd(activeRows.financePlanItems, and(eq(financePlanItems.id, itemId), eq(financePlanItems.financeBoardId, fbId))));
+      updated = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
+  if (updated) rev(fbId);
 }
 
 export async function updateFinanceAccessLevelAction(id: number, accessId: number, formData: FormData): Promise<void> {
   await requireFinanceManage(id);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
-  if (!accessLevel || !Number.isSafeInteger(accessId)) return;
+  if (!accessLevel || parseDbId(accessId) == null) return;
   await db.update(financeBoardAccess).set({ accessLevel }).where(and(eq(financeBoardAccess.id, accessId), eq(financeBoardAccess.financeBoardId, id)));
   rev(id);
 }

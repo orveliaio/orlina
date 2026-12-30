@@ -54,7 +54,7 @@ export function BorrowerNoteForm({
       <div className="flex items-center gap-3">
         <SubmitButton className="btn-primary">Speichern</SubmitButton>
         {savedAt && (
-          <span className="text-sm font-medium text-green-600">
+          <span role="status" className="inline-flex items-center gap-1 text-sm font-medium text-green-600">
             <Icon icon={Check} size={14} /> Gespeichert
           </span>
         )}

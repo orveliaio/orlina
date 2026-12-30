@@ -3,8 +3,8 @@
 
 "use client";
 
-import { useState } from "react";
 import { useFormAction } from "@/components/useFormAction";
+import { useServerValue } from "@/components/useServerValue";
 import { Select } from "@/components/Select";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -44,14 +44,12 @@ export function FeedbackAreaEditor({
   boards: BoardWithStatuses[];
   receiptSettings?: React.ReactNode;
 }) {
-  // Beide Felder als kontrollierter lokaler State — die Anzeige spiegelt immer
-  // die zuletzt getroffene Auswahl wider (unabhängig von Revalidation-Timing).
-  const [boardId, setBoardId] = useState(
-    area.targetBoardId ? String(area.targetBoardId) : "",
-  );
-  const [statusId, setStatusId] = useState(
-    area.targetStatusId ? String(area.targetStatusId) : "",
-  );
+  // Kontrollierter Zustand, der einem neuen Serverstand folgt, solange lokal nichts geändert wurde.
+  const [target, setTarget] = useServerValue({
+    boardId: area.targetBoardId ? String(area.targetBoardId) : "",
+    statusId: area.targetStatusId ? String(area.targetStatusId) : "",
+  });
+  const { boardId, statusId } = target;
 
   const [targetState, targetAction, targetPending, targetRef] = useFormAction(
     setFeedbackAreaTargetAction.bind(null, area.id),
@@ -97,10 +95,7 @@ export function FeedbackAreaEditor({
             <Select ariaLabel="Ziel-Board"
               name="boardId"
               value={boardId}
-              onChange={(v) => {
-                setBoardId(v);
-                setStatusId(""); // Spalte zurücksetzen, wenn Board wechselt
-              }}
+              onChange={(v) => setTarget({ boardId: v, statusId: "" })}
               placeholder="— kein Ziel —"
               options={[
                 { value: "", label: "— kein Ziel —" },
@@ -113,7 +108,7 @@ export function FeedbackAreaEditor({
             <Select ariaLabel="Ziel-Spalte"
               name="statusId"
               value={statusId}
-              onChange={setStatusId}
+              onChange={(v) => setTarget((prev) => ({ ...prev, statusId: v }))}
               disabled={!boardId}
               placeholder="— Spalte wählen —"
               options={[
@@ -126,6 +121,16 @@ export function FeedbackAreaEditor({
           <button type="submit" disabled={targetPending||!!selectedBoard?.unsuitable||!!selectedBoard?.missingRequiredFields?.length} className="btn-primary max-sm:w-full">
             {"Ziel speichern"}
           </button>
+          {(targetState.error || targetState.success) && (
+            <p
+              role={targetState.error ? "alert" : "status"}
+              className={`w-full text-sm ${
+                targetState.error ? "text-red-600" : "text-green-600"
+              }`}
+            >
+              {targetState.error ?? targetState.success}
+            </p>
+          )}
         </form>
         <ConfirmButton
           action={toggleFeedbackAreaEnabledAction.bind(null, area.id)}
@@ -143,16 +148,6 @@ export function FeedbackAreaEditor({
           confirmClassName={area.enabled ? "btn-danger" : "btn-primary"}
         />
       </div>
-
-      {(targetState.error || targetState.success) && (
-        <p
-          className={`mt-2 text-sm ${
-            targetState.error ? "text-red-600" : "text-green-600"
-          }`}
-        >
-          {targetState.error ?? targetState.success}
-        </p>
-      )}
       {receiptSettings&&<details className="mt-4 border-t border-slate-200 pt-4"><summary className="cursor-pointer text-sm font-semibold">Empfangsbestätigung gestalten</summary><div className="mt-4 max-w-2xl">{receiptSettings}</div></details>}
     </div>
   );

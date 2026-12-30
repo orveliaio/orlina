@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useId } from "react";
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { DatePicker } from "./DatePicker";
 import { Select } from "./Select";
 import { useServerValue } from "./useServerValue";
@@ -29,13 +29,42 @@ export function DateTimeField({
   minuteStep?: number;
 }) {
   const labelId = useId();
+  const ref = useRef<HTMLDivElement>(null);
   const [date, setDate] = useServerValue(defaultValue.slice(0, 10));
   const [hour, setHour] = useServerValue(defaultValue.slice(11, 13) || defaultHour);
   const [minute, setMinute] = useServerValue(defaultValue.slice(14, 16) || "00");
   const plainLabel = label.replace(/\s*\*$/, "");
+  const resetDefaultsRef = useRef({
+    date: defaultValue.slice(0, 10),
+    hour: defaultValue.slice(11, 13) || defaultHour,
+    minute: defaultValue.slice(14, 16) || "00",
+  });
+  useLayoutEffect(() => {
+    resetDefaultsRef.current = {
+      date: defaultValue.slice(0, 10),
+      hour: defaultValue.slice(11, 13) || defaultHour,
+      minute: defaultValue.slice(14, 16) || "00",
+    };
+  }, [defaultValue, defaultHour]);
+
+  useEffect(() => {
+    const form = ref.current?.closest("form");
+    if (!form) return;
+    const onReset = (event: Event) => {
+      queueMicrotask(() => {
+        if (event.defaultPrevented) return;
+        const next = resetDefaultsRef.current;
+        setDate(next.date);
+        setHour(next.hour);
+        setMinute(next.minute);
+      });
+    };
+    form.addEventListener("reset", onReset);
+    return () => form.removeEventListener("reset", onReset);
+  }, [setDate, setHour, setMinute]);
 
   return (
-    <div role="group" aria-labelledby={labelId} className="min-w-0">
+    <div ref={ref} role="group" aria-labelledby={labelId} className="min-w-0">
       <span id={labelId} className="label">
         {label}
       </span>

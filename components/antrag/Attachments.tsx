@@ -42,9 +42,9 @@ export function AttachmentFolders({ cardId, folders, canEdit = true }: { cardId:
       {canEdit && <form ref={formRef} action={action} className="flex flex-wrap items-center gap-2">
         <input aria-label="Neuer Ordnername" name="name" required maxLength={120} placeholder="Neuer Ordnername" className="input min-w-0 flex-1" disabled={pending} />
         <button className="btn-secondary" disabled={pending}>{pending ? "Wird erstellt …" : "Ordner erstellen"}</button>
+        {state.error && <p role="alert" className="w-full text-sm text-danger-600">{state.error}</p>}
+        {state.success && <p role="status" className="w-full text-sm text-success-700">{state.success}</p>}
       </form>}
-      {state.error && <p role="alert" className="text-sm text-danger-600">{state.error}</p>}
-      {state.success && <p role="status" className="text-sm text-success-700">{state.success}</p>}
     </div>
   );
 }
@@ -68,9 +68,9 @@ function FileOrganization({ cardId, att, folders }: { cardId: number; att: Att; 
           </select>
         </label>
         <button className="btn-secondary" disabled={pending}>{pending ? "Speichert …" : "Speichern"}</button>
+        {state.error && <p role="alert" className="w-full text-danger-600">{state.error}</p>}
+        {state.success && <p role="status" className="w-full text-success-700">{state.success}</p>}
       </form>
-      {state.error && <p role="alert" className="mt-1 text-danger-600">{state.error}</p>}
-      {state.success && <p role="status" className="mt-1 text-success-700">{state.success}</p>}
     </details>
   );
 }
@@ -82,6 +82,7 @@ function UploadForm({
   label,
   hideStatus,
   triggerClassName,
+  onError,
 }: {
   cardId: number;
   kind: AttachmentKind;
@@ -89,6 +90,7 @@ function UploadForm({
   label: string;
   hideStatus?: boolean;
   triggerClassName?: string;
+  onError?: (message: string | undefined) => void;
 }) {
   const [state, action, pending] = useActionState(
     (previous: State, form: FormData): Promise<State> => callAction(() => uploadAttachmentAction(cardId, kind, previous, form)),
@@ -100,7 +102,8 @@ function UploadForm({
   // Nach erfolgreichem Upload das Feld zurücksetzen (für other Uploads).
   useEffect(() => {
     if (state.success) setResetKey((k) => k + 1);
-  }, [state]);
+    onError?.(state.error);
+  }, [state, onError]);
 
   return (
     <form
@@ -119,7 +122,7 @@ function UploadForm({
         triggerClassName={triggerClassName}
         onSelect={() => formRef.current?.requestSubmit()}
       />
-      {state.error && <span role="alert" className="text-sm text-danger-600">{state.error}</span>}
+      {!onError && state.error && <span role="alert" className="text-sm text-danger-600">{state.error}</span>}
       {/* Im Dialog „Neue Karte“ wechselt der Bereich nach dem Hochladen nicht zur Dateizeile. */}
       {state.success && !hideStatus && <span role="status" className="text-sm text-success-700">{state.success}</span>}
     </form>
@@ -187,6 +190,7 @@ export function AttachmentSlot({
   folders?: AttachmentFolder[];
   hasCert?: boolean;
 }) {
+  const [replaceError, setReplaceError] = useState<string | undefined>();
   return (
     <div className="space-y-2">
       <div className="text-sm font-medium text-secondary">{label}</div>
@@ -210,6 +214,7 @@ export function AttachmentSlot({
                 label="ersetzen"
                 hideStatus
                 triggerClassName="text-xs leading-none text-brand-600 hover:underline"
+                onError={setReplaceError}
               />
               <DeleteConfirm
                 action={deleteAttachmentAction.bind(null, cardId, current.id)}
@@ -222,6 +227,7 @@ export function AttachmentSlot({
               />
             </div>}
           </div>
+          {replaceError && <p role="alert" className="mt-1.5 break-words text-xs text-danger-600">{replaceError}</p>}
           {canEdit && <FileOrganization cardId={cardId} att={current} folders={folders} />}
         </div>
       ) : canEdit ? (

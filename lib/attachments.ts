@@ -2,11 +2,12 @@
 // Copyright (C) 2026 Orvelia
 
 import { mkdir, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
 import { MAX_UPLOAD_BYTES, type AttachmentKind } from "@/lib/constants";
 import { sanitizeSingleLine } from "@/lib/text";
+import { sanitizeFileSegment } from "@/lib/attachment-organization";
 
 // Bausteine für den automatischen DATEINAMEN — bewusst NICHT identisch mit
 // `ATTACHMENT_KIND_LABELS` (lib/constants.ts): hier ohne Leerzeichen
@@ -24,12 +25,26 @@ const SLOT_LABEL: Partial<Record<AttachmentKind, string>> = {
   student_card: "Studierendenausweis",
 };
 
-/** Endung (mit Punkt, klein) aus einem Dateinamen; "" wenn keine plausible. */
+/** Endung (mit Punkt, klein) aus einem bereinigten Dateinamen; "" wenn keine plausible. */
 function extensionOf(name: string): string {
-  const dot = name.lastIndexOf(".");
-  if (dot < 0) return "";
-  const ext = name.slice(dot).toLowerCase();
+  const cleaned = sanitizeSingleLine(name);
+  const dot = cleaned.lastIndexOf(".");
+  if (dot <= 0) return "";
+  const ext = cleaned.slice(dot).toLowerCase();
   return /^\.[a-z0-9]{1,8}$/.test(ext) ? ext : "";
+}
+
+/**
+ * Endung für die Upload-Prüfung: bereinigt wie `displayFileName`, entfernt unsichtbare
+ * Formatierungszeichen (`\p{Cf}`) sowie nachgestellte Punkte/Leerzeichen (Windows) und
+ * erkennt Endungen beliebiger Länge (z. B. `.powershell`).
+ */
+function uploadExtensionOf(name: string): string {
+  const normalized = displayFileName(name).replace(/\p{Cf}+/gu, "").replace(/[.\s]+$/, "");
+  const dot = normalized.lastIndexOf(".");
+  if (dot < 0) return "";
+  const ext = normalized.slice(dot).toLowerCase();
+  return /^\.[a-z0-9][a-z0-9_-]*$/.test(ext) ? ext : "";
 }
 
 /**
@@ -173,11 +188,12 @@ export function validateUpload(file: File, allowedMime: string[]): string | null
   if (!allowedMime.includes(mime)) {
     return "Dateityp nicht erlaubt.";
   }
-  // Den Typ meldet der Client. Im Karten-ZIP und in der Nextcloud behält die Datei ihren Namen: Eine als
-  // PDF gemeldete „Rechnung.exe“ ließe sich dort per Doppelklick starten.
-  const extension = extensionOf(file.name);
-  // „Vertrag 12.01.2027“ hat keine Endung: Reine Ziffern startet kein System als Programm.
-  if (extension && !/^\.?\d+$/.test(extension) && !MIME_EXTENSIONS[mime]?.includes(extension)) {
+  // Den Typ meldet der Client. Im Karten-ZIP und in der Nextcloud behält die Datei ihren bereinigten Namen:
+  // Eine als PDF gemeldete „Rechnung.exe “, „.cmd“ oder „Rechnung.bat\u200B“ ließe sich dort per Doppelklick starten.
+  // Auch den gekürzten Archivnamen prüfen, damit Upload-Filter und ZIP-/Nextcloud-Name nie auseinanderlaufen.
+  const disallowed = (ext: string) => Boolean(ext && !/^\.?\d+$/.test(ext) && !MIME_EXTENSIONS[mime]?.includes(ext));
+  const cleanedName = displayFileName(file.name);
+  if (disallowed(uploadExtensionOf(cleanedName)) || disallowed(uploadExtensionOf(sanitizeFileSegment(cleanedName)))) {
     return "Dateityp nicht erlaubt. Die Dateiendung passt nicht zum Inhalt.";
   }
   return null;
@@ -199,7 +215,7 @@ export function diskFileName(name: string): string {
  * Anzeigenamen.
  */
 export function displayFileName(raw: string): string {
-  const cleaned = sanitizeSingleLine(raw) || "datei";
+  const cleaned = (sanitizeSingleLine(raw) || "datei").normalize("NFC");
   if (Buffer.byteLength(cleaned) <= 255) return cleaned;
 
   // Keep a short, whitelisted extension while bounding database values and
@@ -213,11 +229,22 @@ export function displayFileName(raw: string): string {
     if (Buffer.byteLength(truncated + char) > byteBudget) break;
     truncated += char;
   }
-  return `${truncated.trim() || "datei"}${extension}`;
+  const trimmedBase = truncated.trim();
+  // Verhindern, dass die 255-Byte-Kürzung ohne bekannte Endung eine maskierte Dateiendung (z. B. `...exe!`) freilegt
+  // oder mit Endung doppelte Punkte (`..pdf`) erzeugt.
+  const safeBase = extension
+    ? trimmedBase.replace(/[.\s]+$/, "")
+    : trimmedBase.replace(/\.([A-Za-z0-9][A-Za-z0-9_-]*)[\p{Cf}.\s]*$/u, "_$1").replace(/\.+$/, "");
+  return `${safeBase || "datei"}${extension}`;
 }
 
 export function absPath(relPath: string): string {
-  return join(env.UPLOAD_DIR, relPath);
+  const root = resolve(env.UPLOAD_DIR);
+  const full = resolve(root, relPath);
+  if (full !== root && !full.startsWith(root + sep)) {
+    throw new Error("Ungültiger Dateipfad.");
+  }
+  return full;
 }
 
 /** Schreibt eine neue Datei. Bricht das Schreiben ab (z. B. voller Datenträger), bleibt kein Teilstück liegen. */

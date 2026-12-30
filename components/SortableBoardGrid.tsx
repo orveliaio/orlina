@@ -65,8 +65,8 @@ function CardContent({
       <button
         type="button"
         {...handleProps}
-        className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 cursor-grab touch-none items-center justify-center rounded-lg text-disabled opacity-100 transition-opacity duration-fast hover:bg-neutral-100 hover:text-secondary active:cursor-grabbing sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-        aria-label="Zum Sortieren ziehen"
+        className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 cursor-grab touch-none items-center justify-center rounded-lg text-disabled opacity-100 transition-opacity duration-fast hover:bg-neutral-100 hover:text-secondary focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+        aria-label={`${item.name} sortieren`}
         title="Ziehen zum Sortieren"
       >
         <Icon icon={GripVertical} />
@@ -114,7 +114,7 @@ function SortableCard({
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={clsx(
-        "card group relative flex h-full flex-col p-5 transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:border-brand-300/90 hover:shadow-md",
+        "card group relative flex h-full flex-col p-5 transition-[border-color,box-shadow] duration-fast hover:border-brand-300/90 hover:shadow-md",
         isDragging && "border-2 border-dashed border-brand-300 bg-brand-50/50 shadow-none [&>*]:invisible",
       )}
     >
@@ -138,14 +138,21 @@ export function SortableBoardGrid({
 }) {
   const [items, setItems] = useState<BoardCard[]>(boards);
   const [activeId, setActiveId] = useState<number | null>(null);
+  const [savingCount, setSavingCount] = useState(0);
+  const [dragTick, setDragTick] = useState(0);
   const dragging = useRef(false);
+  const requestSeq = useRef(0);
+  const lastServer = useRef(boards);
   const [error, setError] = useState("");
   const sensors = useSortSensors();
 
-  // Server-Daten übernehmen (neues/entferntes Board) — nicht während eines Drags.
+  // Server-Daten übernehmen (neues/entferntes Board) — nicht während eines Drags oder laufenden Speicherns,
+  // und ohne nach einem Save kurz auf den vorherigen Server-Stand zurückzuspringen.
   useEffect(() => {
-    if (!dragging.current) setItems(boards);
-  }, [boards]);
+    if (dragging.current || savingCount > 0 || boards === lastServer.current) return;
+    lastServer.current = boards;
+    setItems(boards);
+  }, [boards, savingCount, dragTick]);
 
   function onDragStart(e: DragStartEvent) {
     dragging.current = true;
@@ -155,18 +162,24 @@ export function SortableBoardGrid({
   function onDragEnd(e: DragEndEvent) {
     dragging.current = false;
     setActiveId(null);
+    setDragTick((n) => n + 1);
     const { active, over } = e;
     if (!over || active.id === over.id) return;
     const oldIndex = items.findIndex((i) => i.id === Number(active.id));
     const newIndex = items.findIndex((i) => i.id === Number(over.id));
     if (oldIndex < 0 || newIndex < 0) return;
+    const previous = items;
     const next = arrayMove(items, oldIndex, newIndex);
     setItems(next);
     setError("");
+    const seq = ++requestSeq.current;
+    setSavingCount((n) => n + 1);
     void callAction(() => action(next.map((i) => i.id))).then((result) => {
-      if (!result?.error) return;
-      setItems(items);
+      if (!result?.error || seq !== requestSeq.current) return;
+      setItems(previous);
       setError(result.error);
+    }).finally(() => {
+      setSavingCount((n) => Math.max(0, n - 1));
     });
   }
 
@@ -184,6 +197,7 @@ export function SortableBoardGrid({
       onDragCancel={() => {
         dragging.current = false;
         setActiveId(null);
+        setDragTick((n) => n + 1);
       }}
     >
       {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
@@ -191,7 +205,7 @@ export function SortableBoardGrid({
         items={items.map((i) => i.id)}
         strategy={rectSortingStrategy}
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div data-live-refresh-block={activeId !== null || savingCount > 0} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {items.map((i) => (
             <SortableCard key={i.id} item={i} hrefBase={hrefBase} />
           ))}

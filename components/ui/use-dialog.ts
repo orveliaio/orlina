@@ -50,7 +50,8 @@ export function useDialog(open: boolean, panel: RefObject<HTMLElement | null>, o
       const dialogs = document.querySelectorAll('[aria-modal="true"]');
       if (dialogs.item(dialogs.length - 1) !== panel.current) return;
       // Ein offenes Auswahlmenü oder Kalender im Dialog schließt zuerst nur sich selbst.
-      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[data-app-popover]") && !panel.current?.querySelector('[role="listbox"], [role="dialog"][aria-label$="Kalender"]')) escape.current();
+      // Dialog-eigene Listboxen (z. B. CommandPalette mit `data-dialog-listbox`) blockieren Escape nicht.
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[data-app-popover]") && !panel.current?.querySelector('[role="listbox"]:not([data-dialog-listbox]), [role="dialog"][aria-label$="Kalender"]')) escape.current();
       if (event.key !== "Tab" || document.activeElement?.closest("[data-app-popover]")) return;
       const elements = [...(panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((node) => node.tabIndex >= 0 && node.getClientRects().length);
       const first = elements[0], last = elements.at(-1), inside = panel.current?.contains(document.activeElement);

@@ -3,11 +3,9 @@
 
 "use client";
 
-import { useActionState } from "react";
 import { Select } from "@/components/Select";
-import { callAction } from "@/components/callAction";
 import { useServerSelection, useServerValue } from "@/components/useServerValue";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
 import { saveOfficeRoleAction } from "@/app/intern/board/[id]/einstellungen/actions";
 
 type State = { error?: string; success?: string };
@@ -24,8 +22,7 @@ export function OfficeRoleForm({ boardId, people, statuses, initial, revision }:
   const [sources, setSources] = useServerSelection(initial.sourceStatusIds);
   const [targets, setTargets] = useServerSelection(initial.targetStatusIds);
   const columns = { source: [sources, setSources], target: [targets, setTargets] } as const;
-  const [state, action, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => saveOfficeRoleAction(boardId, previous, form)), {});
-  const formRef = useRetainedForm();
+  const [state, action, pending, formRef] = useRetainedFormAction((previous: State, form: FormData): Promise<State> => saveOfficeRoleAction(boardId, previous, form), {});
   return <form ref={formRef} action={action} className="space-y-4">
     <input type="hidden" name="revision" value={revision} />
     <p className="text-sm text-slate-500">Die Bürokraft darf bei lesendem Board-Zugriff ausschließlich Karten aus den gewählten Ausgangsspalten in die gewählten Zielspalten verschieben. Karteninhalte, Kommentare und Anhänge bleiben unveränderbar. Vorhandene Schreibrechte aus direkten oder Gruppenfreigaben haben Vorrang.</p>

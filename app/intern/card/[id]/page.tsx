@@ -128,7 +128,7 @@ export default async function AntragDetailPage({
   const accounts = await getAccounts();
   // Einplanung: nur freigegebene Konten des Boards (plus bereits gespeicherte), Katalog des Haushaltsjahres.
   const boardAccountIds = (await db.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(trashAnd(activeRows.boardAccounts, eq(boardAccounts.boardId, board.id)))).map((row) => row.accountId);
-  const allowedAccountIds = boardAccountIds.length ? boardAccountIds : (await yearAccountIds(board)) ?? [];
+  const allowedAccountIds = boardAccountIds.length ? boardAccountIds : await yearAccountIds(board);
   const planYear = await cardPlanYear(card.id);
 
   const atts = await db
@@ -212,7 +212,7 @@ export default async function AntragDetailPage({
   // Durch eine Korrektur ersetzte Stände bleiben sichtbar, gelten aber nicht mehr.
   const replacedBookings = new Set(bookings.flatMap(entry => entry.correctsId ? [entry.correctsId] : []));
   const [budgetPlan] = board.isApplicationBoard ? await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, card.id))) : [];
-  const planAccounts = allowedAccountIds.length ? accounts.filter((a) => allowedAccountIds.includes(a.id) || budgetPlan?.allocations.some((row) => row.accountId === a.id)) : accounts;
+  const planAccounts = allowedAccountIds !== null ? accounts.filter((a) => allowedAccountIds.includes(a.id) || budgetPlan?.allocations.some((row) => row.accountId === a.id)) : accounts;
 
   const comments = await db
     .select({
@@ -411,7 +411,7 @@ export default async function AntragDetailPage({
         <AttachmentFolders canEdit={canEdit} cardId={card.id} folders={folders} />
         {visible.includes("finance_request") && (
           <AttachmentSlot
-            canEdit={canEdit && !(slot("finance_request") && portalPdfIds.has(slot("finance_request")!.id))}
+            canEdit={canEdit && !review && !(slot("finance_request") && portalPdfIds.has(slot("finance_request")!.id))}
             cardId={card.id}
             kind="finance_request"
             label="Finanzantrag (PDF)"

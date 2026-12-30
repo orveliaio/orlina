@@ -190,7 +190,7 @@ function StepList({
 }
 
 /** Bearbeitungsstand eines Entwurfs in diesem Tab; `dirty` = noch nicht gespeichert. */
-type DraftSession = WizardProps["initial"] & { dirty: boolean; saving: Promise<void> | null };
+type DraftSession = WizardProps["initial"] & { dirty: boolean; saving: Promise<void> | null; lastError: string | null };
 /**
  * Überlebt den Wechsel auf eine andere Seite: Mit „Zurück“ baut der Router den Assistenten
  * mit den Angaben von damals neu auf. Ohne diesen Stand zeigte er sie wieder an und könnte
@@ -201,7 +201,7 @@ const draftSessions = new Map<string, DraftSession>();
 function openDraftSession(token: string, initial: WizardProps["initial"]): { session: DraftSession; resumed: boolean } {
   const known = draftSessions.get(token);
   if (known && known.revision >= initial.revision) return { session: known, resumed: true };
-  const session: DraftSession = { ...initial, dirty: false, saving: null };
+  const session: DraftSession = { ...initial, dirty: false, saving: null, lastError: null };
   if (typeof window !== "undefined") draftSessions.set(token, session);
   return { session, resumed: false };
 }
@@ -214,8 +214,10 @@ export function ApplicationWizard(props: WizardProps) {
   const [locationId, setLocationId] = useState<number | null>(session.locationId);
   const [studentCardName, setStudentCardName] = useState(session.studentCardName);
   const [hash, setHash] = useState(session.hash);
-  const [saveState, setSaveState] = useState<"saved" | "pending" | "saving" | "error">(session.dirty ? "pending" : "saved");
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<"saved" | "pending" | "saving" | "error">(
+    session.saving ? "saving" : session.lastError ? "error" : session.dirty ? "pending" : "saved",
+  );
+  const [saveError, setSaveError] = useState<string | null>(session.lastError);
   const [previewedHash, setPreviewedHash] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -249,9 +251,19 @@ export function ApplicationWizard(props: WizardProps) {
   useEffect(() => {
     if (!resumed) return;
     router.refresh();
-    // Lief beim Verlassen noch ein Speichervorgang, gilt danach dessen Prüfwert.
+    // Lief beim Verlassen noch ein Speichervorgang, danach Prüfwert und Ergebnis (inkl. Fehler) übernehmen.
     let open = true;
-    void session.saving?.finally(() => { if (open) setHash(session.hash); });
+    void session.saving?.finally(() => {
+      if (!open) return;
+      setHash(session.hash);
+      if (session.lastError) {
+        setSaveError(session.lastError);
+        setSaveState("error");
+      } else {
+        setSaveError(null);
+        setSaveState(session.dirty ? "pending" : "saved");
+      }
+    });
     return () => { open = false; };
   }, [resumed, router, session]);
 
@@ -260,11 +272,13 @@ export function ApplicationWizard(props: WizardProps) {
     while (session.saving) await session.saving;
     if (!session.dirty) return true;
     session.dirty = false;
+    session.lastError = null;
     setSaveState("saving");
     const run = (async () => {
       try {
         const result = await saveDraftAction(token, session.revision, session.data, session.locationId);
         if (result.error) {
+          session.lastError = result.error;
           setSaveState("error");
           setSaveError(result.error);
           session.dirty = true;
@@ -272,12 +286,15 @@ export function ApplicationWizard(props: WizardProps) {
         }
         session.revision = result.revision!;
         if (result.hash) { session.hash = result.hash; setHash(result.hash); }
+        session.lastError = null;
         setSaveError(null);
         setSaveState(session.dirty ? "pending" : "saved");
         return true;
       } catch {
+        const message = "Verbindung unterbrochen. Deine Angaben bleiben lokal erhalten.";
+        session.lastError = message;
         setSaveState("error");
-        setSaveError("Verbindung unterbrochen. Deine Angaben bleiben lokal erhalten.");
+        setSaveError(message);
         session.dirty = true;
         return false;
       }
@@ -396,11 +413,17 @@ export function ApplicationWizard(props: WizardProps) {
   const saveStatus: SaveStatus =
     saveState === "pending" ? "dirty" : saveState === "saving" ? "saving" : saveState === "error" ? "error" : "saved";
 
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
+
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(props.draftLink);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       window.prompt("Entwurfslink kopieren:", props.draftLink);
     }
@@ -581,6 +604,7 @@ export function ApplicationWizard(props: WizardProps) {
                   const id = Number(value) || null;
                   session.locationId = id;
                   setLocationId(id);
+                  setAccepted(false);
                   session.dirty = true;
                   setSaveState("pending");
                 }}
@@ -1181,6 +1205,13 @@ export function ApplicationWizard(props: WizardProps) {
                       Zur Gesamtübersicht
                     </button>
                   </div>
+                ) : saveState === "error" ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-secondary">
+                    <p className="font-medium text-primary">Die PDF-Vorschau konnte nicht aktualisiert werden, weil Änderungen noch nicht gespeichert sind.</p>
+                    <button type="button" className="btn-secondary" onClick={() => void save()}>
+                      Erneut speichern
+                    </button>
+                  </div>
                 ) : saveState !== "saved" ? (
                   <div className="flex h-full flex-col items-center justify-center gap-2.5 p-6 text-center text-sm text-muted">
                     <Icon icon={Loader2} size={22} className="animate-spin text-brand-600" />
@@ -1244,7 +1275,7 @@ export function ApplicationWizard(props: WizardProps) {
               {props.privacyUrl && (
                 <p className="mt-4 border-t border-subtle pt-3 text-xs text-muted">
                   Hinweise zum Datenschutz:{" "}
-                  <a className="text-link underline underline-offset-2" href={props.privacyUrl} target="_blank" rel="noopener">
+                  <a className="text-link underline underline-offset-2" href={props.privacyUrl} target="_blank" rel="noopener noreferrer">
                     Datenschutzerklärung öffnen
                   </a>
                 </p>
@@ -1371,7 +1402,7 @@ export function ApplicationWizard(props: WizardProps) {
         <aside aria-label="Schritte des Antrags" className="flex flex-col gap-4 lg:sticky lg:top-6 lg:self-start">
           {/* Mobile Step-Navigator */}
           <details ref={mobileNavRef} className="card group lg:hidden">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-muted">Schritt {stepIndex + 1} von {steps.length}</p>
                 <p className="truncate text-sm font-semibold text-primary">{stepLabel(step)}</p>
@@ -1445,7 +1476,7 @@ export function ApplicationWizard(props: WizardProps) {
           </div>
         </aside>
 
-        <section ref={cardRef} tabIndex={-1} className="card min-w-0 p-5 outline-none sm:p-7">
+        <section ref={cardRef} tabIndex={-1} aria-labelledby="wizard-step-heading" className="card min-w-0 p-5 outline-none sm:p-7">
           <div className="mb-6 border-b border-subtle pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-brand-700">
@@ -1462,7 +1493,7 @@ export function ApplicationWizard(props: WizardProps) {
                 />
               </div>
             </div>
-            <h2 className="mt-1 text-xl font-semibold tracking-tight text-primary">{stepLabel(step)}</h2>
+            <h2 id="wizard-step-heading" className="mt-1 text-xl font-semibold tracking-tight text-primary">{stepLabel(step)}</h2>
             <p className="mt-1 text-sm text-secondary">{stepSubtitle[step]}</p>
           </div>
 

@@ -4,7 +4,7 @@
 
 // Statusseite eines Portal-Antrags: eingereichte Angaben, Fassungen, Bescheid und die
 // Aktionen Änderung einreichen / Zurückziehen / Neu stellen (docs/ANTRAGSPORTAL_PLAN.md).
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { FileCheck2, FileX2, History, ReceiptText, Undo2 } from "lucide-react";
 import { Callout } from "@/components/ui/Callout";
 import { RECEIPT_TITLE_NOTICE } from "@/lib/application-portal/item-plan";
@@ -14,6 +14,7 @@ import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 import { useDialogBusy } from "@/components/ui/dialog-busy";
 import { AttachmentLink } from "@/components/pdf/AttachmentLink";
 import { formatCents } from "@/lib/money";
+import { groupIban } from "@/lib/application-portal/model";
 import { callAction } from "@/components/callAction";
 import { useFormAction } from "@/components/useFormAction";
 import { startAmendmentAction, startReplacementAction, withdrawAction } from "@/app/antrag/actions";
@@ -38,6 +39,10 @@ export function PortalStatusSection({ token, view }: { token: string; view: View
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const canOpenWithdraw = view.canWithdraw && !view.withdrawn && !view.locked;
+  useEffect(() => {
+    if (!canOpenWithdraw) setWithdrawOpen(false);
+  }, [canOpenWithdraw]);
   const run = (action: () => Promise<{ error?: string }>) => startTransition(async () => { setError(null); const result = await callAction(action); if (result?.error) setError(result.error); });
   const showApproved = view.locked && view.decision?.kind === "approved";
   const withTitles = view.items.some((item) => item.budgetTitle);
@@ -69,7 +74,7 @@ export function PortalStatusSection({ token, view }: { token: string; view: View
       {itemList(view.items)}{table(view.items)}
       {view.locked ? null : <p className="text-xs text-muted">Die genehmigten Beträge siehst du hier, sobald das Gremium über deinen Antrag entschieden hat.{withTitles ? " Die Haushaltstitel plant das Gremium je Position ein; sie können sich bis zur Entscheidung noch ändern." : ""}</p>}
       {view.items.some((item) => item.annex === "B") && <Callout tone="warning" icon={ReceiptText} title="Wichtig für deine Quittungen">{RECEIPT_TITLE_NOTICE}{withTitles ? " Achte beim Einkauf auf die Haushaltstitel bei den Kostenpositionen und lass dir für jeden Titel eine eigene Quittung geben." : " Das Gremium plant die Haushaltstitel je Position ein; sie erscheinen dann in der Tabelle."}</Callout>}
-      {view.payee && <dl className="grid gap-2 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3"><div><dt className="text-xs text-muted">Kontoinhaber</dt><dd>{view.payee.holder}</dd></div><div><dt className="text-xs text-muted">IBAN</dt><dd className="font-mono">{view.payee.iban}</dd></div><div><dt className="text-xs text-muted">Bank</dt><dd>{view.payee.bank}</dd></div></dl>}
+      {view.payee && <dl className="grid gap-2 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3"><div className="min-w-0"><dt className="text-xs text-muted">Kontoinhaber</dt><dd className="break-words">{view.payee.holder}</dd></div><div className="min-w-0"><dt className="text-xs text-muted">IBAN</dt><dd className="break-all font-mono">{groupIban(view.payee.iban)}</dd></div><div className="min-w-0"><dt className="text-xs text-muted">Bank</dt><dd className="break-words">{view.payee.bank}</dd></div></dl>}
       <div className="space-y-1 border-t border-subtle pt-3 text-sm"><p className="text-xs font-medium text-muted">Antrags-PDF</p>
         {view.pdfPending && <p className="text-muted">Das Antrags-PDF wird gerade erstellt und erscheint gleich hier. Falls nicht, lade die Seite neu.</p>}
         <ul className="space-y-1">{view.versions.filter((entry) => entry.pdf).map((entry) => <li key={entry.version} className="flex flex-wrap items-center gap-2">{!entry.current && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs">veraltet</span>}<AttachmentLink id={entry.pdf!.id} filename={entry.pdf!.filename} mime="application/pdf" src={`/api/status/${token}/attachment/${entry.pdf!.id}`} className="text-brand-600 hover:underline" /><span className="text-xs text-muted">Fassung {entry.version}</span></li>)}</ul>
@@ -80,12 +85,12 @@ export function PortalStatusSection({ token, view }: { token: string; view: View
       <h2 className="text-lg font-semibold">Antrag ändern oder zurückziehen</h2>
       {view.canAmend ? <div className="space-y-2"><p className="text-sm text-secondary">Du kannst eine neue Fassung einreichen. Deine bisherigen Angaben sind vorausgefüllt; die alte Fassung bleibt beim Gremium als „veraltet“ sichtbar.</p><button type="button" className="btn-primary" disabled={pending} onClick={() => run(() => startAmendmentAction(token))}><Icon icon={History} />Änderung einreichen</button></div>
         : <p className="text-sm text-secondary">{view.amendReason ?? "Änderungen sind nicht mehr möglich."}</p>}
-      {view.canReplace && <div className="space-y-2"><p className="text-sm text-secondary">Du kannst einen neuen Antrag mit deinen bisherigen Angaben anlegen. Dein jetziger Antrag wird erst zurückgezogen, wenn du den neuen verbindlich einreichst.</p><button type="button" className="btn-secondary" disabled={pending} onClick={() => run(() => startReplacementAction(token))}>Zurückziehen und neuen Antrag mit diesen Daten anlegen</button></div>}
+      {view.canReplace && <div className="space-y-2"><p className="text-sm text-secondary">Du kannst einen neuen Antrag mit deinen bisherigen Angaben anlegen. Dein jetziger Antrag wird erst zurückgezogen, wenn du den neuen verbindlich einreichst.</p><button type="button" className="btn-secondary btn-wrap max-w-full" disabled={pending} onClick={() => run(() => startReplacementAction(token))}>Zurückziehen und neuen Antrag mit diesen Daten anlegen</button></div>}
       {view.canWithdraw && <div className="border-t border-subtle pt-4"><button type="button" className="btn-danger-outline" onClick={() => setWithdrawOpen(true)}><Icon icon={Undo2} />Antrag zurückziehen</button></div>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </div>}
 
-    <Modal portal manageFocus guardInput open={withdrawOpen} title="Antrag zurückziehen" onClose={() => setWithdrawOpen(false)}>
+    <Modal portal manageFocus guardInput open={withdrawOpen && canOpenWithdraw} title="Antrag zurückziehen" onClose={() => setWithdrawOpen(false)}>
       <WithdrawForm token={token} onCancel={() => setWithdrawOpen(false)} />
     </Modal>
   </div>;

@@ -6,10 +6,10 @@
 // Hash des Tokens. Jede Änderung verlängert die Aufbewahrung auf 30 Tage.
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { and, eq, gt, gte, isNotNull, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { applicationDrafts, attachments, cards, type ApplicationDraft, type ApplicationDraftMode } from "@/lib/db/schema";
+import { applicationDrafts, attachments, cards, locations, type ApplicationDraft, type ApplicationDraftMode } from "@/lib/db/schema";
 import { AUSWEIS_MIME, MAX_UPLOAD_BYTES } from "@/lib/constants";
 import { absPath, diskFileName, displayFileName, resolveMime, validateUpload, writeStoredFile } from "@/lib/attachments";
 import { clientIpHmac } from "@/lib/client-ip";
@@ -17,6 +17,7 @@ import { deriveKey } from "@/lib/crypto";
 import { generateToken } from "@/lib/token";
 import { activeRows } from "@/lib/trash-visibility";
 import { DRAFT_RETENTION_DAYS, MAX_DRAFTS_PER_DAY, emptyDraft, normalizeDraft, type DraftData } from "@/lib/application-portal/model";
+import { MAX_DB_ID } from "@/lib/ids";
 
 export class DraftError extends Error {}
 
@@ -43,9 +44,13 @@ async function saveDraftFile(bytes: Buffer, name: string): Promise<string> {
   return rel;
 }
 
+const DRAFT_REL_PATTERN = /^drafts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?!\.\.?$)[^/\\]+$/i;
+
 async function removeDraftFile(rel: string | null) {
-  if (!rel || !rel.startsWith("drafts/")) return;
-  await rm(dirname(absPath(rel)), { recursive: true, force: true }).catch(() => undefined);
+  if (!rel) return;
+  const match = DRAFT_REL_PATTERN.exec(rel);
+  if (!match) return;
+  await rm(absPath(join("drafts", match[1])), { recursive: true, force: true }).catch(() => undefined);
 }
 
 type PreparedCard = { path: string; name: string; mime: string; size: number; sha256: string };
@@ -129,14 +134,22 @@ function normalizeInput(raw: unknown): DraftData {
 
 /** Speichert Entwurfsdaten; die Revision verhindert, dass sich zwei Tabs überschreiben. */
 export async function saveDraft(token: string, revision: number, raw: unknown, locationId: number | null): Promise<{ revision: number; data: DraftData }> {
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision > MAX_DB_ID) throw new DraftError(OTHER_WINDOW);
   const draft = await requireDraft(token);
+  let validLocationId: number | null = null;
+  if (locationId != null) {
+    if (!Number.isSafeInteger(locationId) || locationId < 1 || locationId > MAX_DB_ID) throw new DraftError("Der gewählte Standort ist nicht verfügbar.");
+    const [loc] = await db.select({ id: locations.id }).from(locations).where(and(activeRows.locations, eq(locations.id, locationId), eq(locations.module, "finance"), eq(locations.enabled, true)));
+    if (!loc) throw new DraftError("Der gewählte Standort ist nicht verfügbar.");
+    validLocationId = loc.id;
+  }
   const data = normalizeInput(raw);
-  const [row] = await db.update(applicationDrafts).set({ data, locationId, revision: sql`${applicationDrafts.revision} + 1`, updatedAt: new Date(), expiresAt: expiry() })
+  const [row] = await db.update(applicationDrafts).set({ data, locationId: validLocationId, revision: sql`${applicationDrafts.revision} + 1`, updatedAt: new Date(), expiresAt: expiry() })
     .where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, revision))).returning({ revision: applicationDrafts.revision });
   if (row) return { revision: row.revision, data };
   // Ging nur die Antwort des letzten Speicherns verloren, ist genau dieser Stand schon gespeichert.
   const current = await requireDraft(token);
-  if (current.revision === revision + 1 && current.locationId === locationId && JSON.stringify(normalizeDraft(current.data)) === JSON.stringify(data)) return { revision: current.revision, data };
+  if (current.revision === revision + 1 && current.locationId === validLocationId && JSON.stringify(normalizeDraft(current.data)) === JSON.stringify(data)) return { revision: current.revision, data };
   throw new DraftError(OTHER_WINDOW);
 }
 
@@ -146,6 +159,7 @@ export async function saveDraft(token: string, revision: number, raw: unknown, l
  * `shown` sind die Angaben, die das Fenster gerade zeigt.
  */
 export async function replaceDraftStudentCard(token: string, revision: number, file: File, shown: { data: unknown; locationId: number | null }): Promise<number> {
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision > MAX_DB_ID) throw new DraftError(OTHER_WINDOW);
   const draft = await requireDraft(token);
   const card = await prepareStudentCard(file);
   let replaced: { oldPath: string | null; revision: number } | "conflict" | null;

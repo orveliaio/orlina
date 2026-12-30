@@ -39,7 +39,7 @@ export function QueueTiles({ queues }: { queues: Queue[] }) {
             type="button"
             onClick={() => setOpen(queue.title)}
             aria-haspopup="dialog"
-            className={`card group flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:border-brand-300/80 hover:shadow-md focus-visible:shadow-focus focus-visible:outline-none ${flagged ? "border-danger-200 bg-danger-50/55 hover:border-danger-300" : ""}`}
+            className={`card group flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left transition-[border-color,box-shadow] duration-fast hover:border-brand-300/80 hover:shadow-md focus-visible:shadow-focus focus-visible:outline-none ${flagged ? "border-danger-200 bg-danger-50/55 hover:border-danger-300" : ""}`}
           >
             <span className="min-w-0">
               <span className="block break-words text-sm font-semibold text-primary group-hover:text-brand-700">{queue.title}</span>

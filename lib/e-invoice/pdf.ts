@@ -4,6 +4,7 @@
 /** Lesbare PDF-Fassung einer reinen XML-Rechnung (XRechnung) im Orlina-Design. */
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import sharp from "sharp";
+import { detectRasterImageFormat, matchesDetectedRasterFormat } from "@/lib/raster-magic";
 import { winAnsiSafe, wrapText } from "@/lib/pdf";
 import { withPdfFallback } from "@/lib/pdf-render/chromium";
 import { chunkPdf, stampRunningElements, uniquifyFontSubsets, type RunningElements } from "@/lib/pdf-render/compose";
@@ -11,7 +12,7 @@ import { esc, escLines, formatDateTimeDe, htmlDocument, PDF_COLORS, pdfRgb, safe
 import { readEmbeddedPages } from "./embedded";
 import type { InvoiceFile, InvoiceView, Row } from "./present";
 
-const MAX_FILES = 30, MAX_FILE_PAGES = 300, MAX_PIXELS = 40_000_000;
+const MAX_FILES = 30, MAX_FILE_PAGES = 300, MAX_PIXELS = 40_000_000, MAX_EMBEDDED_BYTES = 25 * 1024 * 1024, MAX_EMBEDDED_MS = 30_000;
 const LEGAL = "Lesbare Fassung, von Orlina aus der XML-Datei der E-Rechnung erzeugt. Maßgeblich ist die unverändert mitgespeicherte XML-Datei.";
 
 type Attached = { file: InvoiceFile; pdf?: PDFDocument; image?: { data: string; png: boolean }; note: string };
@@ -22,23 +23,34 @@ type Attached = { file: InvoiceFile; pdf?: PDFDocument; image?: { data: string; 
 async function readFiles(files: InvoiceFile[]): Promise<Attached[]> {
   const result: Attached[] = [];
   let pagesLeft = MAX_FILE_PAGES;
+  let bytesUsed = 0;
+  const deadline = Date.now() + MAX_EMBEDDED_MS;
   for (const [index, file] of files.entries()) {
     if (!file.base64) { result.push({ file, note: file.url ? "Verweis" : "Nur genannt" }); continue; }
-    if (index >= MAX_FILES) { result.push({ file, note: "Nur in der XML-Datei enthalten" }); continue; }
+    if (index >= MAX_FILES || Date.now() >= deadline) { result.push({ file, note: "Nur in der XML-Datei enthalten" }); continue; }
     const bytes = Buffer.from(file.base64, "base64");
     try {
       if (file.mime === "application/pdf" && bytes.subarray(0, 1024).includes("%PDF-")) {
+        if (pagesLeft <= 0 || bytesUsed >= MAX_EMBEDDED_BYTES) throw new Error("budget");
         const plain = await readEmbeddedPages(bytes, pagesLeft);
-        if (!plain) throw new Error("unreadable");
+        if (!plain || bytesUsed + plain.bytes.length > MAX_EMBEDDED_BYTES) throw new Error("unreadable");
         const pdf = await PDFDocument.load(plain.bytes, { updateMetadata: false });
         pagesLeft -= plain.pages;
+        bytesUsed += plain.bytes.length;
         result.push({ file, pdf, note: "Unten angefügt" });
         continue;
       }
-      const png = bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), jpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
+      const detected = detectRasterImageFormat(bytes);
+      const png = detected === "png", jpeg = detected === "jpeg";
       if (file.mime.startsWith("image/") && (png || jpeg)) {
-        const image = sharp(bytes, { limitInputPixels: MAX_PIXELS }).rotate().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true });
-        result.push({ file, image: { data: (await (png ? image.png() : image.jpeg({ quality: 90 })).toBuffer()).toString("base64"), png }, note: "Unten angefügt" });
+        const pipeline = sharp(bytes, { limitInputPixels: MAX_PIXELS });
+        const meta = await pipeline.metadata();
+        if (!matchesDetectedRasterFormat(detected, meta)) throw new Error("unreadable");
+        const image = pipeline.rotate().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true });
+        const encoded = await (png ? image.png() : image.jpeg({ quality: 90 })).toBuffer();
+        if (bytesUsed + encoded.length > MAX_EMBEDDED_BYTES) throw new Error("budget");
+        bytesUsed += encoded.length;
+        result.push({ file, image: { data: encoded.toString("base64"), png }, note: "Unten angefügt" });
         continue;
       }
     } catch { /* nicht darstellbar: nur nennen */ }

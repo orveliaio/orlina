@@ -51,12 +51,17 @@ export function decryptSecret(payload: string): string {
     );
   }
   const [ivB, tagB, dataB] = parts;
-  const decipher = createDecipheriv(
-    "aes-256-gcm",
-    key(),
-    Buffer.from(ivB, "base64"),
-  );
-  decipher.setAuthTag(Buffer.from(tagB, "base64"));
+  const iv = Buffer.from(ivB, "base64");
+  const tag = Buffer.from(tagB, "base64");
+  if (iv.length !== 12 || tag.length !== 16) {
+    throw new Error(
+      "Ungültiger verschlüsselter Wert (Format/Schlüssel passt nicht).",
+    );
+  }
+  const decipher = createDecipheriv("aes-256-gcm", key(), iv, {
+    authTagLength: 16,
+  });
+  decipher.setAuthTag(tag);
   try {
     return Buffer.concat([
       decipher.update(Buffer.from(dataB, "base64")),

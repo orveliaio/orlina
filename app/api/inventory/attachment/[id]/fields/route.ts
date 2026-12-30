@@ -46,9 +46,16 @@ export async function GET(
     return new Response("Datei fehlt", { status: 404 });
   }
 
-  const fields = await readPdfFields(buf);
-  return NextResponse.json(
-    { fields },
-    { headers: { "Cache-Control": "private, no-store" } },
-  );
+  try {
+    const fields = await readPdfFields(buf);
+    return NextResponse.json(
+      { fields },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  } catch (error) {
+    return NextResponse.json(
+      { fields: [], error: error instanceof Error ? error.message : "PDF konnte nicht gelesen werden." },
+      { status: 422, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
 }

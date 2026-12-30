@@ -64,7 +64,7 @@ async function change<T>(user: User, roadmapId: number, required: RoadmapLevel, 
 /** Wie `change`, zusätzlich mit gesperrtem, aktivem Ziel. */
 async function changeGoal<T>(user: User, goalId: number, work: (tx: Tx, context: { actor: User; roadmap: Roadmap; goal: RoadmapGoal }) => Promise<T>): Promise<T> {
   const [identity] = validId(goalId) ? await db.select({ roadmapId: roadmapGoals.roadmapId }).from(roadmapGoals).where(eq(roadmapGoals.id, goalId)) : [];
-  if (!identity) throw new RoadmapError("Das Ziel ist nicht mehr verfügbar.");
+  if (!identity) throw new RoadmapError("Kein Zugriff auf dieses Vorhaben.");
   return change(user, identity.roadmapId, "write", async (tx, context) => {
     const [goal] = await tx.select().from(roadmapGoals).where(and(eq(roadmapGoals.id, goalId), isNull(roadmapGoals.deletedAt))).for("update");
     if (!goal) throw new RoadmapError("Das Ziel ist nicht mehr verfügbar.");
@@ -259,6 +259,7 @@ async function resolveAssignees(tx: Tx, roadmap: Roadmap, ids: unknown): Promise
 export async function createGoal(user: User, roadmapId: number, input: GoalInput): Promise<number> {
   const title = line(input.title, "Der Titel", 200), description = text(input.description, "Die Beschreibung", 10000), targetDate = day(input.targetDate, "Termin");
   const sectionId = input.sectionId ?? null;
+  if (sectionId != null && !validId(sectionId)) throw new RoadmapError("Der Abschnitt ist nicht mehr verfügbar.");
   return change(user, roadmapId, "write", async (tx, { actor, roadmap }) => {
     const section = await sectionName(tx, roadmapId, sectionId);
     const count = await tx.$count(roadmapGoals, and(eq(roadmapGoals.roadmapId, roadmapId), isNull(roadmapGoals.deletedAt)));

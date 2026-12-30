@@ -74,6 +74,7 @@ export function LoanContractUpload({
       )}
       {canEdit && <form
         ref={formRef}
+        noValidate
         action={action}
         className={UPLOAD_ROW}
       >
@@ -92,8 +93,8 @@ export function LoanContractUpload({
         <SubmitButton className="btn-secondary shrink-0">
           Hochladen
         </SubmitButton>
+        {state.error && <p role="alert" className="w-full text-xs text-danger-700">{state.error}</p>}
       </form>}
-      {state.error && <p role="alert" className="mt-1 text-xs text-danger-700">{state.error}</p>}
     </div>
   );
 }

@@ -3,8 +3,8 @@
 
 "use client";
 
-import { useState } from "react";
 import { useFormAction } from "@/components/useFormAction";
+import { useServerValue } from "@/components/useServerValue";
 import { Select } from "@/components/Select";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -45,14 +45,12 @@ export function LocationEditor({
   receiptSettings?: React.ReactNode;
   moduleActive?: boolean;
 }) {
-  // Beide Felder als kontrollierter lokaler State — die Anzeige spiegelt immer
-  // die zuletzt getroffene Auswahl wider (unabhängig von Revalidation-Timing).
-  const [boardId, setBoardId] = useState(
-    location.targetBoardId ? String(location.targetBoardId) : "",
-  );
-  const [statusId, setStatusId] = useState(
-    location.targetStatusId ? String(location.targetStatusId) : "",
-  );
+  // Kontrollierter Zustand, der einem neuen Serverstand folgt, solange lokal nichts geändert wurde.
+  const [target, setTarget] = useServerValue({
+    boardId: location.targetBoardId ? String(location.targetBoardId) : "",
+    statusId: location.targetStatusId ? String(location.targetStatusId) : "",
+  });
+  const { boardId, statusId } = target;
 
   const [targetState, targetAction, targetPending, targetRef] = useFormAction(
     setLocationTargetAction.bind(null, location.id),
@@ -99,10 +97,7 @@ export function LocationEditor({
               name="boardId"
               ariaLabel="Ziel-Board"
               value={boardId}
-              onChange={(v) => {
-                setBoardId(v);
-                setStatusId(""); // Spalte zurücksetzen, wenn Board wechselt
-              }}
+              onChange={(v) => setTarget({ boardId: v, statusId: "" })}
               placeholder="— kein Ziel —"
               options={[
                 { value: "", label: "— kein Ziel —" },
@@ -116,7 +111,7 @@ export function LocationEditor({
               name="statusId"
               ariaLabel="Ziel-Spalte"
               value={statusId}
-              onChange={setStatusId}
+              onChange={(v) => setTarget((prev) => ({ ...prev, statusId: v }))}
               disabled={!boardId}
               placeholder="— Spalte wählen —"
               options={[
@@ -129,6 +124,16 @@ export function LocationEditor({
           <button type="submit" disabled={targetPending||!!selectedBoard?.unsuitable||!!selectedBoard?.missingRequiredFields?.length} className="btn-primary max-sm:w-full">
             {"Ziel speichern"}
           </button>
+          {(targetState.error || targetState.success) && (
+            <p
+              role={targetState.error ? "alert" : "status"}
+              className={`w-full text-sm ${
+                targetState.error ? "text-red-600" : "text-green-600"
+              }`}
+            >
+              {targetState.error ?? targetState.success}
+            </p>
+          )}
         </form>
         <ConfirmButton
           action={toggleLocationEnabledAction.bind(null, location.id)}
@@ -146,16 +151,6 @@ export function LocationEditor({
           confirmClassName={location.enabled ? "btn-danger" : "btn-primary"}
         />
       </div>
-
-      {(targetState.error || targetState.success) && (
-        <p
-          className={`mt-2 text-sm ${
-            targetState.error ? "text-red-600" : "text-green-600"
-          }`}
-        >
-          {targetState.error ?? targetState.success}
-        </p>
-      )}
       {receiptSettings&&<details className="mt-4 border-t border-slate-200 pt-4"><summary className="cursor-pointer text-sm font-semibold">Empfangsbestätigung gestalten</summary><div className="mt-4 max-w-2xl">{receiptSettings}</div></details>}
     </div>
   );

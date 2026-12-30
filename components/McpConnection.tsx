@@ -2,10 +2,8 @@
 // Copyright (C) 2026 Orvelia
 
 "use client";
-import { useActionState } from "react";
-import { callAction } from "@/components/callAction";
 import { McpGrantFields } from "@/components/McpGrantFields";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
 import { saveConnection } from "@/app/intern/konto/verbindungen/actions";
 type State = { error?: string; success?: string };
 export function McpConnection({
@@ -23,14 +21,11 @@ export function McpConnection({
   };
   boards: { id: number; name: string }[];
 }) {
-  const [state, action, pending] = useActionState(
+  const [state, action, pending, formRef] = useRetainedFormAction(
     (previous: State, form: FormData): Promise<State> =>
-      callAction(() => saveConnection(connection.id, previous, form)),
+      saveConnection(connection.id, previous, form),
     {},
   );
-  // „Alle meine Boards“ ist kontrolliert: Ein Zurücksetzen zeigte sonst etwas
-  // anderes an, als beim nächsten Speichern gesendet wird.
-  const formRef = useRetainedForm();
   return (
     <section className="card p-6">
       <h2 className="break-words text-lg font-semibold">{connection.name}</h2>

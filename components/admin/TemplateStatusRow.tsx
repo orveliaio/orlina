@@ -34,6 +34,7 @@ export function TemplateStatusRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-live-refresh-block={isDragging}
       className={`card flex flex-wrap items-center gap-2 p-3 ${
         isDragging ? "opacity-60 ring-2 ring-brand-400" : ""
       }`}
@@ -42,8 +43,8 @@ export function TemplateStatusRow({
         type="button"
         {...attributes}
         {...listeners}
-        className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted hover:bg-neutral-100 hover:text-slate-600 active:cursor-grabbing"
-        aria-label="Zum Sortieren ziehen"
+        className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted hover:bg-neutral-100 hover:text-slate-600 focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing"
+        aria-label={`Spalte „${status.name}“ sortieren`}
         title="Ziehen zum Sortieren"
       >
         <Icon icon={GripVertical} />

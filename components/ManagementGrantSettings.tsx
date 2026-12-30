@@ -21,12 +21,14 @@ export function ManagementGrantSettings({ action: save, description, candidates,
   return <div className="space-y-4">
     <p className="text-sm text-slate-600">{description}</p>
     <p className="text-sm text-slate-500">Auswählbar sind Personen mit schreibendem Zugriff, auch über Gruppen. Ohne aktuellen Schreibzugriff ruhen die Verwaltungsrechte; bei erneutem Schreibzugriff gelten sie wieder. {protectedDescription}</p>
-    <form ref={formRef} action={action} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+    <form ref={formRef} action={action} className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
       <input type="hidden" name="operation" value="add" />
       <div className="min-w-0 flex-1"><label className="label" htmlFor={selectorId}>Person mit Schreibzugriff</label>
         <Select key={available.map(person => person.id).join(",")} id={selectorId} name="userId" searchable searchPlaceholder="Person suchen…" placeholder="Person auswählen…" options={available.map(person => ({ value: String(person.id), label: label(person) }))} disabled={!available.length} />
       </div>
       <SubmitButton className="btn-primary" disabled={!available.length}>Verwaltungsrechte vergeben</SubmitButton>
+      {state.error && <p role="alert" className="w-full text-sm text-red-600">{state.error}</p>}
+      {state.success && <p role="status" className="w-full text-sm text-emerald-700">{state.success}</p>}
     </form>
     {!available.length && <p className="text-sm text-slate-500">Keine weiteren Personen mit Schreibzugriff verfügbar.</p>}
     {managers.length > 0 && <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
@@ -35,7 +37,5 @@ export function ManagementGrantSettings({ action: save, description, candidates,
         <form action={action} className="w-full sm:w-auto"><input type="hidden" name="operation" value="remove" /><input type="hidden" name="userId" value={person.id} /><SubmitButton className="btn-secondary btn-sm w-full sm:w-auto">Verwaltungsrechte entziehen</SubmitButton></form>
       </li>)}
     </ul>}
-    {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
-    {state.success && <p role="status" className="text-sm text-emerald-700">{state.success}</p>}
   </div>;
 }

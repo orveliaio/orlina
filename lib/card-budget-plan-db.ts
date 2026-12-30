@@ -47,9 +47,9 @@ export async function writeBudgetPlan(user: User, cardId: number, revision: numb
     if (allocations.some(row=>!row.accountId || !accountOptions.some(account=>account.id===row.accountId))) throw new BudgetPlanError("Bitte in jeder Zeile ein vorhandenes Konto auswählen.");
     // Boards may restrict planning to selected accounts; already stored accounts stay permitted.
     const boardAllowed = (await tx.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(eq(boardAccounts.boardId, board.id))).map(row => row.accountId);
-    // Without an explicit board selection, boards of a fiscal year allow that year's accounts.
-    const allowed = boardAllowed.length ? boardAllowed : (await yearAccountIds(board, tx)) ?? [];
-    if (allowed.length && allocations.some(row => !allowed.includes(row.accountId!) && !before.some(old => old.accountId === row.accountId))) throw new BudgetPlanError("Bitte nur Konten wählen, die für dieses Antragsboard freigegeben sind.");
+    // Without an explicit board selection, boards of a fiscal year allow only that year's accounts (empty list = fail-closed).
+    const allowed = boardAllowed.length ? boardAllowed : await yearAccountIds(board, tx);
+    if (allowed !== null && allocations.some(row => !allowed.includes(row.accountId!) && !before.some(old => old.accountId === row.accountId))) throw new BudgetPlanError("Bitte nur Konten wählen, die für dieses Antragsboard freigegeben sind.");
     const beforeByItem = allocationsByItem(before), beforeFlat = before.filter(row => row.itemId == null), flat = allocations.filter(row => row.itemId == null);
     const accountChanged = allocations.some(row=>row.accountId !== ((row.itemId != null ? beforeByItem.get(row.itemId)?.accountId : beforeFlat[flat.indexOf(row)]?.accountId) ?? defaultAccountId));
     if (accountChanged && options.confirmAccountChange !== true) throw new BudgetPlanError("Bitte den Wechsel des Kontos ausdrücklich bestätigen.");

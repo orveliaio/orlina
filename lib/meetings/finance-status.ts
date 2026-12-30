@@ -5,7 +5,8 @@ import { and as trashAnd } from "drizzle-orm";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import {and,eq,inArray,isNull,ne,sql} from "drizzle-orm";
 import {db} from "@/lib/db";
-import {boards,boardStatuses,boardCardFields,cards,cardActivity,meetingAreas,meetings,meetingTopics,cardMeetingLinks,type User} from "@/lib/db/schema";
+import {boards,boardStatuses,boardCardFields,cards,cardActivity,cardBudgetPlans,cardBudgetPositions,meetingAreas,meetings,meetingTopics,cardMeetingLinks,type User} from "@/lib/db/schema";
+import {berlinYear,closedAccountYear} from "@/lib/finance-accounts";
 import {canAccessBoard} from "@/lib/authz";
 import {MeetingError} from "./access";
 import {berlinInputDate} from "./validation";
@@ -50,6 +51,23 @@ export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meetin
  const [card]=await tx.select().from(cards).where(and(activeRows.cards,eq(cards.id,cardId),eq(cards.boardId,board.id),isNull(cards.archivedAt))).for("update");
  if(!card)throw new MeetingError("Die Finanzantragskarte ist nicht mehr auf ihrem Antragsboard verfügbar.");
  if(card.withdrawnAt)throw new MeetingError(WITHDRAWN_PLAN_ERROR);
+ if(meeting.id!=null&&board.fiscalYearId==null){
+  const [targetMeeting]=await tx.select({startsAt:meetings.startsAt}).from(meetings).where(and(activeRows.meetings,eq(meetings.id,meeting.id)));
+  const [existingLink]=await tx.select({meetingId:cardMeetingLinks.meetingId}).from(cardMeetingLinks).where(eq(cardMeetingLinks.cardId,card.id)).for("update");
+  if(existingLink?.meetingId!==meeting.id){
+   const [oldMeeting]=existingLink?.meetingId!=null?await tx.select({startsAt:meetings.startsAt}).from(meetings).where(and(activeRows.meetings,eq(meetings.id,existingLink.meetingId))):[];
+   const oldYear=berlinYear(oldMeeting?.startsAt??card.createdAt);
+   const newYear=berlinYear((targetMeeting?.startsAt??meeting.startsAt)??card.createdAt);
+   if(oldYear!==newYear){
+    const [plan]=await tx.select().from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans,eq(cardBudgetPlans.cardId,card.id)));
+    const positions=plan?[]:await tx.select({accountId:cardBudgetPositions.accountId}).from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions,eq(cardBudgetPositions.cardId,card.id)));
+    const accs=[...new Set(plan?plan.allocations.flatMap(a=>a.accountId?[a.accountId]:[]):card.budgetMode==="positions"?positions.map(p=>p.accountId):card.accountId?[card.accountId]:[])];
+    if(accs.length&&(await closedAccountYear(accs,oldYear,tx)||await closedAccountYear(accs,newYear,tx))){
+     throw new MeetingError(`Die Sitzungsverknüpfung kann nicht gewechselt werden, weil das Haushaltsjahr ${oldYear} oder ${newYear} für mindestens ein eingeplantes Konto bereits abgeschlossen ist.`);
+    }
+   }
+  }
+ }
  const moved=target!=null&&card.statusId!==target.id;
  const [last]=moved?await tx.select({position:sql<number>`coalesce(max(${cards.position}),-1)+1`}).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId,board.id),eq(cards.statusId,target.id),isNull(cards.archivedAt)))):[];
  const [field]=await tx.select({visible:boardCardFields.visible}).from(boardCardFields).where(and(eq(boardCardFields.boardId,board.id),eq(boardCardFields.fieldKey,"meeting")));

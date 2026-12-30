@@ -75,7 +75,10 @@ export async function loadTaskOverviewData(
     statusName.set(s.id, s.name);
   }
 
-  const raw = boardIds.length
+  const visible = new Map(await Promise.all(boardIds.map(async id => [id, await getVisibleFieldKeys(id)] as const)));
+  const assigneeBoardIds = boardIds.filter((id) => visible.get(id)?.has("assignee"));
+
+  const raw = assigneeBoardIds.length
     ? await db
         .select({
           id: cards.id,
@@ -96,7 +99,7 @@ export async function loadTaskOverviewData(
         .from(cards)
         .where(
           trashAnd(activeRows.cards, and(
-            // Karten, in denen der Nutzer zu den Zugewiesenen gehört (n:m).
+            // Karten, in denen der Nutzer zu den Zugewiesenen gehört (n:m), nur auf Boards mit aktiviertem Feld.
             inArray(
               cards.id,
               db
@@ -105,7 +108,7 @@ export async function loadTaskOverviewData(
                 .where(eq(cardAssignees.userId, user.id)),
             ),
             isNull(cards.archivedAt),
-            inArray(cards.boardId, boardIds),
+            inArray(cards.boardId, assigneeBoardIds),
           )),
         )
     : [];
@@ -113,7 +116,6 @@ export async function loadTaskOverviewData(
   const closed = new Set(boards.flatMap(closedStatusIds));
   const boardName = new Map(boards.map((b) => [b.id, b.name]));
   const budgetDisplay = await budgetDisplayForCards(raw.map((c) => c.id));
-  const visible = new Map(await Promise.all(boardIds.map(async id => [id, await getVisibleFieldKeys(id)] as const)));
   const cardRows: TaskCardRow[] = raw.map((c) => maskHiddenCardFields({
     id: c.id,
     boardId: c.boardId,

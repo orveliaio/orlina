@@ -33,5 +33,5 @@ export async function GET(
   return inventoryChangeSSE(request.signal, (c) => c.boardId === boardId, async () => {
     const current = await resolveSessionUser(session);const currentBoard = await getInventoryBoardById(boardId);
     return !!current && !!currentBoard && await canAccessInventoryBoard(current,currentBoard);
-  });
+  }, String(user.id));
 }

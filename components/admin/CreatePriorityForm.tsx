@@ -74,6 +74,7 @@ export function CreatePriorityForm() {
       </button>
       {(state.error || state.success) && (
         <p
+          role={state.error ? "alert" : "status"}
           className={`w-full text-sm ${
             state.error ? "text-red-600" : "text-green-600"
           }`}

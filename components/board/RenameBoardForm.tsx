@@ -3,9 +3,8 @@
 
 "use client";
 
-import { useActionState } from "react";
-import { callAction } from "@/components/callAction";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
+import { singleLine, trimmed, useServerValue } from "@/components/useServerValue";
 import { renameBoardAction, type State } from "@/app/intern/board/[id]/einstellungen/actions";
 
 export function RenameBoardForm({
@@ -19,22 +18,24 @@ export function RenameBoardForm({
   description: string | null;
   isApplicationBoard: boolean;
 }) {
-  const [state, action, pending] = useActionState(
-    (previous: State, form: FormData): Promise<State> => callAction(() => renameBoardAction(boardId, previous, form)),
+  const [state, action, pending, formRef] = useRetainedFormAction(
+    (previous: State, form: FormData): Promise<State> => renameBoardAction(boardId, previous, form),
     {},
   );
-  const formRef = useRetainedForm();
+  const [boardName, setBoardName] = useServerValue(name, singleLine);
+  const [boardDescription, setBoardDescription] = useServerValue(description ?? "", trimmed);
   return (
     <form ref={formRef} action={action} noValidate className="space-y-3">
       <div>
         <label className="block"><span className="label">Name</span>
-        <input name="name" defaultValue={name} className="input" maxLength={120} required /></label>
+        <input name="name" value={boardName} onChange={(e) => setBoardName(e.target.value)} className="input" maxLength={120} required /></label>
       </div>
       <div>
         <label className="block"><span className="label">Beschreibung</span>
         <textarea
           name="description"
-          defaultValue={description ?? ""}
+          value={boardDescription}
+          onChange={(e) => setBoardDescription(e.target.value)}
           className="input"
           rows={2}
         /></label>
@@ -46,7 +47,7 @@ export function RenameBoardForm({
         </button>
         {state.error && <span role="alert" className="text-sm text-red-600">{state.error}</span>}
         {state.success && (
-          <span className="text-sm text-green-600">{state.success}</span>
+          <span role="status" className="text-sm text-green-600">{state.success}</span>
         )}
       </div>
     </form>

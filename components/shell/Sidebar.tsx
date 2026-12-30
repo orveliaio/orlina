@@ -5,6 +5,7 @@
 
 import { ActionForm } from "@/components/ActionForm";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { clsx } from "clsx";
@@ -187,14 +188,15 @@ export function Sidebar({
         <AccountMenu displayName={displayName} avatarSrc={avatarSrc} collapsedNow={collapsedNow} />
       </div>
 
-      {tip && (
+      {tip && typeof document !== "undefined" && createPortal(
         <div
           role="tooltip"
           className="pointer-events-none fixed z-popover -translate-y-1/2 whitespace-nowrap rounded-lg border border-white/15 bg-[#091224] px-2.5 py-1.5 text-xs font-medium text-white shadow-lg"
           style={{ top: tip.top, left: tip.left }}
         >
           {tip.text}
-        </div>
+        </div>,
+        document.body,
       )}
     </aside>
   );
@@ -219,26 +221,59 @@ function AccountMenu({
 
   useEffect(() => {
     if (!open) return;
+    const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    items()[0]?.focus({ preventScroll: true });
     const close = () => setPosition(null);
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node;
       if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) close();
     };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null;
+      if (target && !menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) close();
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         close();
-        buttonRef.current?.focus();
+        buttonRef.current?.focus({ preventScroll: true });
       }
     };
     document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("focusin", onFocusIn);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", close);
     };
   }, [open]);
+
+  function onMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    if (!items.length) return;
+    const currentIndex = items.findIndex((el) => el === document.activeElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIndex + 1 + items.length) % items.length]?.focus({ preventScroll: true });
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus({ preventScroll: true });
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus({ preventScroll: true });
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus({ preventScroll: true });
+    } else if (event.key === "Tab") {
+      // Portaliertes Menü: Tab schließt und kehrt zum Auslöser zurück, damit der Fokus in der Seitenleiste bleibt.
+      event.preventDefault();
+      setPosition(null);
+      buttonRef.current?.focus({ preventScroll: true });
+    }
+  }
 
   function toggle() {
     if (open) return setPosition(null);
@@ -251,13 +286,19 @@ function AccountMenu({
     );
   }
 
-  const item = "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-fast";
+  const item = "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-fast focus-visible:bg-neutral-100 focus-visible:outline-none";
   return (
     <>
       <button
         ref={buttonRef}
         type="button"
         onClick={toggle}
+        onKeyDown={(event) => {
+          if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            toggle();
+          }
+        }}
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={`Konto: ${displayName}`}
@@ -268,10 +309,12 @@ function AccountMenu({
         <span className="sb-expanded-only min-w-0 flex-1 truncate">{displayName}</span>
         <Icon icon={ChevronsUpDown} size={14} className="sb-expanded-only text-[#839AC0]" />
       </button>
-      {position && (
+      {position && typeof document !== "undefined" && createPortal(
         <div
           ref={menuRef}
+          data-app-popover
           role="menu"
+          onKeyDown={onMenuKeyDown}
           // Auch der Link zur gerade offenen Seite schließt das Menü: Der Pfad ändert sich dabei nicht.
           onClick={(event) => { if ((event.target as Element).closest("a")) setPosition(null); }}
           className="fixed z-popover w-56 animate-pop-in rounded-xl border border-subtle bg-surface p-1.5 text-primary shadow-xl"
@@ -293,7 +336,8 @@ function AccountMenu({
               Abmelden
             </button>
           </ActionForm>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

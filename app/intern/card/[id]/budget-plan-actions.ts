@@ -3,6 +3,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
+import { allowRequest } from "@/lib/rate-limit";
 import { CardFrozenError } from "@/lib/card-freeze";
 import { BudgetPlanError } from "@/lib/card-budget-plan";
 import { writeBudgetPlan, type BudgetPlanWriteOptions } from "@/lib/card-budget-plan-db";
@@ -11,6 +12,7 @@ import { budgetPlanWarnings, type BudgetPlanWarning } from "@/lib/budget-plan-wa
 /** Reine Prüfung vor dem Speichern (Überplanung/Überbuchung); blockiert nie. */
 export async function checkBudgetPlanAction(cardId: number, input: unknown, options: { explicitItems?: boolean } = {}): Promise<{ warnings: BudgetPlanWarning[] }> {
   const user = await requireUser();
+  if (!(await allowRequest(`budget-plan-check:${user.id}`, 60, 60_000))) return { warnings: [] };
   try { return { warnings: await budgetPlanWarnings(user, cardId, input, options) }; }
   catch { return { warnings: [] }; }
 }

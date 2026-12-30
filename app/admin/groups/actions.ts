@@ -64,6 +64,7 @@ export async function renameGroupAction(
   formData: FormData,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(groupId) == null) return { error: "Gruppe nicht gefunden." };
   const parsed = groupSchema.safeParse({
     name: formData.get("name"),
     description: formData.get("description"),
@@ -132,6 +133,9 @@ export async function removeMemberAction(
   userId: number,
 ): Promise<void> {
   await requireAdmin();
+  if (parseDbId(groupId) == null || parseDbId(userId) == null) return;
+  const [group] = await db.select({ id: groups.id }).from(groups).where(trashAnd(activeRows.groups, eq(groups.id, groupId))).limit(1);
+  if (!group) return;
   await db
     .delete(userGroups)
     .where(and(eq(userGroups.groupId, groupId), eq(userGroups.userId, userId)));

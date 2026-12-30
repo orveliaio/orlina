@@ -29,6 +29,7 @@ export function CommandPalette({ entries, mac }: { entries: PaletteEntry[]; mac:
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -78,7 +79,7 @@ export function CommandPalette({ entries, mac }: { entries: PaletteEntry[]; mac:
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActive((index) => Math.min(results.length - 1, index + 1));
+      setActive((index) => (results.length ? Math.min(results.length - 1, index + 1) : 0));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActive((index) => Math.max(0, index - 1));
@@ -114,16 +115,25 @@ export function CommandPalette({ entries, mac }: { entries: PaletteEntry[]; mac:
             <div className="absolute inset-0 animate-fade-in bg-overlay backdrop-blur-[2px]" onClick={close} aria-hidden />
             <div
               ref={panelRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-label="Schnellsuche"
-              className="relative w-full max-w-xl animate-dialog-in overflow-hidden rounded-2xl border border-subtle bg-surface shadow-xl"
+              className="relative w-full max-w-xl animate-dialog-in overflow-hidden rounded-2xl border border-subtle bg-surface shadow-xl outline-none"
+              onMouseDown={(event) => {
+                // Klicks auf Gruppenüberschriften, Badge oder Scrollbar halten den Fokus im Suchfeld.
+                if (event.target !== inputRef.current) event.preventDefault();
+              }}
               onKeyDown={onKeyDown}
             >
               <div className="flex items-center gap-3 border-b border-subtle bg-surface-hover px-4">
                 <Icon icon={Search} size={18} className="text-brand-600" />
                 <input
+                  ref={inputRef}
                   data-dialog-focus
+                  role="combobox"
+                  aria-expanded={true}
+                  aria-autocomplete="list"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
@@ -139,8 +149,8 @@ export function CommandPalette({ entries, mac }: { entries: PaletteEntry[]; mac:
                   Esc
                 </kbd>
               </div>
-              <ul ref={listRef} id="command-palette-results" role="listbox" className="max-h-[52vh] overflow-y-auto p-2">
-                {results.length === 0 && <li className="px-3 py-10 text-center text-small text-muted">Keine Treffer für „{query}“.</li>}
+              <ul ref={listRef} id="command-palette-results" role="listbox" data-dialog-listbox className="max-h-[52vh] overflow-y-auto p-2">
+                {results.length === 0 && <li role="presentation" className="px-3 py-10 text-center text-small text-muted">Keine Treffer für „{query}“.</li>}
                 {results.map((entry, index) => {
                   const header = entry.group !== lastGroup ? entry.group : null;
                   lastGroup = entry.group;

@@ -4,7 +4,7 @@
 // Dateien ohne Datenbankeintrag. Uploads werden vor der Transaktion geschrieben; endet der Server
 // genau dazwischen, bliebe z. B. ein Studierendenausweis dauerhaft liegen, ohne dass ihn jemand
 // sehen oder löschen kann.
-import { readdir, stat, unlink } from "node:fs/promises";
+import { lstat, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { pool } from "@/lib/db";
 import { absPath } from "@/lib/attachments";
@@ -24,8 +24,8 @@ export async function removeOrphanedUploads(now = new Date()): Promise<number> {
       if (!/^[1-9]\d{0,9}$/.test(id) || Number(id) > last) continue;
       const old: string[] = [];
       for (const name of await readdir(absPath(join(folder, id))).catch(() => [] as string[])) {
-        const info = await stat(absPath(join(folder, id, name))).catch(() => null);
-        if (info?.isFile() && now.getTime() - info.mtimeMs > TRASH_RETENTION_MS) old.push(join(folder, id, name));
+        const info = await lstat(absPath(join(folder, id, name))).catch(() => null);
+        if (info?.isFile() && !info.isSymbolicLink() && now.getTime() - info.mtimeMs > TRASH_RETENTION_MS) old.push(join(folder, id, name));
       }
       for (const path of old.length ? await unreferencedFiles(old) : []) {
         await unlink(absPath(path)).then(() => { removed++; }, () => undefined);

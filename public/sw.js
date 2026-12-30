@@ -48,8 +48,10 @@ self.addEventListener("fetch", (event) => {
         (cached) =>
           cached ||
           fetch(request).then((res) => {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(request, copy));
+            if (res.ok && res.type === "basic") {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(request, copy));
+            }
             return res;
           }),
       ),
@@ -61,7 +63,16 @@ self.addEventListener("fetch", (event) => {
   // (dynamische, auth-abhängige Inhalte).
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request).catch(() => caches.match("/offline.html")),
+      fetch(request).catch(() =>
+        caches.match("/offline.html").then(
+          (cached) =>
+            cached ||
+            new Response("Offline – keine Verbindung.", {
+              status: 503,
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+            }),
+        ),
+      ),
     );
     return;
   }

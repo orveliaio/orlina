@@ -20,7 +20,7 @@ function SortableHomeSection({ sectionKey, label, checked, onToggle }: {
   onToggle: (checked: boolean) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: sectionKey });
-  return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`flex items-center gap-2 rounded-lg border bg-surface px-2 py-1.5 ${isDragging ? "z-10 border-brand-300 shadow-md ring-2 ring-brand-400" : "border-subtle"}`}>
+  return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} data-live-refresh-block={isDragging} className={`flex items-center gap-2 rounded-lg border bg-surface px-2 py-1.5 ${isDragging ? "z-10 border-brand-300 shadow-md ring-2 ring-brand-400" : "border-subtle"}`}>
     <button type="button" {...attributes} {...listeners} className="inline-flex h-8 w-8 cursor-grab touch-none items-center justify-center rounded-md text-disabled hover:bg-neutral-100 hover:text-secondary active:cursor-grabbing" aria-label={`${label} verschieben`} title="Ziehen zum Sortieren"><Icon icon={GripVertical} /></button>
     <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-primary"><input type="checkbox" checked={checked} onChange={event => onToggle(event.target.checked)} className="h-4 w-4" /><span>{label}</span></label>
   </div>;

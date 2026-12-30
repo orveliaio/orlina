@@ -4,17 +4,20 @@ import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { attachments, boards, cardMeetingLinks, cards, groups, meetingAreas, meetingAreaAccess, meetingBoards, meetingDocuments, meetings, meetingTopicCards, meetingTopicActivity, meetingTopics, users, type User } from "@/lib/db/schema";
+import { attachments, boards, cardBudgetPlans, cardBudgetPositions, cardMeetingLinks, cards, groups, meetingAreas, meetingAreaAccess, meetingBoards, meetingDocuments, meetings, meetingTopicCards, meetingTopicActivity, meetingTopics, users, type User } from "@/lib/db/schema";
+import { berlinYear, closedAccountYear } from "@/lib/finance-accounts";
 import { canAccessBoard, canManageBoard, getBoardById } from "@/lib/authz";
 import { getInventoryBoardById, canManageInventoryBoard } from "@/lib/inventory";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { absPath, deleteStoredFile, saveNamedBuffer, saveNamedFile, validateUpload } from "@/lib/attachments";
 import { canConfigureAreaSettings, lockAreaSettings, canManageMeeting, meetingAccessLevel, MeetingError, requireArea, requireMeeting, requireTopic, visibleTopics } from "./access";
 import {lockFinanceMeetings,scheduleFinancialCard,finishFinancialMove,type FinancialMove} from "./finance-status";
 import { parseExternalLink } from "@/lib/external-link";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 import { activeDocuments, copyDocuments, discardDocumentCopies, type DocumentCopy } from "./documents";
 import { defaultTopicsInput, type DefaultTopic } from "./presets";
@@ -94,13 +97,22 @@ export async function saveMeeting(user: User, id: number | null, raw: unknown, r
   if (previous.areaId !== area.id) throw new MeetingError("Die Bereichszuordnung kann nicht über Sitzungseinstellungen geändert werden.");
   await db.transaction(async tx => {
     await tx.select({ id: meetingAreas.id }).from(meetingAreas).where(eq(meetingAreas.id, area.id)).for("share");
+    const [actor] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    if (!actor?.isActive) throw new MeetingError("Kein Zugriff.");
+    await requireArea(actor, area.id, "write");
     const [current] = await tx.select().from(meetings).where(trashAnd(activeRows.meetings, eq(meetings.id, id))).for("update");
-    if (current?.state === "closed" && values.state !== "closed" && !await canConfigureAreaSettings(user, area)) {
-      throw new MeetingError("Nur die Sitzungsverwaltung darf eine abgeschlossene Sitzung wieder öffnen.");
+    if (!current) throw new MeetingError("Die Sitzung wurde zwischenzeitlich geändert. Bitte neu laden.");
+    if (current.state === "closed") {
+      if (values.state === "closed") {
+        throw new MeetingError("Die Sitzung ist abgeschlossen. Die Verwaltung muss sie zum Bearbeiten zuerst wieder öffnen.");
+      }
+      if (!await canConfigureAreaSettings(actor, area)) {
+        throw new MeetingError("Nur die Sitzungsverwaltung darf eine abgeschlossene Sitzung wieder öffnen.");
+      }
     }
     await touchMeeting(tx, id, revision, false);
     await tx.update(meetings).set(values).where(eq(meetings.id, id));
-    await moveCardMeetingDates(tx, id, current?.startsAt ?? null, startsAt);
+    await moveCardMeetingDates(tx, id, current.startsAt ?? null, startsAt);
   });
   return id;
 }
@@ -109,15 +121,52 @@ export async function saveMeeting(user: User, id: number | null, raw: unknown, r
  * Von Hand abweichend eingetragene Daten sowie gesperrte Karten und Boards bleiben unverändert.
  */
 async function moveCardMeetingDates(tx: Tx, meetingId: number, before: Date | null, after: Date | null) {
+  // Sperrreihenfolge einhalten (cards → financeBoards): zuerst alle verknüpften Karten
+  // aufsteigend nach ID sperren, erst danach ggf. geschlossene Finanzübersichten (FOR SHARE) prüfen.
+  const linkedAll = await tx.select({
+    id: cards.id,
+    createdAt: cards.createdAt,
+    accountId: cards.accountId,
+    budgetMode: cards.budgetMode,
+    lockedAt: cards.lockedAt,
+    meeting: cards.meeting,
+    fiscalYearId: boards.fiscalYearId,
+    boardClosedAt: boards.closedAt,
+  })
+    .from(cards).innerJoin(cardMeetingLinks, eq(cardMeetingLinks.cardId, cards.id)).innerJoin(boards, and(activeRows.boards, eq(boards.id, cards.boardId)))
+    .where(and(activeRows.cards, eq(cardMeetingLinks.meetingId, meetingId)))
+    .orderBy(asc(cards.id))
+    .for("update", { of: cards });
+  const freeYearCards = linkedAll.filter((c) => c.fiscalYearId == null);
+  if (freeYearCards.length) {
+    const freeIds = freeYearCards.map((c) => c.id);
+    const plans = await tx.select().from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, inArray(cardBudgetPlans.cardId, freeIds)));
+    const positions = await tx.select({ cardId: cardBudgetPositions.cardId, accountId: cardBudgetPositions.accountId }).from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.cardId, freeIds)));
+    for (const c of freeYearCards) {
+      const oldYear = berlinYear(before ?? c.createdAt);
+      const newYear = berlinYear(after ?? c.createdAt);
+      if (oldYear === newYear) continue;
+      const plan = plans.find((p) => p.cardId === c.id);
+      const accs = [...new Set(plan
+        ? plan.allocations.flatMap((a) => a.accountId ? [a.accountId] : [])
+        : c.budgetMode === "positions"
+          ? positions.filter((p) => p.cardId === c.id).map((p) => p.accountId)
+          : c.accountId ? [c.accountId] : [])];
+      if (accs.length && (await closedAccountYear(accs, oldYear, tx) || await closedAccountYear(accs, newYear, tx))) {
+        throw new MeetingError(`Der Termin kann nicht in ein anderes Jahr verschoben werden, weil für einen verknüpften Antrag das Haushaltsjahr ${oldYear} oder ${newYear} bereits abgeschlossen ist.`);
+      }
+    }
+  }
   const [from, to] = [before, after].map(date => date && berlinInputDate(date).slice(0, 10));
   if (from === to) return;
-  const linked = await tx.select({ id: cards.id }).from(cards).innerJoin(cardMeetingLinks, eq(cardMeetingLinks.cardId, cards.id)).innerJoin(boards, and(activeRows.boards, eq(boards.id, cards.boardId), isNull(boards.closedAt)))
-    .where(and(activeRows.cards, eq(cardMeetingLinks.meetingId, meetingId), isNull(cards.lockedAt), from == null ? isNull(cards.meeting) : eq(cards.meeting, from))).orderBy(asc(cards.id)).for("update", { of: cards });
-  if (linked.length) await tx.update(cards).set({ meeting: to, updatedAt: new Date() }).where(inArray(cards.id, linked.map(card => card.id)));
+  const toUpdate = linkedAll
+    .filter((c) => c.boardClosedAt == null && c.lockedAt == null && (from == null ? c.meeting == null : c.meeting === from))
+    .map((c) => c.id);
+  if (toUpdate.length) await tx.update(cards).set({ meeting: to, updatedAt: new Date() }).where(inArray(cards.id, toUpdate));
 }
 export async function saveAreaGrant(user: User, areaId: number, subject: "user" | "group", subjectId: number, level: "read" | "write" | "remove") {
   await requireArea(user, areaId, "settings");
-  if (!["user", "group"].includes(subject) || !["read", "write", "remove"].includes(level) || !Number.isSafeInteger(subjectId) || subjectId < 1) throw new MeetingError("Ungültige Freigabe.");
+  if (!["user", "group"].includes(subject) || !["read", "write", "remove"].includes(level) || parseDbId(subjectId) == null) throw new MeetingError("Ungültige Freigabe.");
   // Entziehen bleibt auch bei deaktivierten Personen und gelöschten Gruppen möglich.
   if (level !== "remove") {
     const [target] = subject === "user"
@@ -198,6 +247,7 @@ export async function saveTopic(user: User, id: number, raw: unknown, revision: 
   if(topic.isFinanceTopic&&parsed.data.parentId!=null)throw new MeetingError("Der Finanzanträge-TOP muss ein Haupt-TOP bleiben.");
   if(topic.isFinanceItem&&parsed.data.parentId!==topic.parentId)throw new MeetingError("Eingeplante Finanzanträge bleiben ihrem Finanzanträge-TOP zugeordnet. Zum Neuplanen bitte den Unter-TOP entfernen und erneut einplanen.");
   if (meeting && parsed.data.confidential && !canManageMeeting(user, meeting)) throw new MeetingError("Vertrauliche TOPs verwaltet nur die Sitzungsverwaltung.");
+  if (!meeting) parsed.data.section = "public";
   const parent=await validateParent(user,topic.meetingId,parsed.data.parentId,id,topic.parentId);
   const oldParent=topic.parentId==null?null:(await requireTopic(user,topic.parentId)).topic;
   if((topic.confidential||oldParent?.confidential)&&!parsed.data.confidential&&!parent?.confidential&&!disclose)throw new MeetingError("Bitte die Freigabe der Inhalte und Unterlagen bestätigen.");
@@ -245,8 +295,9 @@ export async function transferTopic(user: User, id: number, targetMeetingId: num
       const origin=topic.originTopicId??(meeting==null?topic.id:null);
       let predecessor=topic.id;
       if(origin!=null){
-        const [root]=await tx.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.id,origin))).for("update");
-        if(!root||!meeting&&(root.state==="treated"||root.resolvedAt!=null))throw new MeetingError("Dieses Thema wurde bereits behandelt.");
+        // Ursprung auch im Papierkorb sperren, damit Weitergeben bereits eingereichter Sitzungs-TOPs nicht an einem gelöschten persönlichen Entwurf scheitert.
+        const [root]=await tx.select().from(meetingTopics).where(eq(meetingTopics.id,origin)).for("update");
+        if(!meeting&&(!root||root.deletedAt!=null||root.state==="treated"||root.resolvedAt!=null))throw new MeetingError("Dieses Thema wurde bereits behandelt.");
         if(!meeting){const [last]=await tx.select({id:meetingTopics.id}).from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.originTopicId,origin))).orderBy(sql`${meetingTopics.id} desc`).limit(1);predecessor=last?.id??topic.id;}
         const active=await tx.select({id:meetingTopics.id}).from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(eq(meetingTopics.originTopicId,origin),eq(meetingTopics.transferred,false),inArray(meetingTopics.state,["proposed","scheduled"]))));
         if(active.some(row=>row.id!==topic.id))throw new MeetingError("Das Thema ist bereits für eine Sitzung vorgeschlagen oder eingeplant. Bitte zuerst dort vertagen oder zurückziehen.");
@@ -263,10 +314,12 @@ export async function transferTopic(user: User, id: number, targetMeetingId: num
       let newRoot=0;
       for(const [index,item] of prepared.entries()){
         const {id:_id,createdAt:_createdAt,...content}=item.topic;
-        const [created]=await tx.insert(meetingTopics).values({...content,meetingId:target.id,parentId:index===0?financeParent?.id??null:newRoot,state:"proposed",outcome:targetWriter?content.outcome:"",position:max.n+index,createdBy:item.topic.createdBy??user.id,originTopicId:item.topic.originTopicId??(meeting==null?item.topic.id:null),previousTopicId:index===0?predecessor:item.topic.id,transferred:false,hiddenAfterTransfer:false}).returning();
+        const inheritedSection=index===0&&financeParent?financeParent.section:targetWriter?content.section:"public";
+        const inheritedConfidential=index===0&&financeParent?(financeParent.confidential||(targetWriter?content.confidential:false)):targetWriter?content.confidential:false;
+        const [created]=await tx.insert(meetingTopics).values({...content,section:inheritedSection,confidential:inheritedConfidential,meetingId:target.id,parentId:index===0?financeParent?.id??null:newRoot,state:"proposed",outcome:targetWriter?content.outcome:"",position:max.n+index,createdBy:item.topic.createdBy??user.id,originTopicId:item.topic.originTopicId??(meeting==null?item.topic.id:null),previousTopicId:index===0?predecessor:item.topic.id,transferred:false,hiddenAfterTransfer:false}).returning();
         if(index===0)newRoot=created.id;
         for(const file of item.files)await tx.insert(meetingDocuments).values({...file,topicId:created.id,uploadedBy:user.id});
-        for(const link of item.links)await tx.insert(meetingTopicCards).values({topicId:created.id,cardId:link.id});
+        if(targetWriter)for(const link of item.links)await tx.insert(meetingTopicCards).values({topicId:created.id,cardId:link.id});
         if(meeting)await tx.update(meetingTopics).set({transferred:true,hiddenAfterTransfer:item.topic.state==="scheduled"}).where(eq(meetingTopics.id,item.topic.id));
       }
       return newRoot;
@@ -376,6 +429,7 @@ export async function addMeetingLink(user: User, topicId: number, rawUrl: unknow
 export async function copyCardDocument(user: User, topicId: number, attachmentId: number, disclose: boolean) {
   await requireTopic(user, topicId, true);
   if (!disclose) throw new MeetingError("Bitte die eigenständige Freigabe der Dateikopie bestätigen.");
+  if (parseDbId(attachmentId) == null) throw new MeetingError("Diese Datei kann nicht übernommen werden.");
   const [attachment] = await db.select().from(attachments).where(trashAnd(activeRows.attachments, eq(attachments.id, attachmentId)));
   if (!attachment || attachment.kind === "student_card" || !DOCUMENT_MIME.includes(attachment.mime)) throw new MeetingError("Diese Datei kann nicht übernommen werden.");
   const { board } = await readableCard(user, attachment.cardId, true);
@@ -383,6 +437,9 @@ export async function copyCardDocument(user: User, topicId: number, attachmentId
   if (!link || !isCardAttachmentVisible(attachment, await getVisibleFieldKeys(board.id))) throw new MeetingError("Diese Datei kann nicht übernommen werden.");
   const bytes = await readFile(absPath(attachment.path));
   if (bytes.length > 25 * 1024 * 1024) throw new MeetingError("Datei zu groß.");
+  if (attachment.mime === "application/pdf" && !(await verifyStoredApplicationPdf(attachment.id, bytes))) {
+    throw new MeetingError("Die gespeicherte Datei ist beschädigt oder wurde verändert. Bitte die Administration informieren.");
+  }
   const saved = await saveNamedBuffer(`meeting-topics/${topicId}`, attachment.filename, bytes, attachment.mime);
   try {
     await editTopic(user, topicId, async tx => {
@@ -399,8 +456,17 @@ export async function topicDocuments(user: User, topicId: number) {
   return (await activeDocuments(topicId)).map(({ id, filename, mime, size, url }) => ({ id, filename, mime, size, url }));
 }
 export async function removeMeetingDocument(user: User, id: number) {
+  const denied = "Unterlage nicht verfügbar oder kein Schreibzugriff.";
+  if (parseDbId(id) == null) throw new MeetingError(denied);
   const [doc] = await db.select().from(meetingDocuments).where(trashAnd(activeRows.meetingDocuments, eq(meetingDocuments.id, id)));
-  if (!doc) throw new MeetingError("Unterlage nicht verfügbar.");
+  if (!doc) throw new MeetingError(denied);
+  try {
+    await requireTopic(user, doc.topicId, true);
+  } catch (error) {
+    // Nur echte Zugriffs-/Existenzfehler vereinheitlichen; Zustandsfehler für Berechtigte ("Sitzung abgeschlossen", "TOP weitergegeben") erhalten.
+    if (error instanceof MeetingError && error.message === "Kein Zugriff.") throw new MeetingError(denied);
+    throw error;
+  }
   await editTopic(user, doc.topicId, async tx => {
     await tx.delete(meetingDocuments).where(and(eq(meetingDocuments.id, id), eq(meetingDocuments.topicId, doc.topicId)));
   });

@@ -4,6 +4,7 @@
 import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import { MAX_UPLOAD_BYTES } from "@/lib/constants";
+import { assertPdfWithinLimits, PdfLimitError } from "@/lib/pdf-guard";
 
 export type PdfTextResult = {
   totalPages: number;
@@ -43,6 +44,12 @@ export async function extractPdfText(
     throw new PdfTextError("Ungültige Seitenauswahl.", 400);
   if (bytes.length > MAX_UPLOAD_BYTES)
     throw new PdfTextError("PDF größer als 25 MiB.", 413);
+  try {
+    await assertPdfWithinLimits(bytes);
+  } catch (error) {
+    if (error instanceof PdfLimitError) throw new PdfTextError(error.message, 422);
+    throw error;
+  }
   const state = globalThis as typeof globalThis & {
     __orlinaPdfTextActive?: number;
   };

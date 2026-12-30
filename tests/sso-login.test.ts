@@ -25,6 +25,7 @@ test("OIDC callback accepts optional offline access and retains live SSO validat
   const context = globalThis as unknown as { __loginTest: Fixture };
   const mocks: Record<string, string> = {
     "@/lib/env": 'export const env={APP_BASE_URL:"https://orlina.example",OIDC_CLIENT_ID:"orlina"}',
+    "@/lib/rate-limit": "export async function allowRequest(){return true}",
     "@/lib/auth/session": 'export async function getSession(){return globalThis.__loginTest.session} export async function saveSession(session){if((session.refreshToken??"").length>2600)throw Error("cookie too big");globalThis.__loginTest.saved++}',
     "@/lib/auth/provision": 'export async function provisionUser(){return globalThis.__loginTest.provision}',
     "@/lib/oidc": `
@@ -55,17 +56,19 @@ test("OIDC callback accepts optional offline access and retains live SSO validat
   let sequence = 0;
   function reset(refresh = true) {
     const token = `synthetic-${++sequence}`;
+    const state = `state-${sequence}`;
     context.__loginTest = {
       session: { userId: 99, accessToken: "stale-access", refreshToken: "stale-refresh", ...refreshIdentity("stale-subject", "stale-refresh"),
-        oauth: { state: "state", nonce: "nonce", verifier: "verifier", redirectUri: "https://orlina.example/api/auth/callback", next: "/intern/konto" } },
+        oauth: { state, nonce: "nonce", verifier: "verifier", redirectUri: "https://orlina.example/api/auth/callback", next: "/intern/konto" } },
       tokens: { id_token: "verified-id", access_token: token, expires_in: 3600, scope: "openid profile email", ...(refresh ? { refresh_token: token } : {}) },
       introspection: { active: true, client_id: "orlina", sub: "subject", exp: Math.floor(Date.now() / 1000) + 3600 },
       userinfo: { sub: "subject" }, provision: { ok: true, userId: 1, sessionVersion: 3 }, saved: 0, exchanges: 0, verified: true,
     };
     return context.__loginTest;
   }
-  async function login(state = "state") {
-    const response = await loaded.exports.GET({ nextUrl: new URL(`https://orlina.example/api/auth/callback?code=code&state=${state}`) });
+  async function login(state?: string) {
+    const chosen = state ?? ((context.__loginTest.session.oauth as { state?: string } | undefined)?.state ?? "state");
+    const response = await loaded.exports.GET({ nextUrl: new URL(`https://orlina.example/api/auth/callback?code=code&state=${chosen}`) });
     return response.headers.get("location");
   }
   /** Fehlgeschlagene Anmeldung: Das Ziel bleibt für den nächsten Versuch erhalten. */
@@ -129,14 +132,25 @@ test("OIDC callback accepts optional offline access and retains live SSO validat
     });
     await t.test("state mismatch and locally inactive accounts still fail", async () => {
       const f = reset();
+      const expectedState = (f.session.oauth as { state: string }).state;
       assert.equal(await login("wrong"), failed("state"));
       assert.equal(f.exchanges, 0);
-      assert.equal((f.session as { oauth?: { state: string } }).oauth?.state, "state", "die Anmeldung eines anderen Tabs läuft weiter");
+      assert.equal((f.session as { oauth?: { state: string } }).oauth?.state, expectedState, "die Anmeldung eines anderen Tabs läuft weiter");
       reset().provision = { ok: false, error: "inactive" };
       assert.equal(await login(), failed("inactive"));
       const expired = reset(); (expired.session as { oauth: { startedAt?: number } }).oauth.startedAt = Date.now() - 11 * 60_000;
       assert.equal(await login("wrong"), failed("state"));
       assert.equal((expired.session as { oauth?: unknown }).oauth, undefined, "eine abgelaufene wird verworfen");
+    });
+    await t.test("replaying an already-consumed OIDC state is rejected even with a replayed cookie", async () => {
+      const f = reset();
+      const savedOauth = structuredClone(f.session.oauth);
+      assert.equal(await login(), "https://orlina.example/intern/konto");
+      assert.equal(f.exchanges, 1);
+      // Simuliert ein kopiertes Vor-Login-Cookie mit demselben state
+      f.session.oauth = savedOauth;
+      assert.equal(await login(), failed("state"));
+      assert.equal(f.exchanges, 1);
     });
     await t.test("invalid ID tokens still fail before establishing a new session", async sub => {
       sub.mock.method(console, "error", () => {});

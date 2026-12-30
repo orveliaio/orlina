@@ -3,8 +3,8 @@
 
 "use client";
 
-import { useState } from "react";
 import { useFormAction } from "@/components/useFormAction";
+import { useServerValue } from "@/components/useServerValue";
 import { Select } from "@/components/Select";
 import { assignAccountFinanceBoardAction, updateAccountIbanAction, type State } from "@/app/admin/accounts/actions";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
@@ -15,6 +15,8 @@ import {
   renameAccountAction,
 } from "@/app/admin/accounts/actions";
 
+const normalizedIban = (value: string) => value.replace(/\s+/g, "").toUpperCase();
+
 export function AccountRow({
   account, financeBoards,
 }: {
@@ -23,7 +25,7 @@ export function AccountRow({
 }) {
   const [state, action, pending, formRef] = useFormAction(assignAccountFinanceBoardAction.bind(null,account.id),{} as State);
   const [ibanState, ibanAction, ibanPending, ibanRef] = useFormAction(updateAccountIbanAction.bind(null, account.id), {} as State);
-  const [iban, setIban] = useState(groupIban(account.iban ?? ""));
+  const [iban, setIban] = useServerValue(groupIban(account.iban ?? ""), normalizedIban);
   return (
     <div className="card space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

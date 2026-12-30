@@ -12,18 +12,23 @@ const monthStart = (value: string) => `${value.slice(0, 7)}-01`;
 /** Obergrenze, damit ein versehentliches Jahr 2926 nicht Tausende Markierungen erzeugt. */
 const MAX_MONTHS = 240;
 
+const monthIndex = (day: string) => Number(day.slice(0, 4)) * 12 + (Number(day.slice(5, 7)) - 1);
+const MAX_END_MONTH = "9999-01-01";
+
 /** Bereich aus Zeitraum, Abschnitten und Terminen; null, solange nirgends ein Datum steht. */
 export function timelineRange(period: { startsOn: string | null; endsOn: string | null }, sections: Pick<SectionView, "startsOn" | "endsOn">[], goals: Pick<GoalView, "targetDate">[]): TimelineRange | null {
   const days = [period.startsOn, period.endsOn, ...sections.flatMap((s) => [s.startsOn, s.endsOn]), ...goals.map((g) => g.targetDate)].filter((d): d is string => !!d).sort();
   if (!days.length) return null;
   const startsOn = monthStart(days[0]);
-  let next = addMonths(monthStart(days[days.length - 1]), 1);
-  // Ein einzelner Monat wäre als Zeitstrahl nicht lesbar: mindestens drei Monate zeigen.
-  if (next < addMonths(startsOn, 3)) next = addMonths(startsOn, 3);
-  if (next > addMonths(startsOn, MAX_MONTHS)) next = addMonths(startsOn, MAX_MONTHS);
+  const startIdx = monthIndex(startsOn);
+  const lastEndIdx = monthIndex(monthStart(days[days.length - 1])) + 1;
+  const maxEndIdx = Math.min(startIdx + MAX_MONTHS, monthIndex(MAX_END_MONTH));
+  const minEndIdx = Math.min(startIdx + 3, maxEndIdx);
+  const endIdx = Math.min(maxEndIdx, Math.max(minEndIdx, lastEndIdx));
+  const next = addMonths(startsOn, Math.max(1, endIdx - startIdx));
   const first = dayNumber(startsOn), total = dayNumber(next) - first;
   const months: string[] = [];
-  for (let month = startsOn; month < next; month = addMonths(month, 1)) months.push(month);
+  for (let m = 0; m < endIdx - startIdx; m++) months.push(addMonths(startsOn, m));
   // Bis zwei Jahre monatlich, danach quartalsweise, bei sehr langen Zeiträumen jährlich.
   const step = months.length <= 24 ? 1 : months.length <= 72 ? 3 : 12;
   const position = (day: string) => ((dayNumber(day) - first) / total) * 100;

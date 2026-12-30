@@ -27,6 +27,7 @@ export function AppLiveRefresh() {
   const request = useRef<(announce?: boolean) => void>(() => {});
   const guard = useRef<LiveRefreshGuard | null>(null);
   const redirected = useRef(false);
+  const streamOpen = useRef(false);
   const protectedPage = /^\/(intern|admin|finanzen|vorlagen)(\/|$)/.test(pathname);
 
   // Next.js behält nach redirect() aus einer Server Action die Scrollposition der
@@ -183,6 +184,9 @@ export function AppLiveRefresh() {
     const visible = () => {
       if (document.visibilityState === "visible") queue(false);
     };
+    const onFocus = () => {
+      if (document.visibilityState === "visible" && !streamOpen.current) queue(false);
+    };
 
     document.addEventListener("focusin", capture, true);
     document.addEventListener("pointerdown", down, true);
@@ -193,7 +197,7 @@ export function AppLiveRefresh() {
     document.addEventListener("submit", submit, true);
     document.addEventListener("reset", reset, true);
     document.addEventListener("visibilitychange", visible);
-    window.addEventListener("focus", visible);
+    window.addEventListener("focus", onFocus);
     window.addEventListener("blur", up);
     window.addEventListener("online", visible);
     window.addEventListener("beforeunload", leave);
@@ -223,7 +227,7 @@ export function AppLiveRefresh() {
       document.removeEventListener("submit", submit, true);
       document.removeEventListener("reset", reset, true);
       document.removeEventListener("visibilitychange", visible);
-      window.removeEventListener("focus", visible);
+      window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", up);
       window.removeEventListener("online", visible);
       window.removeEventListener("beforeunload", leave);
@@ -236,16 +240,29 @@ export function AppLiveRefresh() {
   }, [pathname]);
 
   useEffect(() => {
-    if (!protectedPage) return;
+    if (!protectedPage) {
+      streamOpen.current = false;
+      return;
+    }
     let stream: EventSource | null = null;
     let closed = false;
+    let firstOpen = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
       if (closed) return;
       stream = new EventSource("/api/app/stream");
       stream.onmessage = () => request.current(true);
-      stream.onopen = () => request.current(false);
+      stream.onopen = () => {
+        streamOpen.current = true;
+        // Erstverbindung folgt unmittelbar auf das frische SSR-HTML; nur Wiederverbindungen holen verpasste Änderungen nach.
+        if (firstOpen) {
+          firstOpen = false;
+          return;
+        }
+        request.current(false);
+      };
       stream.onerror = () => {
+        streamOpen.current = false;
         if (stream?.readyState === EventSource.CLOSED) request.current(false);
         if (stream?.readyState === EventSource.CLOSED && !retry) {
           retry = setTimeout(() => {
@@ -258,6 +275,7 @@ export function AppLiveRefresh() {
     connect();
     return () => {
       closed = true;
+      streamOpen.current = false;
       stream?.close();
       if (retry) clearTimeout(retry);
     };

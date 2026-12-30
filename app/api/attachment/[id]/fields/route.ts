@@ -14,6 +14,7 @@ import { absPath } from "@/lib/attachments";
 import { readPdfFields } from "@/lib/pdf-edit";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { parseApiId } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +64,12 @@ export async function GET(
     buf = await readFile(absPath(att.path));
   } catch {
     return new Response("Datei fehlt", { status: 404 });
+  }
+  if (!(await verifyStoredApplicationPdf(att.id, buf))) {
+    return new Response(
+      "Die Datei ist beschädigt oder wurde verändert. Bitte die Administration informieren.",
+      { status: 409, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   let fields;

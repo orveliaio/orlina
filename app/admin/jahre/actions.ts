@@ -116,6 +116,7 @@ export async function grantArchiveAction(_previous: YearState, data: FormData): 
 }
 export async function revokeArchiveAction(grantId: number): Promise<void> {
   const user = await requireAdmin();
-  await revokeArchiveAccess(user, grantId);
+  try { await revokeArchiveAccess(user, grantId); }
+  catch (error) { if (!(error instanceof FiscalYearError)) throw error; }
   revalidatePath("/admin/archiv");
 }

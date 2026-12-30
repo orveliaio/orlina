@@ -55,43 +55,35 @@ export async function authenticateApiToken(
   const token = (m ? m[1] : authHeader).trim();
   if (!token.startsWith(API_TOKEN_PREFIX)) return null;
 
-  const [row] = await db
+  const rows = await db
     .select({
       id: apiTokens.id,
-      userId: apiTokens.userId,
       scope: apiTokens.scope,
       restricted: apiTokens.restricted,
+      user: users,
+      boardId: apiTokenBoards.boardId,
     })
     .from(apiTokens)
-    .where(eq(apiTokens.tokenHash, hashToken(token)))
-    .limit(1);
-  if (!row) return null;
+    .innerJoin(users, eq(apiTokens.userId, users.id))
+    .leftJoin(apiTokenBoards, eq(apiTokenBoards.tokenId, apiTokens.id))
+    .where(eq(apiTokens.tokenHash, hashToken(token)));
+  const first = rows[0];
+  if (!first || !first.user.isActive || first.user.isSystem) return null;
 
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, row.userId))
-    .limit(1);
-  if (!user || !user.isActive) return null;
-
-  const boardRows = await db
-    .select({ boardId: apiTokenBoards.boardId })
-    .from(apiTokenBoards)
-    .where(eq(apiTokenBoards.tokenId, row.id));
   // Beschränkung kommt aus dem expliziten `restricted`-Flag, NICHT aus der
   // Zeilenanzahl: Sind die Beschränkungs-Boards (CASCADE) gelöscht, bleibt das
   // Token beschränkt (leere Menge → 404 überall), statt auf alle Boards des
   // Nutzers aufzumachen. Ohne Beschränkung → null = alle Boards des Nutzers.
-  const boardIds = row.restricted
-    ? new Set(boardRows.map((b) => b.boardId))
+  const boardIds = first.restricted
+    ? new Set(rows.flatMap((r) => (r.boardId == null ? [] : [r.boardId])))
     : null;
 
   // last_used_at aktualisieren (fire-and-forget, blockiert die Anfrage nicht).
   void db
     .update(apiTokens)
     .set({ lastUsedAt: new Date() })
-    .where(eq(apiTokens.id, row.id))
+    .where(eq(apiTokens.id, first.id))
     .catch(() => {});
 
-  return { user, scope: row.scope, boardIds };
+  return { user: first.user, scope: first.scope, boardIds };
 }

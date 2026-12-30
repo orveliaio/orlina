@@ -77,9 +77,10 @@ export default async function GroupDetailPage({
           className="flex flex-wrap items-center gap-2"
         >
           <Select
+            key={candidates.map((u) => u.id).join(",")}
             name="userId"
             ariaLabel="Mitglied hinzufügen"
-            className="w-64"
+            className="w-full sm:w-64"
             placeholder="Nutzer auswählen…"
             searchable
             searchPlaceholder="Nutzer suchen…"

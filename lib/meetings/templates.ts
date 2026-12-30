@@ -10,11 +10,12 @@ import {meetingAreaTemplates,meetingAreas,type User} from "@/lib/db/schema";
 import {canManageTemplates} from "@/lib/auth";
 import {isUniqueViolation} from "@/lib/db-errors";
 import {sanitizeSingleLine,sanitizeMultiLine} from "@/lib/text";
+import { parseDbId } from "@/lib/ids";
 import {MeetingError,requireArea,lockAreaSettings} from "./access";
 import {defaultTopicsInput,type DefaultTopic} from "./presets";
 function manager(user:User){if(!user.isActive||!canManageTemplates(user))throw new MeetingError("Vorlagenverwaltung erfordert Admin- oder Vorlagenverwalterrechte.");}
 function topics(raw:unknown):DefaultTopic[]{const parsed=defaultTopicsInput.safeParse(raw);if(!parsed.success)throw new MeetingError("Bitte Titel, Dauer und maximal 200 Standard-TOPs prüfen.");return parsed.data;}
-function revision(value:number){if(!Number.isSafeInteger(value)||value<0)throw new MeetingError("Bitte neu laden.");}
+function revision(value:number){if(!Number.isSafeInteger(value)||value<0||value>2_147_483_647)throw new MeetingError("Bitte neu laden.");}
 export async function meetingTemplates(user:User){if(!user.isActive)throw new MeetingError("Kein Zugriff.");return db.select().from(meetingAreaTemplates).where(activeRows.meetingAreaTemplates).orderBy(asc(byText(meetingAreaTemplates.name)));}
 export async function saveMeetingTemplate(user:User,id:number|null,name:string,description:string,raw:unknown,rev:number){
  manager(user);revision(rev);name=sanitizeSingleLine(name);description=sanitizeMultiLine(description);
@@ -22,7 +23,8 @@ export async function saveMeetingTemplate(user:User,id:number|null,name:string,d
  const values={name,description,topics:topics(raw)};
  const taken=(error:unknown):never=>{if(isUniqueViolation(error))throw new MeetingError("Es gibt bereits eine Vorlage mit diesem Namen (auch im Papierkorb). Bitte einen anderen Namen wählen.");throw error;};
  if(id==null){const [created]=await db.insert(meetingAreaTemplates).values(values).returning().catch(taken);return created.id;}
- const updated=await db.update(meetingAreaTemplates).set({...values,revision:sql`${meetingAreaTemplates.revision}+1`}).where(and(eq(meetingAreaTemplates.id,id),eq(meetingAreaTemplates.revision,rev))).returning({id:meetingAreaTemplates.id}).catch(taken);
+ if(parseDbId(id)==null)throw new MeetingError("Die Vorlage existiert nicht mehr.");
+ const updated=await db.update(meetingAreaTemplates).set({...values,revision:sql`${meetingAreaTemplates.revision}+1`}).where(and(activeRows.meetingAreaTemplates,eq(meetingAreaTemplates.id,id),eq(meetingAreaTemplates.revision,rev))).returning({id:meetingAreaTemplates.id}).catch(taken);
  if(!updated.length)throw new MeetingError("Die Vorlage wurde zwischenzeitlich geändert. Bitte neu laden.");return id;
 }
 export async function deleteMeetingTemplate(user:User,id:number,rev:number,entityName?:unknown){
@@ -39,6 +41,7 @@ export async function saveAreaDefaults(user:User,areaId:number,raw:unknown,rev:n
 }
 export async function applyMeetingTemplate(user:User,areaId:number,templateId:number|null,rev:number){
  await requireArea(user,areaId,"settings");revision(rev);
+ if(templateId!=null&&parseDbId(templateId)==null)throw new MeetingError("Die Vorlage existiert nicht mehr.");
  await db.transaction(async tx=>{
   const area=await lockAreaSettings(tx,user,areaId);
   if(!area||area.defaultTopicsRevision!==rev)throw new MeetingError("Die Standard-TOPs wurden zwischenzeitlich geändert. Bitte neu laden.");

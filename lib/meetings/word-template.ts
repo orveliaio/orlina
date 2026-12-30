@@ -6,8 +6,80 @@ import { agendaSections, agendaSectionLabels, type AgendaSettings, type AgendaSe
 import { wordStyleRoles, type MeetingWordConfiguration, type WordStyleMapping, type WordTemplateInfo } from "./word-template-types";
 
 const WORD_NS="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const REL_NS="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const MC_NS="http://schemas.openxmlformats.org/markup-compatibility/2006";
 const DOCX_TYPE="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const DOTX_TYPE="application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml";
+const MAX_WORD_INT32=2_147_483_647;
+type WordCtx="root"|"document"|"footnotes"|"endnotes"|"comments"|"glossary"|"docParts"|"docPart"|"block"|"table"|"row"|"inline"|"run"|"sdt:block"|"sdt:table"|"sdt:row"|"sdt:inline"|"graphics"|"none";
+const STORY_CONTAINERS=new Set(["drawing","pict"]);
+const INLINE_WRAPPERS=new Set(["hyperlink","fldSimple","smartTag","bdo","dir","ins","moveTo","customXml"]);
+const SECURITY_ELEMENTS=new Set(["fldSimple","fldChar","Relationship","Override","Default","Types"]);
+const SECURITY_ATTRS=new Set(["instr","fldCharType","Type","Target","TargetMode","PartName","ContentType","Extension","Ignorable"]);
+const mediaType=(contentType:string)=>contentType.split(";",1)[0].trim().toLowerCase();
+function nextWordCtx(ctx:WordCtx,name:string):{ctx:WordCtx;isolatedStory?:boolean}{
+  switch(ctx){
+    case "root":
+      if(name==="document")return {ctx:"document"};
+      if(name==="hdr"||name==="ftr")return {ctx:"block"};
+      if(name==="footnotes")return {ctx:"footnotes"};
+      if(name==="endnotes")return {ctx:"endnotes"};
+      if(name==="comments")return {ctx:"comments"};
+      if(name==="glossaryDocument")return {ctx:"glossary"};
+      return {ctx:"none"};
+    case "document":
+      return name==="body"?{ctx:"block"}:{ctx:"none"};
+    case "footnotes":
+      return name==="footnote"?{ctx:"block",isolatedStory:true}:{ctx:"none"};
+    case "endnotes":
+      return name==="endnote"?{ctx:"block",isolatedStory:true}:{ctx:"none"};
+    case "comments":
+      return name==="comment"?{ctx:"block",isolatedStory:true}:{ctx:"none"};
+    case "glossary":
+      return name==="docParts"?{ctx:"docParts"}:{ctx:"none"};
+    case "docParts":
+      return name==="docPart"?{ctx:"docPart"}:{ctx:"none"};
+    case "docPart":
+      return name==="docPartBody"?{ctx:"block",isolatedStory:true}:{ctx:"none"};
+    case "block":
+      if(name==="p")return {ctx:"inline"};
+      if(name==="tbl")return {ctx:"table"};
+      if(name==="sdt")return {ctx:"sdt:block"};
+      if(name==="customXml")return {ctx:"block"};
+      return {ctx:"none"};
+    case "table":
+      if(name==="tr")return {ctx:"row"};
+      if(name==="sdt")return {ctx:"sdt:table"};
+      if(name==="customXml")return {ctx:"table"};
+      return {ctx:"none"};
+    case "row":
+      if(name==="tc")return {ctx:"block"};
+      if(name==="sdt")return {ctx:"sdt:row"};
+      if(name==="customXml")return {ctx:"row"};
+      return {ctx:"none"};
+    case "sdt:block":
+      return name==="sdtContent"?{ctx:"block"}:{ctx:"none"};
+    case "sdt:table":
+      return name==="sdtContent"?{ctx:"table"}:{ctx:"none"};
+    case "sdt:row":
+      return name==="sdtContent"?{ctx:"row"}:{ctx:"none"};
+    case "sdt:inline":
+      return name==="sdtContent"?{ctx:"inline"}:{ctx:"none"};
+    case "inline":
+      if(name==="r")return {ctx:"run"};
+      if(name==="sdt")return {ctx:"sdt:inline"};
+      if(INLINE_WRAPPERS.has(name))return {ctx:"inline"};
+      return {ctx:"none"};
+    case "run":
+      if(STORY_CONTAINERS.has(name))return {ctx:"graphics"};
+      return {ctx:"none"};
+    case "graphics":
+      if(STORY_CONTAINERS.has(name))return {ctx:"graphics"};
+      return {ctx:"none"};
+    default:
+      return {ctx:"none"};
+  }
+}
 const MAX_BLOCKS=10_000;
 /** Gesamter XML-Umfang einer Vorlage. Alles hier läuft im Serverprozess; echte Vorlagen liegen weit darunter. */
 const MAX_XML_LENGTH=8*1024*1024;
@@ -16,13 +88,91 @@ const meta=XMLParser.getMetaDataSymbol() as symbol;
 type Node=Record<string,unknown>;
 type Part={xml:string;nodes:Node[];positions:number[]};
 type Patch={start:number;end:number;text:string};
+const XML_ENTITIES:Record<string,string>={amp:"&",lt:"<",gt:">",quot:'"',apos:"'"};
+/** Genau ein Durchlauf für die fünf XML-1.0-Standardentitäten sowie numerische Zeichenreferenzen (`&#68;`, `&#x44;`). */
+function decodeXmlEntities(value:string):string{
+  if(!value.includes("&"))return value;
+  return value.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(amp|lt|gt|quot|apos));/g,(match,hex,dec,name)=>{
+    if(name)return Object.hasOwn(XML_ENTITIES,name)?XML_ENTITIES[name]:match;
+    const code=parseInt(hex??dec,hex?16:10);
+    return Number.isFinite(code)&&code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff)?String.fromCodePoint(code):"";
+  });
+}
 const local=(name:string)=>name.replace(/^.*:/,"");
+const prefix=(name:string)=>{const idx=name.indexOf(":");return idx>0?name.slice(0,idx):"";};
 const tag=(node:Node)=>Object.keys(node).find(key=>key!==":@"&&!key.startsWith("#"))??"";
 const children=(node:Node):Node[]=>Array.isArray(node[tag(node)])?node[tag(node)] as Node[]:[];
 const find=(node:Node,name:string)=>children(node).find(child=>local(tag(child))===name);
-const attr=(node:Node|undefined,name:string):string=>node?String(Object.entries((node[":@"]??{}) as Record<string,unknown>).find(([key])=>local(key.replace(/^@_/,""))===name)?.[1]??""):"";
+const attr=(node:Node|undefined,name:string):string=>{
+  const raw=node?.[":@"] as Record<string,unknown>|undefined;
+  if(!raw)return "";
+  for(const key in raw){
+    const k=key.startsWith("@_")?key.slice(2):key;
+    if(k==="xmlns"||k.startsWith("xmlns:"))continue;
+    if(local(k)===name)return decodeXmlEntities(String(raw[key]??""));
+  }
+  return "";
+};
+const rawText=(node:Node):string=>children(node).map(child=>
+  Array.isArray(child["#cdata"])
+    ?(child["#cdata"] as Node[]).map(part=>String(part["#text"]??"")).join("")
+    :decodeXmlEntities(String(child["#text"]??""))
+).join("");
+function hasDuplicateLocalAttr(node:Node):boolean{
+  const raw=node[":@"] as Record<string,unknown>|undefined;
+  if(!raw)return false;
+  let first="",seen:Set<string>|null=null;
+  for(const key in raw){
+    const k=key.startsWith("@_")?key.slice(2):key;
+    if(k==="xmlns"||k.startsWith("xmlns:"))continue;
+    const loc=local(k);
+    if(!first)first=loc;
+    else if(seen){if(seen.has(loc))return true;seen.add(loc);}
+    else if(loc===first)return true;
+    else seen=new Set([first,loc]);
+  }
+  return false;
+}
+function inspectAttrs(node:Node,parentNs:Map<string,string>,parentIgnorable:Set<string>,strictAllDupes:boolean){
+  const raw=node[":@"] as Record<string,unknown>|undefined;
+  if(!raw)return {ns:parentNs,ignorable:parentIgnorable,duplicate:false};
+  let ns=parentNs,ignorable=parentIgnorable,first="",seen:Set<string>|null=null;
+  let ignorableKey="",ignorableVal="";
+  for(const key in raw){
+    const k=key.startsWith("@_")?key.slice(2):key;
+    if(k==="xmlns"){if(ns===parentNs)ns=new Map(parentNs);ns.set("",decodeXmlEntities(String(raw[key]??"")));continue;}
+    if(k.startsWith("xmlns:")){if(ns===parentNs)ns=new Map(parentNs);ns.set(k.slice(6),decodeXmlEntities(String(raw[key]??"")));continue;}
+    const loc=local(k);
+    if(strictAllDupes||SECURITY_ATTRS.has(loc)){
+      if(!first)first=loc;
+      else if(seen){if(seen.has(loc))return {ns,ignorable,duplicate:true};seen.add(loc);}
+      else if(loc===first)return {ns,ignorable,duplicate:true};
+      else seen=new Set([first,loc]);
+    }
+    if(loc==="Ignorable"){ignorableKey=k;ignorableVal=decodeXmlEntities(String(raw[key]??""));}
+  }
+  if(ignorableKey){
+    const p=prefix(ignorableKey);
+    if(!p||ns.get(p)===MC_NS){
+      const extra=ignorableVal.trim().split(/\s+/).filter(Boolean);
+      if(extra.length)ignorable=new Set([...parentIgnorable,...extra]);
+    }
+  }
+  return {ns,ignorable,duplicate:false};
+}
+function attrWithNs(node:Node,name:string,ns:Map<string,string>):{value:string;ns:string;prefixed:boolean}|undefined{
+  const raw=node[":@"] as Record<string,unknown>|undefined;
+  if(!raw)return undefined;
+  for(const key in raw){
+    const k=key.startsWith("@_")?key.slice(2):key;
+    if(k==="xmlns"||k.startsWith("xmlns:")||local(k)!==name)continue;
+    const p=prefix(k);
+    return {value:decodeXmlEntities(String(raw[key]??"")),ns:p?ns.get(p)??"":"",prefixed:p!==""};
+  }
+  return undefined;
+}
 function descendants(node:Node,name:string):Node[]{return children(node).flatMap(child=>[...(local(tag(child))===name?[child]:[]),...descendants(child,name)]);}
-const text=(node:Node):string=>local(tag(node))==="t"?children(node).map(child=>String(child["#text"]??"")).join(""):descendants(node,"t").map(text).join("");
+const text=(node:Node):string=>local(tag(node))==="t"?rawText(node):descendants(node,"t").map(text).join("");
 export const wordXmlEscape=(value:string)=>value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
 /** Probe once: does the installed parser report offsets relative to CRLF-normalized text? */
 const PARSER_NORMALIZES_CRLF=(()=>{
@@ -37,14 +187,28 @@ function parse(xml:string):Part{
   const positions:number[]=[];
   if(PARSER_NORMALIZES_CRLF){let normalized=0;for(let i=0;i<xml.length;i++){positions[normalized++]=i;if(xml[i]==="\r"&&xml[i+1]==="\n")i++;}positions[normalized]=xml.length;}
   else for(let i=0;i<=xml.length;i++)positions[i]=i;
-  const nodes=new XMLParser({preserveOrder:true,ignoreAttributes:false,parseTagValue:false,parseAttributeValue:false,trimValues:false,captureMetaData:true,processEntities:true,maxNestedTags:100}).parse(xml) as Node[];
+  const nodes=new XMLParser({preserveOrder:true,ignoreAttributes:false,parseTagValue:false,parseAttributeValue:false,trimValues:false,captureMetaData:true,processEntities:false,cdataPropName:"#cdata",maxNestedTags:100}).parse(xml) as Node[];
   return {xml,nodes,positions};
 }
 function bounds(part:Part,node:Node){const data=(node as unknown as Record<symbol,{startIndex:number;endIndex:number}>)[meta];if(!data)throw new Error("Word-Element nicht lesbar.");return {start:part.positions[data.startIndex],end:part.positions[data.endIndex]};}
 function raw(part:Part,node:Node){const {start,end}=bounds(part,node);return part.xml.slice(start,end);}
+/** Findet das schließende `>` eines Start-Tags anführungszeichensicher (ignoriert `>` in Attributwerten). */
+function openTagEnd(xml:string,start:number):number{
+  let quote="";
+  for(let i=start;i<xml.length;i++){
+    const ch=xml[i];
+    if(quote){if(ch===quote)quote="";}
+    else if(ch==='"'||ch==="'")quote=ch;
+    else if(ch===">")return i;
+  }
+  throw new Error("Ungültige Word-XML-Struktur.");
+}
 function filledText(part:Part,node:Node,value:string){
-  const original=raw(part,node),escaped=wordXmlEscape(value);
-  return original.endsWith("/>")?original.slice(0,-2)+`>${escaped}</${tag(node)}>`:original.replace(/>[^]*<\//,()=>`>${escaped}</`);
+  const original=raw(part,node),escaped=wordXmlEscape(value),gt=openTagEnd(original,0);
+  if(original[gt-1]==="/")return original.slice(0,gt-1)+`>${escaped}</${tag(node)}>`;
+  const closeStart=original.lastIndexOf("</");
+  if(closeStart<=gt)throw new Error("Ungültige Word-XML-Struktur.");
+  return original.slice(0,gt+1)+escaped+original.slice(closeStart);
 }
 function patch(part:Part,patches:Patch[]):string{
   const pieces:string[]=[];let last=part.xml.length;
@@ -54,54 +218,321 @@ function patch(part:Part,patches:Patch[]):string{
 const root=(part:Part,name:string)=>part.nodes.find(node=>local(tag(node))===name);
 function mainBody(part:Part){const document=root(part,"document"),body=document&&find(document,"body");if(!body)throw new Error("Die Vorlage enthält keinen Word-Dokumentkörper.");return body;}
 function paragraphStyle(node:Node){const props=find(node,"pPr");return attr(props&&find(props,"pStyle"),"val");}
-function partText(files:{name:string;data:Buffer}[],name:string){const file=files.find(file=>file.name===name);if(!file)throw new Error(`Vorlagenbestandteil fehlt: ${name}`);return file.data.toString("utf8");}
+function canonicalZipPath(name:string):string{
+  let decoded=name;
+  if(name.includes("%")){
+    try{decoded=decodeURIComponent(name);}catch{throw new Error("Ungültige Word-XML-Struktur.");}
+    const clean=decoded.endsWith("/")?decoded.slice(0,-1):decoded;
+    if(!decoded||decoded.startsWith("/")||decoded.includes("\\")||decoded.includes("\0")||clean.split("/").some(seg=>!seg||seg==="."||seg==="..")||decoded.split("/").length!==name.split("/").length){
+      throw new Error("Ungültige Word-XML-Struktur.");
+    }
+  }
+  return decoded.replace(/^\/+/,"").toLowerCase();
+}
+function findFile(files:{name:string;data:Buffer}[],name:string){const target=name.toLowerCase();return files.find(file=>canonicalZipPath(file.name)===target);}
+function partText(files:{name:string;data:Buffer}[],name:string){const file=findFile(files,name);if(!file)throw new Error(`Vorlagenbestandteil fehlt: ${name}`);return file.data.toString("utf8");}
+function collectInt32Ids(values:string[]):{used:Set<number>;next:number}{
+  const used=new Set<number>();let max=0;
+  for(const value of values){
+    const trimmed=value.trim();
+    if(!/^\d{1,10}$/.test(trimmed))continue;
+    const num=Number(trimmed);
+    if(num>=0&&num<=MAX_WORD_INT32){used.add(num);if(num>max&&num<MAX_WORD_INT32)max=num;}
+  }
+  return {used,next:max+1};
+}
+function nextUnusedInt32(used:Set<number>,start:number):number{
+  let candidate=start;
+  while(candidate<=MAX_WORD_INT32&&used.has(candidate))candidate++;
+  if(candidate<=MAX_WORD_INT32){used.add(candidate);return candidate;}
+  for(let i=1;i<=MAX_WORD_INT32;i++)if(!used.has(i)){used.add(i);return i;}
+  throw new Error("Keine freie Word-ID verfügbar.");
+}
 /** Exports must not make Word fetch remote templates/resources or execute active fields. */
 function validatePassivePart(part:Part){
-  const unsafe=()=>{throw new Error("Bitte eine Wordvorlage ohne aktive Inhalte, eingebettete Objekte oder externe Ressourcen verwenden. Bilder müssen eingebettet sein; normale Weblinks sind erlaubt.");};
-  const field=(instruction:string)=>{if(/^\s*(?:DDEAUTO|DDE|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE)\b/i.test(instruction))unsafe();};
-  const fields:{instruction:string;checked:boolean}[]=[];
-  function visit(node:Node){
-    const name=local(tag(node));
-    if(name==="altChunk")unsafe();
-    if(name==="fldSimple")field(attr(node,"instr"));
-    if(name==="fldChar"){
-      const type=attr(node,"fldCharType");
+  const unsafe:()=>never=()=>{throw new Error("Bitte eine Wordvorlage ohne aktive Inhalte, eingebettete Objekte oder externe Ressourcen verwenden. Bilder müssen eingebettet sein; normale Weblinks sind erlaubt.");};
+  const field=(instruction:string)=>{
+    if(/^\s*(?:DDEAUTO|DDE|INCLUDETEXT|INCLUDEPICTURE|INCLUDE|LINK|DATABASE|IMPORT|RD|EMBED|CONTROL|HTMLCONTROL|MACROBUTTON)\b/i.test(instruction))unsafe();
+    const hyperlink=/^\s*HYPERLINK\b(.*)$/is.exec(instruction);
+    if(hyperlink){
+      // Alle Tokens inkl. Word-Switches (\l, \o, \t, \*, \h, \m, \n) strikt nach OOXML-Syntax
+      // (ECMA-376 §17.16.4.1: nur doppelte Anführungszeichen `"` begrenzen Argumente, nie `'`) parsen.
+      const rest=hyperlink[1];
+      const tokens:{value:string;quoted:boolean}[]=[];
+      const tokenRe=/"((?:\\.|[^"\\])*)"|(\S+)/g;
+      let match:RegExpExecArray|null;
+      while((match=tokenRe.exec(rest))!==null){
+        if(match[1]!==undefined)tokens.push({value:match[1].replace(/\\(.)/g,"$1"),quoted:true});
+        else{
+          // Unpaarige oder eingebettete doppelte Anführungszeichen würden von Word anders zerlegt.
+          if(match[2].includes('"'))unsafe();
+          tokens.push({value:match[2],quoted:false});
+        }
+      }
+      let hasBookmark=false;
+      const targets:string[]=[];
+      for(let i=0;i<tokens.length;i++){
+        const tok=tokens[i];
+        if(!tok.quoted&&tok.value.startsWith("\\")){
+          const flag=tok.value.toLowerCase();
+          if(flag==="\\l"){
+            if(i+1>=tokens.length)unsafe();
+            hasBookmark=true;
+            i++;
+          }else if(flag==="\\o"||flag==="\\t"){
+            if(i+1>=tokens.length)unsafe();
+            i++;
+          }else if(flag==="\\*"){
+            if(i+1>=tokens.length||tokens[i+1].quoted||!/^[a-z]+$/i.test(tokens[i+1].value))unsafe();
+            i++;
+          }else if(flag==="\\h"||flag==="\\m"||flag==="\\n"){
+            continue;
+          }else{
+            unsafe();
+          }
+        }else{
+          targets.push(tok.value);
+        }
+      }
+      if(targets.length===0){
+        if(!hasBookmark)unsafe();
+      }else if(targets.length===1){
+        try{const url=new URL(targets[0]);if(!["http:","https:","mailto:","tel:"].includes(url.protocol)||url.username||url.password)unsafe();}catch{unsafe();}
+      }else{
+        unsafe();
+      }
+    }
+  };
+  type FieldEntry={instruction:string;checked:boolean};
+  function visit(node:Node,fields:FieldEntry[],ns:Map<string,string>,ignorable:Set<string>,hardForbid:boolean,strictFields:boolean,ctx:WordCtx){
+    const fullTag=tag(node),name=local(fullTag);
+    if(!fullTag)return;
+    // Doppelte sicherheitsrelevante Attribut-Lokalnamen (z. B. `x:instr` + `w:instr`) verhindern Namespace-Shadowing,
+    // während legitime SVG/VML-Attribute (`href` + `xlink:href`, `id` + `r:id`) erhalten bleiben.
+    const {ns:nextNs,ignorable:nextIgnorable,duplicate}=inspectAttrs(node,ns,ignorable,SECURITY_ELEMENTS.has(name));
+    if(duplicate)unsafe();
+    const nodePrefix=prefix(fullTag);
+    const nodeNs=nextNs.get(nodePrefix)??"";
+    const isWord=nodeNs===WORD_NS;
+    if(name==="altChunk"||name==="delInstrText"||name==="mailMerge"||name==="odso"||name==="attachedTemplate"||name==="subDoc"||name==="frameset")unsafe();
+
+    const isIgnorableNode=nodePrefix!==""&&nextIgnorable.has(nodePrefix);
+
+    if(name==="AlternateContent"){
+      // Kein `<mc:AlternateContent>` innerhalb einer offenen Feldanweisung; jeden Zweig isoliert & balanciert prüfen
+      // (innerhalb `<w:del>` erlaubt für gelöschte Shapes/Bilder ohne Felder, `hardForbid` wird vererbt).
       const current=fields.at(-1);
-      if(type==="begin")fields.push({instruction:"",checked:false});
+      if(current&&!current.checked)unsafe();
+      const altHardForbid=hardForbid||isIgnorableNode;
+      for(const branch of children(node)){
+        const branchTag=tag(branch),branchLocal=local(branchTag);
+        if(!branchTag)continue;
+        if(branchLocal!=="Choice"&&branchLocal!=="Fallback")unsafe();
+        const branchAttrs=inspectAttrs(branch,nextNs,nextIgnorable,false);
+        if(branchAttrs.duplicate)unsafe();
+        const branchFields:FieldEntry[]=[];
+        for(const branchChild of children(branch))visit(branchChild,branchFields,branchAttrs.ns,branchAttrs.ignorable,altHardForbid,true,ctx);
+        if(branchFields.length>0)unsafe();
+      }
+      return;
+    }
+
+    if(isWord&&(STORY_CONTAINERS.has(name)||name==="ruby"||name==="object"||name==="hyperlink"||name==="sdt")){
+      const current=fields.at(-1);
+      if(current&&!current.checked)unsafe();
+    }
+
+    if(isWord&&name==="txbxContent"){
+      // Textboxen sind eigenständige Word-Stories: nie innerhalb offener Feldanweisungen;
+      // innerhalb von `<w:del>` / ignorierten Containern bleiben gelöschte Textboxen ohne Felder erlaubt (`hardForbid` vererbt).
+      const current=fields.at(-1);
+      if(current&&!current.checked)unsafe();
+      const storyHardForbid=hardForbid||isIgnorableNode||(ctx!=="graphics");
+      const storyFields:FieldEntry[]=[];
+      for(const child of children(node))visit(child,storyFields,nextNs,nextIgnorable,storyHardForbid,true,"block");
+      if(storyFields.length>0)unsafe();
+      return;
+    }
+
+    const forbidFields=hardForbid||isIgnorableNode;
+
+    if(name==="fldSimple"){
+      if(!isWord||forbidFields||ctx!=="inline")unsafe();
+      const current=fields.at(-1);
+      if(current&&!current.checked)unsafe();
+      const instrAttr=attrWithNs(node,"instr",nextNs);
+      if(!instrAttr||instrAttr.ns!==WORD_NS)unsafe();
+      field(instrAttr.value);
+    }
+    if(name==="fldChar"){
+      // `<w:fldChar>` darf nur direkt in `<w:r>` stehen, braucht `w:fldCharType` in `WORD_NS` und darf keine eigenen Feld-Kinder enthalten.
+      if(!isWord||forbidFields||ctx!=="run")unsafe();
+      const typeAttr=attrWithNs(node,"fldCharType",nextNs);
+      if(!typeAttr||typeAttr.ns!==WORD_NS)unsafe();
+      const type=typeAttr.value;
+      if(type!=="begin"&&type!=="separate"&&type!=="end")unsafe();
+      const current=fields.at(-1);
+      if(type==="begin"){
+        // Verschachtelte Felder innerhalb einer noch offenen Feldanweisung (vor `separate`) erlauben
+        // das Zusammensetzen aktiver Befehle (`DD` + `QUOTE "EAUTO"`, `HYPERLINK` + `QUOTE ...`).
+        if(current&&!current.checked)unsafe();
+        fields.push({instruction:"",checked:false});
+      }
       // Nur der erste Trenner beendet die Anweisung; jeder weitere würde denselben Text erneut durchsuchen.
-      else if(type==="separate"&&current&&!current.checked){current.checked=true;field(current.instruction);}
-      else if(type==="end"&&current){fields.pop();field(current.instruction);}
+      else if(type==="separate"){
+        if(!current){if(strictFields)unsafe();}
+        else if(!current.checked){current.checked=true;field(current.instruction);}
+      }else{
+        if(!current){if(strictFields)unsafe();}
+        else{fields.pop();if(!current.checked)field(current.instruction);}
+      }
     }
-    if(name==="instrText"&&fields.length)fields[fields.length-1].instruction+=children(node).map(child=>String(child["#text"]??"")).join("");
-    if(name==="Relationship"&&/\/(?:oleObject|package|control|activeXControlBinary|aFChunk|vbaProject|vbaData)$/i.test(attr(node,"Type")))unsafe();
-    if(name==="Relationship"&&(attr(node,"TargetMode").toLowerCase()==="external"||/^[a-z][a-z0-9+.-]*:|^[\\/]{2}/i.test(attr(node,"Target")))){
-      if(attr(node,"Type")!=="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink")unsafe();
-      try{const url=new URL(attr(node,"Target"));if(!["http:","https:","mailto:","tel:"].includes(url.protocol)||url.username||url.password)unsafe();}catch{unsafe();}
+    if(name==="instrText"){
+      // `<w:instrText>` darf nur direkt in `<w:r>` stehen und keine Elementkinder enthalten.
+      if(!isWord||forbidFields||ctx!=="run"||children(node).some(child=>tag(child)))unsafe();
+      const chunk=rawText(node);
+      const current=fields.at(-1);
+      if(current&&!current.checked)current.instruction+=chunk;
+      else field(chunk);
     }
-    for(const child of children(node))visit(child);
+    if(name==="Relationship"){
+      const typeAttr=attrWithNs(node,"Type",nextNs),targetAttr=attrWithNs(node,"Target",nextNs),modeAttr=attrWithNs(node,"TargetMode",nextNs);
+      if(typeAttr?.prefixed||targetAttr?.prefixed||modeAttr?.prefixed)unsafe();
+      const relType=(typeAttr?.value??"").trim(),relTarget=(targetAttr?.value??"").trim(),relMode=(modeAttr?.value??"").trim().toLowerCase();
+      if(relMode!==""&&relMode!=="internal"&&relMode!=="external")unsafe();
+      if(/[\u0000-\u001f]/.test(relTarget))unsafe();
+      if(/\/(?:oleObject|package|control|activeXControl|activeXControlBinary|aFChunk|vbaProject|vbaData|wordVbaData|attachedToolbars|keyMapCustomizations|webextension|webextensiontaskpanes|attachedTemplate|subDocument|frame|mailMergeSource|mailMergeHeaderSource|externalLinkPath|ui\/extensibility|ui\/userCustomization)$/i.test(relType))unsafe();
+      if(relMode==="external"||/^[a-z][a-z0-9+.-]*:|^[\\/]{2}/i.test(relTarget)){
+        if(relType!=="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink")unsafe();
+        try{const url=new URL(relTarget);if(!["http:","https:","mailto:","tel:"].includes(url.protocol)||url.username||url.password)unsafe();}catch{unsafe();}
+      }
+    }
+    // OOXML-Kontext-Zustandsmaschine: verhindert fehlplatzierte Container (`<w:r><w:r>`, `<w:sdt><w:r>`, `<w:p><w:p>`, `<w:p><w:hdr>` usw.)
+    // und isoliert eigenständige Stories (`footnote`, `endnote`, `comment`, `docPartBody`).
+    let childCtx:WordCtx="none";
+    let isolatedStory=false;
+    if(isWord){
+      const transition=nextWordCtx(ctx,name);
+      childCtx=transition.ctx;
+      isolatedStory=!!transition.isolatedStory;
+    }else if(ctx==="graphics"){
+      // DrawingML/VML-Wrapper innerhalb von `<w:drawing>`/`<w:pict>` führen bis zu `<w:txbxContent>`.
+      childCtx="graphics";
+    }
+    const nextHardForbid=hardForbid||isIgnorableNode||childCtx==="none";
+    if(isolatedStory){
+      const storyFields:FieldEntry[]=[];
+      for(const child of children(node))visit(child,storyFields,nextNs,nextIgnorable,nextHardForbid,true,childCtx);
+      if(storyFields.length>0)unsafe();
+      return;
+    }
+    for(const child of children(node))visit(child,fields,nextNs,nextIgnorable,nextHardForbid,strictFields,childCtx);
   }
-  for(const node of part.nodes)visit(node);
+  const fields:FieldEntry[]=[];
+  for(const node of part.nodes)visit(node,fields,new Map(),new Set(),false,false,"root");
   for(const {instruction} of fields)field(instruction);
 }
 function load(buffer:Buffer){
   const files=unzipOffice(buffer);
-  if(files.some(file=>/vbaProject|_xmlsignatures\//i.test(file.name)))throw new Error("Bitte eine unsignierte Wordvorlage ohne Makros verwenden.");
-  const types=partText(files,"[Content_Types].xml"),typePart=parse(types),mainTypes=children(root(typePart,"Types")??{}).filter(node=>local(tag(node))==="Override"&&attr(node,"PartName")==="/word/document.xml");
-  if(files.some(file=>/^word\/(?:activeX|embeddings)\//i.test(file.name))||children(root(typePart,"Types")??{}).some(node=>/macroEnabled|vbaProject|activeX|oleObject/i.test(attr(node,"ContentType"))))throw new Error("Bitte eine Wordvorlage ohne Makros, ActiveX oder eingebettete Objekte verwenden.");
-  if(mainTypes.length!==1||![DOCX_TYPE,DOTX_TYPE].includes(attr(mainTypes[0],"ContentType")))throw new Error("Bitte eine DOCX- oder DOTX-Vorlage verwenden.");
-  const document=parse(partText(files,"word/document.xml")),styles=parse(partText(files,"word/styles.xml"));
-  if(!document.xml.includes(WORD_NS))throw new Error("Dieses Word-Format wird nicht unterstützt. Bitte als DOCX oder DOTX speichern.");
-  if(!styleNodes(styles).some(node=>attr(node,"type")==="paragraph"))throw new Error("Die Vorlage enthält keine zuordenbaren Absatzformatvorlagen.");
-  // Office XML parts can have arbitrary extensions; the package content type is
-  // authoritative. Never fetch external entities or relationships.
-  const overrides=new Map<string,string>(),defaults=new Map<string,string>();
-  for(const node of children(root(typePart,"Types")??{})){
-    const [target,key]=local(tag(node))==="Override"?[overrides,attr(node,"PartName")]:local(tag(node))==="Default"?[defaults,attr(node,"Extension").toLowerCase()]:[null,""];
-    if(target&&!target.has(key))target.set(key,attr(node,"ContentType"));
+  const decodedNames=new Map<typeof files[number],string>();
+  const seenDecodedZip=new Set<string>();
+  for(const file of files){
+    const canon=canonicalZipPath(file.name);
+    if(seenDecodedZip.has(canon))throw new Error("Ungültige Word-XML-Struktur.");
+    seenDecodedZip.add(canon);
+    decodedNames.set(file,canon);
+    if(/vbaProject|_xmlsignatures\//i.test(file.name)||/vbaProject|_xmlsignatures\//i.test(canon))throw new Error("Bitte eine unsignierte Wordvorlage ohne Makros verwenden.");
+    if(/(?:^|\/)(?:activeX|embeddings)\//i.test(file.name)||/(?:^|\/)(?:activeX|embeddings)\//i.test(canon))throw new Error("Bitte eine Wordvorlage ohne Makros, ActiveX oder eingebettete Objekte verwenden.");
   }
-  const xmlFiles=files.filter(file=>/\.(xml|rels)$/i.test(file.name)||/(?:\/xml|\+xml)$/i.test(overrides.get("/"+file.name)??defaults.get(file.name.split(".").at(-1)!.toLowerCase())??""));
+  const unprefixedAttr=(node:Node,name:string,ns:Map<string,string>)=>{
+    const found=attrWithNs(node,name,ns);
+    if(found?.prefixed)throw new Error("Ungültige Word-XML-Struktur.");
+    return found?.value??"";
+  };
+  const strictDecodePartName=(rawName:string)=>{
+    let decoded:string;
+    try{decoded=decodeURIComponent(rawName);}catch{throw new Error("Ungültige Word-XML-Struktur.");}
+    return {raw:`/${rawName.replace(/^\/+/,"")}`.toLowerCase(),decoded:`/${decoded.replace(/^\/+/,"")}`.toLowerCase()};
+  };
+  const types=partText(files,"[Content_Types].xml"),typePart=parse(types);
+  const typeRoot=root(typePart,"Types");
+  if(!typeRoot||hasDuplicateLocalAttr(typeRoot))throw new Error("Ungültige Word-XML-Struktur.");
+  const typeRootNs=inspectAttrs(typeRoot,new Map(),new Set(),true).ns;
+  const typeChildren=children(typeRoot).filter(node=>tag(node));
+  if(typeChildren.some(hasDuplicateLocalAttr))throw new Error("Ungültige Word-XML-Struktur.");
+  const overrides=new Map<string,string>(),defaults=new Map<string,string>();
+  let mainCount=0,mainType="";
+  for(const node of typeChildren){
+    const name=local(tag(node));
+    const nodeNs=inspectAttrs(node,typeRootNs,new Set(),true).ns;
+    const rawCt=unprefixedAttr(node,"ContentType",nodeNs);
+    if(/macroEnabled|vbaProject|activeX|oleObject/i.test(rawCt))throw new Error("Bitte eine Wordvorlage ohne Makros, ActiveX oder eingebettete Objekte verwenden.");
+    if(name==="Override"){
+      const rawPart=unprefixedAttr(node,"PartName",nodeNs);
+      if(!rawPart)throw new Error("Ungültige Word-XML-Struktur.");
+      const {raw,decoded}=strictDecodePartName(rawPart);
+      const ct=mediaType(rawCt);
+      if(overrides.has(raw)||overrides.has(decoded))throw new Error("Ungültige Word-XML-Struktur.");
+      overrides.set(raw,ct);
+      if(decoded!==raw)overrides.set(decoded,ct);
+      if(decoded==="/word/document.xml"){mainCount++;mainType=ct;}
+    }else if(name==="Default"){
+      const key=unprefixedAttr(node,"Extension",nodeNs).toLowerCase();
+      if(!key||defaults.has(key))throw new Error("Ungültige Word-XML-Struktur.");
+      defaults.set(key,mediaType(rawCt));
+    }
+  }
+  if(mainCount!==1||![DOCX_TYPE,DOTX_TYPE].includes(mainType))throw new Error("Bitte eine DOCX- oder DOTX-Vorlage verwenden.");
+  const verifyWordRoot=(part:Part,expected:string)=>{
+    const node=root(part,expected);
+    if(!node)throw new Error("Ungültige Word-XML-Struktur.");
+    const ns=inspectAttrs(node,new Map(),new Set(),false).ns;
+    const rootNs=ns.get(prefix(tag(node)))??"";
+    const wNs=ns.get("w");
+    if(rootNs!==WORD_NS||(wNs!==undefined&&wNs!==WORD_NS))throw new Error("Dieses Word-Format wird nicht unterstützt. Bitte als DOCX oder DOTX speichern.");
+  };
+  const document=parse(partText(files,"word/document.xml")),styles=parse(partText(files,"word/styles.xml"));
+  verifyWordRoot(document,"document");
+  verifyWordRoot(styles,"styles");
+  if(!styleNodes(styles).some(node=>attr(node,"type")==="paragraph"))throw new Error("Die Vorlage enthält keine zuordenbaren Absatzformatvorlagen.");
+  const pkgRels=parse(partText(files,"_rels/.rels"));
+  const pkgRelsRoot=root(pkgRels,"Relationships");
+  if(!pkgRelsRoot)throw new Error("Ungültige Word-XML-Struktur.");
+  const officeDocs=children(pkgRelsRoot).filter(node=>local(tag(node))==="Relationship"&&attr(node,"Type").trim()==="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument");
+  if(officeDocs.length!==1)throw new Error("Ungültige Word-XML-Struktur.");
+  const docTargetMode=attr(officeDocs[0],"TargetMode").trim().toLowerCase();
+  const docTarget=canonicalZipPath(attr(officeDocs[0],"Target").trim());
+  if((docTargetMode&&docTargetMode!=="internal")||docTarget!=="word/document.xml")throw new Error("Dieses Word-Format wird nicht unterstützt. Bitte als DOCX oder DOTX speichern.");
+  const rels=parse(partText(files,"word/_rels/document.xml.rels"));
+  if(!root(rels,"Relationships"))throw new Error("Ungültige Word-XML-Struktur.");
+  // Bereits geparste Kern-Parts wiederverwenden statt sie ein zweites Mal durch XMLValidator + XMLParser zu schicken.
+  const parsedParts=new Map<string,Part>([
+    ["[content_types].xml",typePart],
+    ["_rels/.rels",pkgRels],
+    ["word/document.xml",document],
+    ["word/styles.xml",styles],
+    ["word/_rels/document.xml.rels",rels],
+  ]);
+  for(const [optionalPath,expectedRoot] of [["word/settings.xml","settings"],["word/numbering.xml","numbering"]] as const){
+    const optFile=findFile(files,optionalPath);
+    if(optFile){
+      const optPart=parse(optFile.data.toString("utf8"));
+      verifyWordRoot(optPart,expectedRoot);
+      parsedParts.set(optionalPath,optPart);
+    }
+  }
+  // Office XML parts can have arbitrary extensions; both raw and URI-decoded paths & extensions must be inspected.
+  const xmlFiles=files.filter(file=>{
+    const canon=decodedNames.get(file)!;
+    if(/\.(xml|rels)$/i.test(file.name)||/\.(xml|rels)$/i.test(canon))return true;
+    const rawKey=`/${file.name.replace(/^\/+/,"")}`.toLowerCase(),canonKey=`/${canon}`;
+    const rawExt=file.name.includes(".")?file.name.split(".").at(-1)!.toLowerCase():"";
+    const canonExt=canon.includes(".")?canon.split(".").at(-1)!.toLowerCase():"";
+    const cts=[overrides.get(rawKey),overrides.get(canonKey),rawExt?defaults.get(rawExt):undefined,canonExt?defaults.get(canonExt):undefined];
+    return cts.some(ct=>ct!==undefined&&/(?:\/xml|\+xml)$/i.test(ct));
+  });
   if(xmlFiles.reduce((sum,file)=>sum+file.data.length,0)>MAX_XML_LENGTH)throw new Error("Die Vorlage ist zu umfangreich. Bitte eine kürzere Wordvorlage verwenden.");
-  for(const file of xmlFiles)validatePassivePart(parse(file.data.toString("utf8")));
+  for(const file of xmlFiles)validatePassivePart(parsedParts.get(decodedNames.get(file)!)??parse(file.data.toString("utf8")));
   return {files,types,document,styles};
 }
 function styleNodes(part:Part){return children(root(part,"styles")??{}).filter(node=>local(tag(node))==="style");}
@@ -143,7 +574,9 @@ function validateReplacementBoundary(blocks:Node[],start:number,end:number){
     depths.push(depth);
     for(const kind of ["bookmark","commentRange"]){
       for(const suffix of ["Start","End"]){
-        for(const node of descendants(block,kind+suffix)){const key=`${kind}:${attr(node,"id")}`,entry=markers.get(key)??{};entry[suffix==="Start"?"start":"end"]=index;markers.set(key,entry);}
+        const markerName=kind+suffix;
+        const found=local(tag(block))===markerName?[block,...descendants(block,markerName)]:descendants(block,markerName);
+        for(const node of found){const key=`${kind}:${attr(node,"id")}`,entry=markers.get(key)??{};entry[suffix==="Start"?"start":"end"]=index;markers.set(key,entry);}
       }
     }
   }
@@ -169,12 +602,28 @@ export function validateWordConfiguration(buffer:Buffer,configuration:MeetingWor
 export type WordExportLine=string|{text:string;href?:string;bold?:boolean};
 export type WordExportTopic={id:number;parentId:number|null;section:AgendaSection;number:string;title:string;lines:WordExportLine[]};
 export type WordExportContent={topics:WordExportTopic[];settings:AgendaSettings;values:Record<string,string>};
-function ensureWordPrefix(xml:string,element:string){
-  return xml.replace(new RegExp(`<([\\w]+:)?${element}\\b[^>]*>`),opening=>{
-    const name=opening.match(/^<([^\s/>]+)/)![1];
-    if(!/xmlns:w=/.test(opening))opening=opening.replace(/\/?>$/,ending=>` xmlns:w="${WORD_NS}"${ending}`);
-    return opening.endsWith("/>")?opening.slice(0,-2)+`></${name}>`:opening;
-  });
+function ensureNsOnRoot(xml:string,element:string,nsPrefix:string,nsUri:string):string{
+  const part=parse(xml),rootNode=root(part,element);
+  if(!rootNode)throw new Error("Ungültige Word-XML-Struktur.");
+  const ns=inspectAttrs(rootNode,new Map(),new Set(),false).ns;
+  const existing=ns.get(nsPrefix);
+  if(existing&&existing!==nsUri)throw new Error("Dieses Word-Format wird nicht unterstützt. Bitte als DOCX oder DOTX speichern.");
+  const {start}=bounds(part,rootNode),gt=openTagEnd(part.xml,start),selfClosing=part.xml[gt-1]==="/";
+  const prefixDecl=existing?"":` xmlns:${nsPrefix}="${nsUri}"`;
+  if(!prefixDecl&&!selfClosing)return part.xml;
+  const head=part.xml.slice(start,selfClosing?gt-1:gt);
+  const replacement=selfClosing?`${head}${prefixDecl}></${tag(rootNode)}>`:`${head}${prefixDecl}>`;
+  return part.xml.slice(0,start)+replacement+part.xml.slice(gt+1);
+}
+function ensureWordPrefix(xml:string,element:string){return ensureNsOnRoot(xml,element,"w",WORD_NS);}
+function appendBeforeRootClose(xml:string,element:string,addition:string):string{
+  const part=parse(xml),rootNode=root(part,element);
+  if(!rootNode)throw new Error("Ungültige Word-XML-Struktur.");
+  const {start,end}=bounds(part,rootNode),gt=openTagEnd(part.xml,start);
+  if(part.xml[gt-1]==="/")return part.xml.slice(0,gt-1)+`>${addition}</${tag(rootNode)}>`+part.xml.slice(gt+1);
+  const closeStart=part.xml.lastIndexOf("</",end-1);
+  if(closeStart<=gt)throw new Error("Ungültige Word-XML-Struktur.");
+  return part.xml.slice(0,closeStart)+addition+part.xml.slice(closeStart);
 }
 function paragraph(style:string,value:string,props="",bookmark?:{id:number;name:string},link?:{id:string;style:string},bold=false){
   const run=`<w:r>${link||bold?`<w:rPr>${link?(link.style?`<w:rStyle w:val="${wordXmlEscape(link.style)}"/>`:'<w:u w:val="single"/>'):""}${bold?'<w:b w:val="1"/><w:bCs w:val="1"/>':""}</w:rPr>`:""}<w:t xml:space="preserve">${wordXmlEscape(value)}</w:t></w:r>`;
@@ -183,8 +632,8 @@ function paragraph(style:string,value:string,props="",bookmark?:{id:number;name:
 }
 /** Derive numbering geometry from the actual mapped styles; never modify their definitions. */
 function numbering(source:ReturnType<typeof load>,mapping:WordStyleMapping,settings:AgendaSettings){
-  let xml=source.files.find(file=>file.name==="word/numbering.xml")?.data.toString("utf8")??`<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="${WORD_NS}"></w:numbering>`;
-  xml=ensureWordPrefix(xml,"numbering");const part=parse(xml),nodes=children(root(part,"numbering")??{}),styles=new Map(styleNodes(source.styles).reverse().map(node=>[attr(node,"styleId"),node]));
+  let xml=findFile(source.files,"word/numbering.xml")?.data.toString("utf8")??`<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="${WORD_NS}"></w:numbering>`;
+  xml=ensureWordPrefix(xml,"numbering");const part=parse(xml),numRoot=root(part,"numbering")!,nodes=children(numRoot),styles=new Map(styleNodes(source.styles).reverse().map(node=>[attr(node,"styleId"),node]));
   const effective=(id:string):{numId:string;level:number}|null=>{
     for(const seen=new Set<string>();id&&!seen.has(id);){
       seen.add(id);const node=styles.get(id);if(!node)return null;
@@ -201,8 +650,8 @@ function numbering(source:ReturnType<typeof load>,mapping:WordStyleMapping,setti
     if(!abstract)return;const direct=children(abstract).find(node=>local(tag(node))==="lvl"&&Number(attr(node,"ilvl"))===info.level);
     if(direct)return direct;const link=attr(find(abstract,"numStyleLink"),"val");return link?level(link,seen):undefined;
   };
-  let abstractId=Math.max(0,...nodes.filter(n=>local(tag(n))==="abstractNum").map(n=>Number(attr(n,"abstractNumId"))))+1;
-  let numId=Math.max(0,...nodes.filter(n=>local(tag(n))==="num").map(n=>Number(attr(n,"numId"))))+1;
+  const abstractIds=collectInt32Ids(nodes.filter(n=>local(tag(n))==="abstractNum").map(n=>attr(n,"abstractNumId")));
+  const numIds=collectInt32Ids(nodes.filter(n=>local(tag(n))==="num").map(n=>attr(n,"numId")));
   const ids={} as Record<AgendaSection,number>,abstracts:string[]=[],instances:string[]=[];
   for(const section of agendaSections(settings).filter(section=>section!=="opening")){
     const roles=section==="public"?[mapping.publicTopic,mapping.publicSubtopic]:[mapping.nonPublicTopic,mapping.nonPublicSubtopic];
@@ -212,12 +661,15 @@ function numbering(source:ReturnType<typeof load>,mapping:WordStyleMapping,setti
       // Preserve list indents/tabs/fonts, while the configured numbering controls labels.
       return `<w:lvl w:ilvl="${index}"><w:start w:val="1"/><w:numFmt w:val="${index===0?format:"decimal"}"/><w:pStyle w:val="${wordXmlEscape(style)}"/><w:lvlText w:val="${index===0?"%1":"%1.%2"}"/><w:lvlJc w:val="left"/>${props?raw(part,props):""}${run?raw(part,run):""}</w:lvl>`;
     }).join("");
+    const abstractId=nextUnusedInt32(abstractIds.used,abstractIds.next);abstractIds.next=abstractId+1;
+    const numId=nextUnusedInt32(numIds.used,numIds.next);numIds.next=numId+1;
     abstracts.push(`<w:abstractNum w:abstractNumId="${abstractId}"><w:multiLevelType w:val="multilevel"/>${levels}</w:abstractNum>`);
-    instances.push(`<w:num w:numId="${numId}"><w:abstractNumId w:val="${abstractId}"/></w:num>`);ids[section]=numId++;abstractId++;
+    instances.push(`<w:num w:numId="${numId}"><w:abstractNumId w:val="${abstractId}"/></w:num>`);ids[section]=numId;
   }
   // Schema order: every abstractNum, then every num, then the optional numIdMacAtCleanup.
   const nums=nodes.filter(node=>local(tag(node))==="num"),cleanup=nodes.find(node=>local(tag(node))==="numIdMacAtCleanup");
-  const instancesAt=nums.length?bounds(part,nums.at(-1)!).end:cleanup?bounds(part,cleanup).start:xml.lastIndexOf("</"),abstractsAt=nums.length?bounds(part,nums[0]).start:instancesAt;
+  const rootEnd=bounds(part,numRoot).end,closeAt=part.xml.lastIndexOf("</",rootEnd-1);
+  const instancesAt=nums.length?bounds(part,nums.at(-1)!).end:cleanup?bounds(part,cleanup).start:closeAt,abstractsAt=nums.length?bounds(part,nums[0]).start:instancesAt;
   xml=patch(part,abstractsAt===instancesAt?[{start:instancesAt,end:instancesAt,text:abstracts.join("")+instances.join("")}]:[{start:abstractsAt,end:abstractsAt,text:abstracts.join("")},{start:instancesAt,end:instancesAt,text:instances.join("")}]);
   ids.opening=ids.public;
   return {xml,ids};
@@ -225,21 +677,22 @@ function numbering(source:ReturnType<typeof load>,mapping:WordStyleMapping,setti
 function fillMetadata(xml:string,values:Record<string,string>){
   const part=parse(xml),patches:Patch[]=[];const document=root(part,"document");if(!document)return xml;
   const aliases:Record<string,string>={Ort:"ORT",Datum:"DATUM",Beginn:"BEGINN",Sitzungsleitung:"SITZUNGSLEITUNG",Sitzungstitel:"SITZUNGSTITEL",Gremium:"GREMIUM"};
-  const filled=new Set<Node>();let placeholders=0;
+  const patched=new Set<Node>();let placeholders=0;
   for(const control of descendants(document,"sdt")){
     const props=find(control,"sdtPr"),content=find(control,"sdtContent"),alias=props&&attr(find(props,"alias"),"val");
     const key=alias&&aliases[alias],value=key?values[key]:undefined;
     if(!props||!content||value===undefined||find(props,"dataBinding")||(!find(props,"text")&&!find(props,"date")))continue;
-    const texts=descendants(content,"t");if(!texts.length)continue;
-    for(const [index,node] of texts.entries()){filled.add(node);patches.push({...bounds(part,node),text:filledText(part,node,index===0?value:"")});}
-    const showing=find(props,"showingPlcHdr");if(showing){
+    const texts=descendants(content,"t").filter(node=>!patched.has(node));if(!texts.length)continue;
+    for(const [index,node] of texts.entries()){patched.add(node);patches.push({...bounds(part,node),text:filledText(part,node,index===0?value:"")});}
+    const showing=find(props,"showingPlcHdr");if(showing&&!patched.has(showing)){
+      patched.add(showing);
       patches.push({...bounds(part,showing),text:""});
-      for(const style of descendants(content,"rStyle"))if(/placeholder|platzhalter/i.test(attr(style,"val")))patches.push({...bounds(part,style),text:""});
+      for(const style of descendants(content,"rStyle"))if(!patched.has(style)&&/placeholder|platzhalter/i.test(attr(style,"val"))){patched.add(style);patches.push({...bounds(part,style),text:""});}
     }
-    const date=find(props,"date");if(date&&values.ISO_DATUM!==undefined){const dateXml=raw(part,date).replace(/\s(?:\w+:)?fullDate\s*=\s*(?:"[^"]*"|'[^']*')/,"");const updated=values.ISO_DATUM?dateXml.replace(/<[^\s/>]+/,first=>first+` w:fullDate="${wordXmlEscape(values.ISO_DATUM)}"`):dateXml;patches.push({...bounds(part,date),text:updated});}
+    const date=find(props,"date");if(date&&!patched.has(date)&&values.ISO_DATUM!==undefined){patched.add(date);const dateXml=raw(part,date).replace(/\s(?:[\w.-]+:)?fullDate\s*=\s*(?:"[^"]*"|'[^']*')/,"");const updated=values.ISO_DATUM?dateXml.replace(/<[^\s/>]+/,first=>first+` w:fullDate="${wordXmlEscape(values.ISO_DATUM)}"`):dateXml;patches.push({...bounds(part,date),text:updated});}
   }
   for(const node of descendants(document,"p")){
-    const texts=descendants(node,"t").filter(t=>!filled.has(t));if(!texts.length)continue;
+    const texts=descendants(node,"t").filter(t=>!patched.has(t));if(!texts.length)continue;
     const joined=texts.map(text).join("");
     if(!/\{\{(?:SITZUNGSTITEL|GREMIUM|DATUM|BEGINN|ORT|SITZUNGSLEITUNG)\}\}/.test(joined))continue;
     // Patch only text nodes; runs, formatting, controls and surrounding markup survive.
@@ -259,7 +712,7 @@ function fillMetadata(xml:string,values:Record<string,string>){
       if(from||pieces.length)range.value=pieces.join("")+range.value.slice(from);
     }
     // Ein Textfeld ist ein Absatz im Absatz: Sein Text ist mit dem äußeren schon ersetzt.
-    for(const range of ranges){filled.add(range.node);patches.push({...bounds(part,range.node),text:filledText(part,range.node,range.value)});}
+    for(const range of ranges){patched.add(range.node);patches.push({...bounds(part,range.node),text:filledText(part,range.node,range.value)});}
   }
   return patch(part,patches);
 }
@@ -273,9 +726,10 @@ function sectionProperties(part:Part){
     const kept:string[]=[];let from=0;
     for(const reference of references){const b=bounds(part,reference);kept.push(original.slice(from,b.start-base));from=b.end-base;}
     let remaining=kept.join("")+original.slice(from);
-    if(remaining.endsWith("/>"))remaining=remaining.slice(0,-2)+`></${tag(section)}>`;
+    const gt=openTagEnd(remaining,0);
+    if(remaining[gt-1]==="/")remaining=remaining.slice(0,gt-1)+`></${tag(section)}>`;
     const ordered=[...inherited.values()].sort((a,b)=>(a.kind==="headerReference"?0:1)-(b.kind==="headerReference"?0:1));
-    const opening=remaining.indexOf(">")+1;
+    const opening=openTagEnd(remaining,0)+1;
     result.set(section,remaining.slice(0,opening)+ordered.map(ref=>ref.xml).join("")+remaining.slice(opening));
   }
   return result;
@@ -283,12 +737,28 @@ function sectionProperties(part:Part){
 /** Patch only the document body, numbering and field-refresh flag; opaque package parts stay byte-identical. */
 export function buildWordFromTemplate(buffer:Buffer,configuration:MeetingWordConfiguration,content:WordExportContent):Buffer{
   validateWordConfiguration(buffer,configuration);const source=load(buffer),mapping=configuration.styles;
+  // Platzhalterposition vor dem Befüllen der Metadaten ermitteln: ein Metadatenwert `{{TAGESORDNUNG}}` darf keinen zweiten Platzhalter erzeugen.
+  let placeholderIndex=-1;
+  if(configuration.insertion==="placeholder"){
+    const origBlocks=children(mainBody(source.document)).filter(node=>tag(node));
+    const indexes=origBlocks.flatMap((node,index)=>local(tag(node))==="p"&&text(node).trim()==="{{TAGESORDNUNG}}"?[index]:[]);
+    if(indexes.length!==1||descendants(origBlocks[indexes[0]],"sectPr").length)throw new Error("Bitte genau einen Platzhalterabsatz ohne Abschnittswechsel verwenden.");
+    placeholderIndex=indexes[0];
+  }
   // Vor dem Einfügen der TOPs: Platzhalter gelten nur für die Vorlage, nicht für frei eingegebenen TOP-Text.
   source.document=parse(fillMetadata(ensureWordPrefix(source.document.xml,"document"),content.values));
   const part=source.document,body=mainBody(part),blocks=children(body).filter(node=>tag(node)),patches:Patch[]=[],nums=numbering(source,mapping,content.settings);
-  let bookmarkId=Math.max(0,...descendants(root(part,"document")!,"bookmarkStart").map(node=>Number(attr(node,"id"))||0))+1;
-  const prefix=`Orlina${bookmarkId}_`,bookmarks=new Map<number,{id:number;name:string}>();
-  for(const topic of content.topics)bookmarks.set(topic.id,{id:bookmarkId++,name:`${prefix}TOP${topic.id}`});
+  const docRoot=root(part,"document")!;
+  const bmStarts=descendants(docRoot,"bookmarkStart"),bmEnds=descendants(docRoot,"bookmarkEnd");
+  const bmIds=collectInt32Ids([...bmStarts,...bmEnds].map(node=>attr(node,"id")));
+  const usedBookmarkNames=new Set(bmStarts.map(node=>attr(node,"name")));
+  let bmSeed=bmIds.next;
+  while(content.topics.some(topic=>usedBookmarkNames.has(`Orlina${bmSeed}_TOP${topic.id}`)))bmSeed++;
+  const bmPrefix=`Orlina${bmSeed}_`,bookmarks=new Map<number,{id:number;name:string}>();
+  for(const topic of content.topics){
+    const id=nextUnusedInt32(bmIds.used,bmIds.next);bmIds.next=id+1;
+    bookmarks.set(topic.id,{id,name:`${bmPrefix}TOP${topic.id}`});
+  }
   const relPart=parse(partText(source.files,"word/_rels/document.xml.rels")),relRoot=root(relPart,"Relationships")!;
   const usedIds=new Set(children(relRoot).map(node=>attr(node,"Id"))),hyperlinks=new Map<string,string>();
   const hyperlinkStyle=attr(styleNodes(source.styles).find(node=>attr(node,"type")==="character"&&/^(hyperlink|internet link)$/i.test(attr(find(node,"name"),"val"))),"styleId");
@@ -313,9 +783,9 @@ export function buildWordFromTemplate(buffer:Buffer,configuration:MeetingWordCon
   };
   let start:number,end:number;
   if(configuration.insertion==="placeholder"){
-    const placeholders=blocks.filter(node=>local(tag(node))==="p"&&text(node).trim()==="{{TAGESORDNUNG}}");
-    if(placeholders.length!==1||descendants(placeholders[0],"sectPr").length)throw new Error("Bitte genau einen Platzhalterabsatz ohne Abschnittswechsel verwenden.");
-    ({start,end}=bounds(part,placeholders[0]));patches.push({start,end,text:agendaSections(content.settings).map(sectionContent).join("")});
+    const target=blocks[placeholderIndex];
+    if(!target||descendants(target,"sectPr").length)throw new Error("Bitte genau einen Platzhalterabsatz ohne Abschnittswechsel verwenden.");
+    ({start,end}=bounds(part,target));patches.push({start,end,text:agendaSections(content.settings).map(sectionContent).join("")});
   }else if(configuration.insertion==="append"){
     const section=blocks.find(node=>local(tag(node))==="sectPr");const at=section?bounds(part,section).start:part.xml.lastIndexOf("</",bounds(part,body).end-1);start=at;end=at;patches.push({start,end,text:agendaSections(content.settings).map(sectionContent).join("")});
   }else{
@@ -342,63 +812,106 @@ export function buildWordFromTemplate(buffer:Buffer,configuration:MeetingWordCon
     patches.push({start,end,text:replacement});
   }
   // Replace cached TOC entries as well: never ship stale sample TOPs or page references.
-  let fieldDepth=0,tocStart:Node|undefined;
-  for(const node of blocks){
+  // Auch über mehrere `<w:instrText>`-Runs verteilte TOC-Anweisungen zusammenhängend auswerten;
+  // Textboxen/AlternateContent bleiben isoliert, überlappende TOC-Blöcke werden zusammengefasst und `<w:sectPr>` erhalten.
+  const tocStack:{instruction:string;separated:boolean;startIdx:number}[]=[];
+  const tocRanges:{startIdx:number;endIdx:number}[]=[];
+  const walkTocFields=(el:Node,blockIdx:number)=>{
+    const elLocal=local(tag(el));
+    if(elLocal==="txbxContent"||elLocal==="AlternateContent")return;
+    if(elLocal==="fldChar"){
+      const kind=attr(el,"fldCharType");
+      if(kind==="begin")tocStack.push({instruction:"",separated:false,startIdx:blockIdx});
+      else if(kind==="separate"){const top=tocStack.at(-1);if(top)top.separated=true;}
+      else if(kind==="end"){
+        const popped=tocStack.pop();
+        if(popped&&tocStack.length===0&&/^\s*TOC(?:\s|$)/i.test(popped.instruction)&&!/\\[caf]\b/i.test(popped.instruction)){
+          const prev=tocRanges.at(-1);
+          if(prev&&popped.startIdx<=prev.endIdx)prev.endIdx=Math.max(prev.endIdx,blockIdx);
+          else tocRanges.push({startIdx:popped.startIdx,endIdx:blockIdx});
+        }
+      }
+      return;
+    }
+    if(elLocal==="instrText"){const top=tocStack.at(-1);if(top&&!top.separated)top.instruction+=rawText(el);return;}
+    for(const child of children(el))walkTocFields(child,blockIdx);
+  };
+  for(const [blockIdx,node] of blocks.entries()){
     const begin=bounds(part,node).start;
     if(begin>=start&&begin<end)continue;
-    for(const field of descendants(node,"fldChar")){
-      if(attr(field,"fldCharType")==="begin")fieldDepth++;
-      else if(attr(field,"fldCharType")==="end")fieldDepth--;
-    }
-    if(descendants(node,"instrText").some(instruction=>children(instruction).some(t=>/^TOC\s/.test(String(t["#text"]??"").trim())&&!/\\[caf]\b/.test(String(t["#text"]??"")))))tocStart=node;
-    if(tocStart&&fieldDepth===0){
-      const field='<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>';
-      const tocStyles=styleNodes(source.styles);
-      const tocStyleIds=[1,2].map(level=>attr(tocStyles.find(style=>attr(find(style,"name"),"val").toLowerCase()===`toc ${level}`),"styleId")||mapping.body);
-      const tocStyle=(level:number)=>tocStyleIds[level-1];
-      const entries=agendaSections(content.settings).flatMap(section=>[
-        ...(section==="opening"?[]:[{value:agendaSectionLabels[section],level:1,anchor:""}]),
-        ...content.topics.filter(topic=>topic.section===section).map(topic=>({value:`${topic.number} ${topic.title}`,level:topic.parentId==null?1:2,anchor:bookmarks.get(topic.id)!.name})),
-      ]);
-      const cache=entries.map((entry,index)=>`<w:p><w:pPr><w:pStyle w:val="${wordXmlEscape(tocStyle(entry.level))}"/></w:pPr>${index===0?field:""}${entry.anchor?`<w:hyperlink w:anchor="${entry.anchor}">`:""}<w:r><w:t>${wordXmlEscape(entry.value)}</w:t></w:r>${entry.anchor?"</w:hyperlink>":""}${index===entries.length-1?'<w:r><w:fldChar w:fldCharType="end"/></w:r>':""}</w:p>`).join("");
-      patches.push({start:bounds(part,tocStart).start,end:bounds(part,node).end,text:cache});tocStart=undefined;
+    walkTocFields(node,blockIdx);
+  }
+  if(tocRanges.length){
+    const field='<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>';
+    const tocStyles=styleNodes(source.styles);
+    const tocStyleIds=[1,2].map(level=>attr(tocStyles.find(style=>attr(find(style,"name"),"val").toLowerCase()===`toc ${level}`),"styleId")||mapping.body);
+    const tocStyle=(level:number)=>tocStyleIds[level-1];
+    const entries=agendaSections(content.settings).flatMap(section=>[
+      ...(section==="opening"?[]:[{value:agendaSectionLabels[section],level:1,anchor:""}]),
+      ...content.topics.filter(topic=>topic.section===section).map(topic=>({value:`${topic.number} ${topic.title}`,level:topic.parentId==null?1:2,anchor:bookmarks.get(topic.id)!.name})),
+    ]);
+    if(entries.length){
+      for(const range of tocRanges){
+        const preservedSectPrs=blocks.slice(range.startIdx,range.endIdx+1).flatMap(block=>descendants(block,"sectPr"));
+        const trailingSectPr=preservedSectPrs.length?raw(part,preservedSectPrs.at(-1)!):"";
+        const cache=entries.map((entry,index)=>`<w:p><w:pPr><w:pStyle w:val="${wordXmlEscape(tocStyle(entry.level))}"/>${index===entries.length-1?trailingSectPr:""}</w:pPr>${index===0?field:""}${entry.anchor?`<w:hyperlink w:anchor="${entry.anchor}">`:""}<w:r><w:t>${wordXmlEscape(entry.value)}</w:t></w:r>${entry.anchor?"</w:hyperlink>":""}${index===entries.length-1?'<w:r><w:fldChar w:fldCharType="end"/></w:r>':""}</w:p>`).join("");
+        patches.push({start:bounds(part,blocks[range.startIdx]).start,end:bounds(part,blocks[range.endIdx]).end,text:cache});
+      }
     }
   }
   let document=patch(part,patches);
-  if(hyperlinks.size)document=document.replace(/<([\w]+:)?document\b[^>]*>/,opening=>/xmlns:r=/.test(opening)?opening:opening.slice(0,-1)+' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
+  if(hyperlinks.size)document=ensureNsOnRoot(document,"document","r",REL_NS);
   parse(document);
   const files=source.files.map(file=>{
-    if(file.name==="word/document.xml")return {...file,data:Buffer.from(document)};
-    if(file.name==="[Content_Types].xml"){
-      const types=source.types.replace(DOTX_TYPE,DOCX_TYPE);
-      return {...file,data:Buffer.from(types)};
+    const lower=canonicalZipPath(file.name);
+    if(lower==="word/document.xml")return {...file,data:Buffer.from(document)};
+    if(lower==="[content_types].xml"){
+      const typePart=parse(source.types),typeRoot=root(typePart,"Types")!;
+      const dotxPatches:Patch[]=[];
+      for(const node of children(typeRoot)){
+        if(local(tag(node))!=="Override")continue;
+        const rawPart=attr(node,"PartName");
+        let decodedPart="";
+        try{decodedPart=`/${decodeURIComponent(rawPart).replace(/^\/+/,"")}`.toLowerCase();}catch{decodedPart=`/${rawPart.replace(/^\/+/,"")}`.toLowerCase();}
+        if(decodedPart==="/word/document.xml"&&mediaType(attr(node,"ContentType"))===DOTX_TYPE){
+          dotxPatches.push({...bounds(typePart,node),text:`<${tag(node)} PartName="${wordXmlEscape(rawPart)}" ContentType="${DOCX_TYPE}"/>`});
+        }
+      }
+      return {...file,data:Buffer.from(dotxPatches.length?patch(typePart,dotxPatches):source.types)};
     }
-    if(file.name==="word/numbering.xml")return {...file,data:Buffer.from(nums.xml)};
-    if(file.name==="word/settings.xml"){
+    if(lower==="word/numbering.xml")return {...file,data:Buffer.from(nums.xml)};
+    if(lower==="word/settings.xml"){
       const settings=ensureWordPrefix(file.data.toString("utf8"),"settings"),settingsPart=parse(settings),settingsRoot=root(settingsPart,"settings")!;
       const clean=patch(settingsPart,descendants(settingsRoot,"updateFields").map(node=>({...bounds(settingsPart,node),text:""})));
-      return {...file,data:Buffer.from(clean.replace(/<\/[^>]*settings>/,'<w:updateFields w:val="false"/>$&'))};
+      return {...file,data:Buffer.from(appendBeforeRootClose(clean,"settings",'<w:updateFields w:val="false"/>'))};
     }
     return file;
   });
   function ensurePart(name:string,data:Buffer,contentType:string,relationshipType:string){
-    if(!files.some(file=>file.name===name))files.push({name,data});
-    const types=files.find(file=>file.name==="[Content_Types].xml")!,typeXml=types.data.toString("utf8"),typePart=parse(typeXml),typeRoot=root(typePart,"Types")!;
+    const lowerName=name.toLowerCase(),normalizedPart=`/${lowerName}`;
+    if(!findFile(files,name))files.push({name,data});
+    const types=findFile(files,"[Content_Types].xml")!,typeXml=types.data.toString("utf8"),typePart=parse(typeXml),typeRoot=root(typePart,"Types")!;
     const typePrefix=tag(typeRoot).includes(":")?tag(typeRoot).split(":")[0]+":":"";
-    if(!children(typeRoot).some(node=>attr(node,"PartName")===`/${name}`))types.data=Buffer.from(typeXml.replace(/<\/[^>]*Types>/,()=>`<${typePrefix}Override PartName="/${name}" ContentType="${contentType}"/>`+typeXml.match(/<\/[^>]*Types>/)![0]));
-    const rel=files.find(file=>file.name==="word/_rels/document.xml.rels");if(!rel)throw new Error("Word-Beziehungen fehlen.");
+    const hasOverride=children(typeRoot).some(node=>{
+      if(local(tag(node))!=="Override")return false;
+      const rawPart=attr(node,"PartName");
+      try{return `/${decodeURIComponent(rawPart).replace(/^\/+/,"")}`.toLowerCase()===normalizedPart;}
+      catch{return `/${rawPart.replace(/^\/+/,"")}`.toLowerCase()===normalizedPart;}
+    });
+    if(!hasOverride)types.data=Buffer.from(appendBeforeRootClose(typeXml,"Types",`<${typePrefix}Override PartName="/${name}" ContentType="${contentType}"/>`));
+    const rel=findFile(files,"word/_rels/document.xml.rels");if(!rel)throw new Error("Word-Beziehungen fehlen.");
     const relXml=rel.data.toString("utf8"),relPart=parse(relXml),relRoot=root(relPart,"Relationships")!,rels=children(relRoot),relPrefix=tag(relRoot).includes(":")?tag(relRoot).split(":")[0]+":":"";
-    if(!rels.some(node=>attr(node,"Type")===relationshipType)){
+    if(!rels.some(node=>attr(node,"Type").trim()===relationshipType)){
       const used=new Set(rels.map(node=>attr(node,"Id")));let id="orlina"+name.replace(/[^a-z]/gi,"");while(used.has(id))id+="x";
-      rel.data=Buffer.from(relXml.replace(/<\/[^>]*Relationships>/,closing=>`<${relPrefix}Relationship Id="${id}" Type="${relationshipType}" Target="${name.slice(5)}"/>`+closing));
+      rel.data=Buffer.from(appendBeforeRootClose(relXml,"Relationships",`<${relPrefix}Relationship Id="${id}" Type="${relationshipType}" Target="${name.slice(5)}"/>`));
     }
   }
   ensurePart("word/numbering.xml",Buffer.from(nums.xml),"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml","http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering");
   ensurePart("word/settings.xml",Buffer.from(`<w:settings xmlns:w="${WORD_NS}"><w:updateFields w:val="false"/></w:settings>`),"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml","http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings");
   if(hyperlinks.size){
-    const rel=files.find(file=>file.name==="word/_rels/document.xml.rels")!,prefix=tag(relRoot).includes(":")?tag(relRoot).split(":")[0]+":":"";
-    const additions=[...hyperlinks].map(([target,id])=>`<${prefix}Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${wordXmlEscape(target)}" TargetMode="External"/>`).join("");
-    rel.data=Buffer.from(rel.data.toString("utf8").replace(/<\/[^>]*Relationships>/,closing=>additions+closing));
+    const rel=findFile(files,"word/_rels/document.xml.rels")!,relPrefix=tag(relRoot).includes(":")?tag(relRoot).split(":")[0]+":":"";
+    const additions=[...hyperlinks].map(([target,id])=>`<${relPrefix}Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${wordXmlEscape(target)}" TargetMode="External"/>`).join("");
+    rel.data=Buffer.from(appendBeforeRootClose(rel.data.toString("utf8"),"Relationships",additions));
   }
   // Verify the package we actually return, including every XML part and CRC.
   const output=zip(files);load(output);document="";return output;

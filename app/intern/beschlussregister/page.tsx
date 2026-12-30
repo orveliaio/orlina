@@ -23,7 +23,7 @@ export default async function InternalResolutionsPage() {
         description="Beschlüsse in den Unterregistern pflegen, für die du freigeschaltet bist. Das Gesamtregister zeigt alle öffentlichen Beschlüsse und zusätzlich die nicht öffentlichen aus deinen Unterregistern."
         badges={<Badge tone={isPublic ? "success" : "neutral"} icon={Globe}>{isPublic ? "öffentlich sichtbar" : "nicht öffentlich"}</Badge>}
       />
-      <Link href="/intern/beschlussregister/gesamt" className="card group flex items-center justify-between gap-3 p-4 transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:border-brand-300/90 hover:shadow-md">
+      <Link href="/intern/beschlussregister/gesamt" className="card group flex items-center justify-between gap-3 p-4 transition-[border-color,box-shadow] duration-fast hover:border-brand-300/90 hover:shadow-md">
         <span className="flex items-center gap-3.5">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200/70" aria-hidden><Icon icon={Landmark} size={20} /></span>
           <span>

@@ -9,7 +9,7 @@ function changed(){if(globalState.__appChangeTimer)return;globalState.__appChang
 function start(){
  if(globalState.__appChangeStarted)return;globalState.__appChangeStarted=true;
  function connect(){const client=new Client({connectionString:env.DATABASE_URL});let down=false;
-  function reconnect(){if(down)return;down=true;client.removeAllListeners();void client.end().catch(()=>{});setTimeout(connect,2000).unref();}
+  function reconnect(){if(down)return;down=true;client.removeAllListeners();client.on("error",()=>{});void client.end().catch(()=>{});setTimeout(connect,2000).unref();}
   client.on("notification",message=>{if(message.channel==="app_change")changed();});client.on("error",reconnect);client.on("end",reconnect);
   void client.connect().then(()=>client.query("LISTEN app_change")).then(changed).catch(reconnect);
  }

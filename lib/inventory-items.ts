@@ -495,60 +495,73 @@ export async function deleteInventoryItem(id: number, actorUserId: number | null
   // gelöscht wurde (Aufbewahrungs-/Datenschutzproblem).
   const filePaths: string[] = [];
 
-  // Vorgänge, die dieses Stück als Leit-Stück haben. Ohne weiteres Stück
-  // verschwinden sie per FK-Cascade mit dem Gegenstand
-  // (`inventory_loans.item_id` ON DELETE CASCADE); entschieden wird das erst in
-  // der Transaktion.
-  const candidates = await db
+  // Vorab-Schnappschuss nur zum Vor-Hashen von Dateien (keine Datei-IO unter Sperren);
+  // die maßgeblichen Vorgangslisten werden innerhalb der Transaktion unter lockItemStock ermittelt.
+  const preCandidates = await db
     .select({ id: inventoryLoans.id, cardId: inventoryLoans.cardId })
     .from(inventoryLoans)
     .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.itemId, id)));
-  const candidateIds = candidates.map((r) => r.id).sort((a, b) => a - b);
-
-  // Vorgänge, in denen das Stück nur Mitglied (nicht Leit-Stück) ist.
-  const survivingLoanIds = Array.from(
-    new Set(
-      (
-        await db
-          .select({ loanId: inventoryLoanItems.loanId })
-          .from(inventoryLoanItems)
-          .innerJoin(
-            inventoryLoans,
-            trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, inventoryLoanItems.loanId)),
-          )
-          .where(
-            and(
-              eq(inventoryLoanItems.itemId, id),
-              ne(inventoryLoans.itemId, id),
-            ),
-          )
-      ).map((r) => r.loanId),
-    ),
-  );
-
-  // Prüfsummen aller betroffenen Dateien VOR der Transaktion (keine Datei-IO unter
-  // Sperren): eigene Anhänge, Ausweise der Leit-Vorgänge, Tracking-Kartendateien.
+  const preCandidateIds = preCandidates.map((r) => r.id);
   const preInventoryFiles = await db.select({ id: inventoryAttachments.id, path: inventoryAttachments.path }).from(inventoryAttachments)
-    .where(or(eq(inventoryAttachments.itemId, id), candidateIds.length ? inArray(inventoryAttachments.loanId, candidateIds) : sql`false`));
+    .where(or(eq(inventoryAttachments.itemId, id), preCandidateIds.length ? inArray(inventoryAttachments.loanId, preCandidateIds) : sql`false`));
   const hashes = new Map([
     ...await prehashStoredFiles(preInventoryFiles.map((file) => ({ fileTable: "inventory_attachments" as const, fileId: file.id, path: file.path }))),
-    ...await prehashCardFiles(candidates.map((r) => r.cardId).filter((c): c is number => c != null)),
+    ...await prehashCardFiles(preCandidates.map((r) => r.cardId).filter((c): c is number => c != null)),
   ]);
   const actor = userActor(actorUserId);
+  const survivingLoanIds: number[] = [];
 
   await db.transaction(async (tx) => {
-    // Vorgänge mit weiteren Stücken an eines davon übergeben. Die Vorgangs-Sperre
-    // hält Zuordnen und Entfernen von Stücken bis zum Ende an.
-    for (const loanId of candidateIds) {
+    // Gegen parallele createLoan / createLoanRequest / addLoanItem / removeLoanItem auf diesem Stück
+    // serialisieren (konsistente Reihenfolge item → loan aufsteigend).
+    await lockItemStock(tx, id);
+
+    const preLeadLoans = await tx
+      .select({ id: inventoryLoans.id })
+      .from(inventoryLoans)
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.itemId, id)));
+    const preMemberLoans = await tx
+      .select({ loanId: inventoryLoanItems.loanId })
+      .from(inventoryLoanItems)
+      .innerJoin(
+        inventoryLoans,
+        trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, inventoryLoanItems.loanId)),
+      )
+      .where(eq(inventoryLoanItems.itemId, id));
+    const allLoanIds = [...new Set([...preLeadLoans.map((r) => r.id), ...preMemberLoans.map((r) => r.loanId)])].sort((a, b) => a - b);
+    for (const loanId of allLoanIds) {
       await lockLoanItems(tx, loanId);
+    }
+
+    // Erst unter allen Vorgangs-Sperren die endgültigen Leit- und Mitglieds-Vorgänge lesen,
+    // damit ein paralleles removeLoanItem den Vorgang nicht zwischenzeitlich auf dieses Stück umgehängt hat.
+    const candidates = await tx
+      .select({ id: inventoryLoans.id, cardId: inventoryLoans.cardId })
+      .from(inventoryLoans)
+      .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.itemId, id)));
+    const candidateIds = candidates.map((r) => r.id).sort((a, b) => a - b);
+
+    const memberLoans = await tx
+      .select({ loanId: inventoryLoanItems.loanId })
+      .from(inventoryLoanItems)
+      .innerJoin(
+        inventoryLoans,
+        trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, inventoryLoanItems.loanId)),
+      )
+      .where(and(eq(inventoryLoanItems.itemId, id), ne(inventoryLoans.itemId, id)));
+    const survivingSet = new Set(memberLoans.map((r) => r.loanId));
+
+    // Vorgänge mit weiteren Stücken an eines davon übergeben.
+    for (const loanId of candidateIds) {
       const [next] = await tx.select({ itemId: inventoryLoanItems.itemId }).from(inventoryLoanItems)
         .where(and(eq(inventoryLoanItems.loanId, loanId), ne(inventoryLoanItems.itemId, id)))
         .orderBy(asc(inventoryLoanItems.itemId)).limit(1);
       if (!next) continue;
       await tx.update(inventoryLoans).set({ itemId: next.itemId }).where(and(eq(inventoryLoans.id, loanId), eq(inventoryLoans.itemId, id)));
-      survivingLoanIds.push(loanId);
+      survivingSet.add(loanId);
     }
-    const leadLoans = candidates.filter((loan) => !survivingLoanIds.includes(loan.id));
+    survivingLoanIds.push(...survivingSet);
+    const leadLoans = candidates.filter((loan) => !survivingSet.has(loan.id));
     // Karten dieser Vorgänge (sonst verwaist auf dem Leihboard).
     const leadCardIds = leadLoans.map((r) => r.cardId).filter((c): c is number => c != null);
     const leadLoanIds = leadLoans.map((r) => r.id);

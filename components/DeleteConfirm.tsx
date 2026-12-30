@@ -19,6 +19,7 @@ export function DeleteConfirm({
   action,
   word = "LÖSCHEN",
   buttonLabel = "Löschen",
+  buttonAriaLabel,
   title,
   message,
   compact = false,
@@ -38,6 +39,7 @@ export function DeleteConfirm({
   recycleBinMessage?:string;
   word?: string;
   buttonLabel?: string;
+  buttonAriaLabel?: string;
   title: string;
   message?: string;
   /** Einzeilig ohne Label (z.B. in Listen-Zeilen) — gleiche Höhe wie Nachbarn. */
@@ -67,6 +69,7 @@ export function DeleteConfirm({
           <ConfirmInput
             matched={armed}
             className="w-52 sm:w-44"
+            aria-label={`${title}: Zum Löschen „${word}“ eingeben`}
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={`${word} eingeben`}
@@ -85,6 +88,7 @@ export function DeleteConfirm({
         ))}
       <button
         type="button"
+        aria-label={buttonAriaLabel}
         disabled={disabled || pending || (!wordInModal && !armed)}
         onClick={() => {
           setError(null);

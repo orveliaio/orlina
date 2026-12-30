@@ -7,7 +7,7 @@
 import { counted } from "@/lib/plural";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { and, eq, max, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   applicationDrafts, applicationItems, cardBudgetPlans, type ApplicationItem, applicationPdfJobs, applicationReplacements, applicationVersions, attachments, boards, cardActivity, cards, locations,
@@ -21,7 +21,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { stageAttachmentTrash } from "@/lib/attachment-trash";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, PUBLIC_ACTOR } from "@/lib/file-audit";
 import { applyTriggerAssignments } from "@/lib/trigger-assignments";
-import { amendmentStatusIds, applicationRoleIssues, loadRoleStatuses } from "@/lib/application-board-roles";
+import { amendmentStatusIds, applicationRoleIssues, boardRoleIssues, loadRoleStatuses } from "@/lib/application-board-roles";
 import { DraftError, closeDraftTx, removeDraftStudentCard, requireDraft, submittedApplication } from "@/lib/application-portal/drafts";
 import { MAX_VERSIONS, blockingIssues, declarationParagraphs, normalizeDraft, sanitizeDraftForSubmission, totals, withoutHiddenOffers, type DraftData } from "@/lib/application-portal/model";
 import { getApplicationSettings, listPortalLocations, type PortalLocation } from "@/lib/application-portal/settings";
@@ -33,6 +33,7 @@ import { currentVersion, versionItems } from "@/lib/application-portal/versions"
 import { carryOverAllocations } from "@/lib/application-portal/item-plan";
 import { carryOverReceiptItemsTx } from "@/lib/application-portal/receipt-items";
 import { isDeadlock, withdrawCardTx } from "@/lib/application-portal/withdrawal";
+import { cardPlanYear, closedAccountYear } from "@/lib/finance-accounts";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class SubmissionError extends Error {}
@@ -130,18 +131,17 @@ async function insertVersionTx(tx: Tx, cardId: number, version: number, data: Dr
 async function carryOverItemPlanTx(tx: Tx, cardId: number, oldItems: ApplicationItem[], newItems: ApplicationItem[]) {
   const [plan] = await tx.select().from(cardBudgetPlans).where(eq(cardBudgetPlans.cardId, cardId));
   if (!plan || !plan.allocations.some((row) => row.itemId != null)) return;
+  const accountIds = [...new Set(plan.allocations.filter((row) => row.itemId != null && row.accountId != null).map((row) => row.accountId!))];
+  if (accountIds.length) {
+    const planYear = await cardPlanYear(cardId, tx);
+    if (await closedAccountYear(accountIds, planYear, tx)) {
+      throw new SubmissionError(`Das Haushaltsjahr ${planYear} ist für mindestens ein eingeplantes Konto bereits abgeschlossen. Änderungen sind nicht mehr möglich.`);
+    }
+  }
   const next = carryOverAllocations(plan.allocations, oldItems, newItems);
   await tx.update(cardBudgetPlans).set({ allocations: next, revision: plan.revision + 1 }).where(eq(cardBudgetPlans.cardId, cardId));
   const carried = next.filter((row) => row.itemId != null).length, dropped = plan.allocations.filter((row) => row.itemId != null).length - carried;
   await tx.insert(cardActivity).values({ cardId, userId: null, type: "budget_plan", detail: `Haushaltstitel-Einplanung an neue Fassung angepasst: ${counted(carried, "Position", "Positionen")} übernommen${dropped ? `, ${dropped} entfallen (Position nicht mehr enthalten oder geändert)` : ""}.` });
-}
-
-async function lockedRoutingTx(tx: Tx, location: PortalLocation): Promise<{ board: Board; statusId: number }> {
-  const [route] = await tx.select({ boardId: locations.targetBoardId, statusId: locations.targetStatusId }).from(locations).where(and(activeRows.locations, eq(locations.id, location.id))).for("share");
-  const [board] = route?.boardId ? await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, route.boardId))).for("share") : [];
-  const current = (await listPortalLocations()).find((row) => row.id === location.id);
-  if (!route?.statusId || !board || board.closedAt || !current || current.boardId !== board.id) throw new SubmissionError("Der gewählte Standort nimmt gerade keine Anträge an. Bitte wähle einen anderen Standort.");
-  return { board, statusId: route.statusId };
 }
 
 type Prepared = { studentCard: Awaited<ReturnType<typeof saveAntragBuffer>> | null };
@@ -221,18 +221,37 @@ async function submitNew(draft: ApplicationDraft, data: DraftData, location: Por
         const outcome = await db.transaction(async (tx) => {
           const [fresh] = await tx.select({ id: applicationDrafts.id }).from(applicationDrafts).where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, draft.revision))).for("update");
           if (!fresh) throw new SubmissionError("Dieser Entwurf wurde inzwischen geändert oder bereits eingereicht.");
-          let replaced: Card | null = null;
+          // Konsistente Sperrreihenfolge: boards (aufsteigend) → locations → cards (wie Admin-Routing & public-application-submission).
+          let oldBoardId: number | null = null;
           if (draft.mode === "replacement") {
             if (draft.sourceCardId == null) throw new SubmissionError("Der ursprüngliche Antrag ist nicht verfügbar.");
-            const [old] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, draft.sourceCardId))).for("update");
+            const [oldMeta] = await tx.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, draft.sourceCardId)));
+            if (!oldMeta) throw new SubmissionError("Der ursprüngliche Antrag ist nicht mehr verfügbar.");
+            oldBoardId = oldMeta.boardId;
+          }
+          const [peekRoute] = await tx.select({ boardId: locations.targetBoardId }).from(locations).where(and(activeRows.locations, eq(locations.id, location.id)));
+          const lockBoardIds = [...new Set([oldBoardId, peekRoute?.boardId].filter((id): id is number => id != null))].sort((a, b) => a - b);
+          const lockedBoards = new Map((lockBoardIds.length ? await tx.select().from(boards).where(and(activeRows.boards, inArray(boards.id, lockBoardIds))).orderBy(asc(boards.id)).for("share") : []).map((b) => [b.id, b]));
+          const [route] = await tx.select({ boardId: locations.targetBoardId, statusId: locations.targetStatusId, enabled: locations.enabled }).from(locations).where(and(activeRows.locations, eq(locations.id, location.id))).for("share");
+          const targetBoard = route?.boardId != null ? lockedBoards.get(route.boardId) : undefined;
+          const current = (await listPortalLocations(tx)).find((row) => row.id === location.id);
+          if (!route?.enabled || route.boardId !== peekRoute?.boardId || !route.statusId || !targetBoard || targetBoard.closedAt || !current || current.boardId !== targetBoard.id) {
+            throw new SubmissionError("Der gewählte Standort nimmt gerade keine Anträge an. Bitte wähle einen anderen Standort.");
+          }
+          const routing = { board: targetBoard, statusId: route.statusId };
+          let replaced: Card | null = null;
+          if (draft.mode === "replacement") {
+            const [old] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, draft.sourceCardId!))).for("update");
             if (!old) throw new SubmissionError("Der ursprüngliche Antrag ist nicht mehr verfügbar.");
+            if (old.boardId !== oldBoardId) throw new SubmissionError("Dein ursprünglicher Antrag wird gerade bearbeitet. Bitte versuche es erneut.");
             if (old.lockedAt) throw new SubmissionError("Dein ursprünglicher Antrag wurde inzwischen entschieden und kann nicht mehr zurückgezogen werden. Bitte wende dich an das Gremium. Dein Entwurf bleibt erhalten.");
             if (old.withdrawnAt) throw new SubmissionError("Dein ursprünglicher Antrag wurde bereits zurückgezogen. Dein Entwurf bleibt erhalten.");
-            const [oldBoard] = await tx.select({ closedAt: boards.closedAt }).from(boards).where(eq(boards.id, old.boardId));
-            if (oldBoard?.closedAt) throw new SubmissionError("Das Haushaltsjahr deines ursprünglichen Antrags ist abgeschlossen; er kann nicht mehr zurückgezogen werden. Bitte wende dich an das Gremium. Dein Entwurf bleibt erhalten.");
+            const oldBoard = lockedBoards.get(old.boardId);
+            if (!oldBoard?.isApplicationBoard) throw new SubmissionError("Der ursprüngliche Antrag kann nicht über das Portal zurückgezogen werden.");
+            if (oldBoard.closedAt) throw new SubmissionError("Das Haushaltsjahr deines ursprünglichen Antrags ist abgeschlossen; er kann nicht mehr zurückgezogen werden. Bitte wende dich an das Gremium. Dein Entwurf bleibt erhalten.");
+            if ((await boardRoleIssues(oldBoard, tx)).length) throw new SubmissionError("Dein ursprünglicher Antrag kann derzeit nicht zurückgezogen werden. Bitte wende dich an das Gremium. Dein Entwurf bleibt erhalten.");
             replaced = old;
           }
-          const routing = await lockedRoutingTx(tx, location);
           const { versionId, number } = await createCardTx(tx, cardId, statusToken, data, location, routing, prepared, draft, settings, hash, replaced ? `Antrag über das Antragsportal eingereicht (ersetzt Antrag ${replaced.number ?? `#${replaced.id}`})` : "Antrag über das Antragsportal eingereicht");
           if (replaced) {
             await withdrawCardTx(tx, replaced, { reason: `Ersetzt durch Antrag ${number ?? `#${cardId}`}`, source: "replacement" });
@@ -295,8 +314,10 @@ async function submitAmendment(draft: ApplicationDraft, data: DraftData, locatio
       const inResubmit = board.resubmitStatusId === card.statusId;
       await tx.update(cards).set({ locationId: location.id, title: data.event.title.trim(), applicant: data.applicant.name.trim(), submitterEmail: data.applicant.email.trim(), requestedAmount: totals(data).total, eventDate: data.event.date || null, amendedAt: now, amendmentSeenAt: null, updatedAt: now, ...(inResubmit ? { resubmittedAt: now } : {}) }).where(eq(cards.id, cardId));
       if (prepared.studentCard) {
-        const before = existingCard ? { fileId: existingCard.id, filename: existingCard.filename, size: existingCard.size, mime: existingCard.mime, sha256: existingSha } : null;
-        const trashEntryId = existingCard ? await stageAttachmentTrash(tx, cardId, existingCard.id, null, { audit: false }) : null;
+        // Aktuellen Studierendenausweis erst unter Kartensperre ermitteln (kann seit Vorprüfung intern ergänzt/ersetzt worden sein).
+        const [liveCard] = await tx.select().from(attachments).where(and(activeRows.attachments, eq(attachments.cardId, cardId), eq(attachments.kind, "student_card"))).for("update");
+        const before = liveCard ? { fileId: liveCard.id, filename: liveCard.filename, size: liveCard.size, mime: liveCard.mime, sha256: liveCard.id === existingCard?.id ? existingSha : await knownFileSha(tx, "attachments", liveCard.id, liveCard.path) } : null;
+        const trashEntryId = liveCard ? await stageAttachmentTrash(tx, cardId, liveCard.id, null, { audit: false }) : null;
         const [file] = await tx.insert(attachments).values({ cardId, kind: "student_card", filename: slotFileName("student_card", prepared.studentCard.filename, card.number), path: prepared.studentCard.relPath, mime: prepared.studentCard.mime, size: prepared.studentCard.size }).returning();
         await logFileEvent(tx, { ...cardFileFields(file), action: before ? "replace" : "upload", actor: PUBLIC_ACTOR, boardId: card.boardId, sha256: prepared.studentCard.sha256,
           details: { source: "portal", originalFilename: prepared.studentCard.filename, ...(before ? { before: { ...before, trashEntryId } } : {}) } });

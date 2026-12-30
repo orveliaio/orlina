@@ -3,9 +3,7 @@
 
 "use client";
 
-import { useActionState } from "react";
-import { callAction } from "@/components/callAction";
-import { useRetainedForm } from "@/components/useRetainedForm";
+import { useRetainedFormAction } from "@/components/useRetainedForm";
 import { useServerSelection } from "@/components/useServerValue";
 
 type State = { error?: string; success?: string };
@@ -25,9 +23,8 @@ export function ArchiveTriggerForm({
   initial: number[];
   revision: string;
 }) {
-  const [state, formAction, pending] = useActionState((previous: State, form: FormData): Promise<State> => callAction(() => action(previous, form)), {});
+  const [state, formAction, pending, formRef] = useRetainedFormAction(action, {});
   const [selected, setSelected] = useServerSelection(initial);
-  const formRef = useRetainedForm();
 
   return (
     <div>
@@ -43,11 +40,11 @@ export function ArchiveTriggerForm({
         <button type="submit" disabled={pending} className="btn-secondary">
           Setzen
         </button>
+        {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
+        {state.success && (
+          <p role="status" className="text-sm text-green-600">{state.success}</p>
+        )}
       </form>
-      {state.error && <p role="alert" className="mt-2 text-sm text-red-600">{state.error}</p>}
-      {state.success && (
-        <p className="mt-2 text-sm text-green-600">{state.success}</p>
-      )}
     </div>
   );
 }

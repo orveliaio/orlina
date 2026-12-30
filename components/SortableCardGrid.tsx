@@ -55,7 +55,7 @@ function SortableTile({ item, position, total }: { item: SortableCardItem; posit
         {...listeners}
         aria-label={`Reihenfolge ändern: ${item.label} (Position ${position} von ${total})`}
         title="Ziehen zum Sortieren"
-        className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 cursor-grab touch-none items-center justify-center rounded-lg text-disabled opacity-100 transition-[opacity,transform,background-color,color] duration-fast hover:bg-neutral-100 hover:text-secondary focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing group-hover:-translate-y-0.5 sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
+        className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 cursor-grab touch-none items-center justify-center rounded-lg text-disabled opacity-100 transition-[opacity,background-color,color] duration-fast hover:bg-neutral-100 hover:text-secondary focus-visible:shadow-focus focus-visible:outline-none active:cursor-grabbing sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
       >
         <Icon icon={GripVertical} />
       </button>
@@ -82,14 +82,21 @@ export function SortableCardGrid({
   label: string;
 }) {
   const [items, setItems] = useState<SortableCardItem[]>(initial);
+  const [draggingState, setDraggingState] = useState(false);
+  const [savingCount, setSavingCount] = useState(0);
+  const [dragTick, setDragTick] = useState(0);
   const dragging = useRef(false);
+  const requestSeq = useRef(0);
+  const lastServer = useRef(initial);
   const [error, setError] = useState("");
   const sensors = useSortSensors();
 
-  // Server-Daten übernehmen (neue/entfernte Einträge) — nicht während eines Drags.
+  // Server-Daten übernehmen (neue/entfernte Einträge) — nicht während eines Drags oder laufenden Speicherns.
   useEffect(() => {
-    if (!dragging.current) setItems(initial);
-  }, [initial]);
+    if (dragging.current || savingCount > 0 || initial === lastServer.current) return;
+    lastServer.current = initial;
+    setItems(initial);
+  }, [initial, savingCount, dragTick]);
 
   const nameOf = (id: UniqueIdentifier) => items.find((i) => i.id === Number(id))?.label ?? "Eintrag";
   const positionOf = (id: UniqueIdentifier) => items.findIndex((i) => i.id === Number(id)) + 1;
@@ -102,32 +109,34 @@ export function SortableCardGrid({
 
   function finish() {
     dragging.current = false;
-  }
-
-  /** Ohne neue Reihenfolge: während des Ziehens eingetroffene Server-Daten nachholen. */
-  function settle() {
-    finish();
-    setItems(initial);
+    setDraggingState(false);
+    setDragTick((n) => n + 1);
   }
 
   function onDragStart() {
     dragging.current = true;
+    setDraggingState(true);
   }
 
   function onDragEnd(e: DragEndEvent) {
     finish();
     const { active, over } = e;
-    if (!over || active.id === over.id) return settle();
+    if (!over || active.id === over.id) return;
     const oldIndex = items.findIndex((i) => i.id === Number(active.id));
     const newIndex = items.findIndex((i) => i.id === Number(over.id));
     if (oldIndex < 0 || newIndex < 0) return;
+    const previous = items;
     const next = arrayMove(items, oldIndex, newIndex);
     setItems(next);
     setError("");
+    const seq = ++requestSeq.current;
+    setSavingCount((n) => n + 1);
     void callAction(() => action(next.map((i) => i.id))).then((result) => {
-      if (!result?.error) return;
-      setItems(items);
+      if (!result?.error || seq !== requestSeq.current) return;
+      setItems(previous);
       setError(result.error);
+    }).finally(() => {
+      setSavingCount((n) => Math.max(0, n - 1));
     });
   }
 
@@ -138,12 +147,12 @@ export function SortableCardGrid({
       collisionDetection={closestCenter}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      onDragCancel={settle}
+      onDragCancel={finish}
       accessibility={{ announcements, screenReaderInstructions: SORT_INSTRUCTIONS }}
     >
       {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
       <SortableContext items={items.map((i) => i.id)} strategy={rectSortingStrategy}>
-        <div className={className} role="list" aria-label={label}>
+        <div data-live-refresh-block={draggingState || savingCount > 0} className={className} role="list" aria-label={label}>
           {items.map((item, index) => (
             <SortableTile key={item.id} item={item} position={index + 1} total={items.length} />
           ))}

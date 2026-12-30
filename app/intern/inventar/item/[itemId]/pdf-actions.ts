@@ -17,6 +17,8 @@ import {
 import { getInventoryItemById } from "@/lib/inventory-items";
 import { getInventoryAttachmentById } from "@/lib/inventory-attachments";
 import { absPath, deleteStoredFile, saveNamedBuffer } from "@/lib/attachments";
+import { MAX_UPLOAD_BYTES } from "@/lib/constants";
+import { parseDbId } from "@/lib/ids";
 import { allowRequest } from "@/lib/rate-limit";
 import { applyEditsAndSign } from "@/lib/pdf-apply";
 import { inventoryFileFields, logFileEvent, prehashStoredFile, userActor } from "@/lib/file-audit";
@@ -42,7 +44,7 @@ export async function saveInventoryPdfEditsAction(
   input: SavePdfInput,
 ): Promise<SavePdfResult> {
   const user = await requireUser();
-  if (!input || !Number.isInteger(input.attachmentId)) {
+  if (!input || parseDbId(input.attachmentId) == null) {
     return { ok: false, error: "Ungültige Eingabe." };
   }
   if (!(await allowRequest(`pdf-save:${user.id}`, 30, 60_000))) {
@@ -51,15 +53,13 @@ export async function saveInventoryPdfEditsAction(
   const mode = input.mode === "replace" ? "replace" : "new";
 
   const att = await getInventoryAttachmentById(input.attachmentId);
-  if (!att) return { ok: false, error: "Anhang nicht gefunden." };
+  const item = att ? await getInventoryItemById(att.itemId) : null;
+  const board = item ? await getInventoryBoardById(item.boardId) : null;
+  if (!att || !item || !board || !(await canEditInventoryBoard(user, board))) {
+    return { ok: false, error: "Kein Zugriff." };
+  }
   if (att.mime !== "application/pdf") {
     return { ok: false, error: "Nur PDF-Dateien können bearbeitet werden." };
-  }
-  const item = await getInventoryItemById(att.itemId);
-  if (!item) return { ok: false, error: "Gegenstand nicht gefunden." };
-  const board = await getInventoryBoardById(item.boardId);
-  if (!board || !(await canEditInventoryBoard(user, board))) {
-    return { ok: false, error: "Kein Zugriff." };
   }
 
   let pdf: Buffer;
@@ -72,6 +72,9 @@ export async function saveInventoryPdfEditsAction(
   const result = await applyEditsAndSign(user, input, pdf);
   if (!result.ok) return result;
   const { pdf: outPdf, signed, warning } = result;
+  if (outPdf.length > MAX_UPLOAD_BYTES) {
+    return { ok: false, error: "Die bearbeitete PDF-Datei ist größer als 25 MB und wurde nicht gespeichert." };
+  }
   const noun = signed ? "signiert" : "bearbeitet";
   const subdir = join("inventory", String(item.id));
 
@@ -104,7 +107,8 @@ export async function saveInventoryPdfEditsAction(
     } catch (error) {
       await deleteStoredFile(saved.relPath);
       if ((error as Error)?.message === "attachment-changed") return { ok: false, error: "Die PDF-Datei wurde inzwischen geändert oder gelöscht. Bitte neu öffnen." };
-      throw error;
+      console.error("[inventory-pdf-edit] replace failed:", error instanceof Error ? error.name : "unknown");
+      return { ok: false, error: "Die PDF-Datei konnte nicht gespeichert werden." };
     }
     await deleteStoredFile(oldPath);
     revalidatePath(`/intern/inventar/item/${item.id}`);
@@ -121,11 +125,17 @@ export async function saveInventoryPdfEditsAction(
   let ins: { id: number };
   try {
     ins = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ id: inventoryAttachments.id, loanId: inventoryAttachments.loanId })
+        .from(inventoryAttachments)
+        .where(and(eq(inventoryAttachments.id, att.id), eq(inventoryAttachments.path, att.path)))
+        .for("update");
+      if (!current) throw new Error("attachment-changed");
       const [row] = await tx
         .insert(inventoryAttachments)
         .values({
           itemId: item.id,
-          loanId: att.loanId,
+          loanId: current.loanId,
           kind: att.kind,
           filename: newName,
           path: saved.relPath,
@@ -140,7 +150,9 @@ export async function saveInventoryPdfEditsAction(
     });
   } catch (error) {
     await deleteStoredFile(saved.relPath);
-    throw error;
+    if ((error as Error)?.message === "attachment-changed") return { ok: false, error: "Die PDF-Datei wurde inzwischen geändert oder gelöscht. Bitte neu öffnen." };
+    console.error("[inventory-pdf-edit] create copy failed:", error instanceof Error ? error.name : "unknown");
+    return { ok: false, error: "Die PDF-Kopie konnte nicht gespeichert werden." };
   }
   revalidatePath(`/intern/inventar/item/${item.id}`);
   return { ok: true, attachmentId: ins.id, signed, warning };

@@ -26,7 +26,7 @@ import {
   cardAssignees,
   cards,
 } from "@/lib/db/schema";
-import { getAccessibleBoards } from "@/lib/authz";
+import { canAccessBoard, getAccessibleBoards, getBoardById } from "@/lib/authz";
 import { getAssigneeIdsForCards } from "@/lib/assignees";
 import { sanitizeSingleLine } from "@/lib/text";
 import {
@@ -111,8 +111,11 @@ export async function queryApiCards(
     tokenAllowsBoard(ctx, b.id),
   );
   const boardId = options.boardId ?? p.boardId;
-  if (boardId && !accessible.some((b) => b.id === boardId))
-    return apiError(404, "Board nicht gefunden.");
+  if (boardId && !accessible.some((b) => b.id === boardId)) {
+    // Archivierte Haushaltsjahre fehlen in getAccessibleBoards, sind über GET /boards/{id} aber lesbar.
+    const direct = tokenAllowsBoard(ctx, boardId) ? await getBoardById(boardId) : undefined;
+    if (!direct || !(await canAccessBoard(ctx.user, direct))) return apiError(404, "Board nicht gefunden.");
+  }
   const ids = boardId ? [boardId] : accessible.map((b) => b.id);
   const paged = options.paginated || p.limit != null || p.offset != null;
   const limit = p.limit ?? 50,
@@ -138,6 +141,7 @@ export async function queryApiCards(
     );
   if (options.mine)
     conditions.push(
+      fieldVisible("assignee"),
       sql`exists (select 1 from ${cardAssignees} where ${cardAssignees.cardId} = ${cards.id} and ${cardAssignees.userId} = ${ctx.user.id})`,
     );
   if (p.assigneeUserId)
@@ -163,7 +167,7 @@ export async function queryApiCards(
   if (p.overdue)
     conditions.push(
       fieldVisible("deadline"),
-      sql`coalesce((${cards.deadline} < to_char(now() at time zone 'Europe/Berlin', 'YYYY-MM-DD') and (${boards.isApplicationBoard} or ${boards.inventoryBoardId} is not null or ${boards.doneStatusId} is null or ${cards.statusId} <> ${boards.doneStatusId}) and ${cards.archivedAt} is null), false) = ${p.overdue === "true"}`,
+      sql`coalesce((${cards.deadline} < to_char(now() at time zone 'Europe/Berlin', 'YYYY-MM-DD') and (case when ${boards.isApplicationBoard} then (${boards.completedStatusId} is null or ${cards.statusId} <> ${boards.completedStatusId}) and (${boards.expiredStatusId} is null or ${cards.statusId} <> ${boards.expiredStatusId}) and (${boards.rejectedStatusId} is null or ${cards.statusId} <> ${boards.rejectedStatusId}) and (${boards.withdrawnStatusId} is null or ${cards.statusId} <> ${boards.withdrawnStatusId}) else (${boards.inventoryBoardId} is not null or ${boards.doneStatusId} is null or ${cards.statusId} <> ${boards.doneStatusId}) end) and ${cards.archivedAt} is null), false) = ${p.overdue === "true"}`,
     );
   if (p.q) {
     const pattern = `%${p.q.replace(/[\\%_]/g, "\\$&")}%`;

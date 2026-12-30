@@ -8,7 +8,7 @@ import { DateTimeField } from "@/components/DateTimeField";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
 import { Icon } from "@/components/ui/Icon";
 import { Pencil, TriangleAlert } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ListedAttachment } from "@/lib/inventory-attachment-kinds";
@@ -61,6 +61,7 @@ function fmtDateTime(d: Date | string | null): string {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    timeZone: "Europe/Berlin",
   });
 }
 function period(start: string | null, end: string | null): string {
@@ -164,6 +165,10 @@ export function ItemDetail({
   const router = useRouter();
   const [options, setOptions] = useState<GroupedOpts>(initialOptions);
   const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    setOptions(initialOptions);
+  }, [initialOptions]);
 
   const show = (k: string) => visibleFields.includes(k);
   const PENDING = ["requested", "contract_provided", "contract_signed"];

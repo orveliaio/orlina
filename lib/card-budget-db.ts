@@ -2,7 +2,8 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { accounts, cards, cardBudgetPositions, type Card } from "@/lib/db/schema";
+import { accounts, cardBudgetPlans, cards, cardBudgetPositions, type Card } from "@/lib/db/schema";
+import { cardPlanYear, closedAccountYear } from "@/lib/finance-accounts";
 import { internalCardColumns } from "@/lib/db/internal-columns";
 import { AMOUNT_KEYS, BUDGET_FIELDS, budgetPositionsInputSchema, budgetTotals, budgetTitles, canReturnToSingle, type BudgetPosition } from "@/lib/card-budget";
 
@@ -41,6 +42,14 @@ export async function guardBudgetCardUpdate(tx: Tx, cardId: number, update: Part
   if (fresh.lockedAt && Object.keys(update).some(key=>!["statusId","position","updatedAt","doneSince"].includes(key))) throw new BudgetValidationError("Diese Karte ist dauerhaft gesperrt. Nur Spaltenwechsel bleiben möglich.");
   if (Object.keys(BUDGET_FIELDS).some((key) => key in update)) {
     if (fresh.budgetMode === "positions") throw new BudgetValidationError("Beträge, Haushaltstitel und Konten werden über die Haushaltspositionen bearbeitet; Gesamtsummen sind automatisch berechnet.");
+    const [plan] = await tx.select({ cardId: cardBudgetPlans.cardId }).from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, cardId)));
+    if (!plan) {
+      const touched = [...new Set([fresh.accountId, update.accountId ?? fresh.accountId].filter((id): id is number => id != null))];
+      const year = await cardPlanYear(cardId, tx);
+      if (touched.length && await closedAccountYear(touched, year, tx)) {
+        throw new BudgetValidationError(`Das Haushaltsjahr ${year} ist für dieses Konto bereits abgeschlossen.`);
+      }
+    }
     update.budgetRevision = fresh.budgetRevision + 1;
   }
   return fresh;
@@ -80,6 +89,14 @@ export async function writeBudgetPositions(tx: Tx, card: Card, input: unknown, r
   const ids = [...new Set(rows.map((r) => r.accountId))];
   const valid = await tx.select({ id: accounts.id }).from(accounts).where(trashAnd(activeRows.accounts, inArray(accounts.id, ids))).for("key share");
   if (valid.length !== ids.length) throw new BudgetValidationError("Ein ausgewähltes Konto existiert nicht mehr. Bitte für jede Position ein gültiges Konto wählen.");
+  const [plan] = await tx.select({ cardId: cardBudgetPlans.cardId }).from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, card.id)));
+  if (!plan) {
+    const touched = [...new Set([...ids, ...old.map((r) => r.accountId), ...(card.accountId != null ? [card.accountId] : [])])];
+    const year = await cardPlanYear(card.id, tx);
+    if (touched.length && await closedAccountYear(touched, year, tx)) {
+      throw new BudgetValidationError(`Das Haushaltsjahr ${year} ist für mindestens ein betroffenes Konto bereits abgeschlossen.`);
+    }
+  }
   let totals;
   try { totals = budgetTotals(rows); } catch (e) { throw new BudgetValidationError((e as Error).message); }
   const single = canReturnToSingle(rows);

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { accounts, financeBoards } from "@/lib/db/schema";
 import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-errors";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 import { requireAdmin } from "@/lib/auth";
 import { validIban } from "@/lib/cashbook/validation";
@@ -60,6 +61,7 @@ export async function createAccountAction(
       .values({ name: parsed.data.name, iban: iban.iban, financeBoardId: source.id, position: (row?.m ?? -1) + 1 });
   } catch (error) {
     if (isUniqueViolation(error)) return { error: "Dieses Konto gibt es bereits." };
+    if (isForeignKeyViolation(error)) return { error: "Das Finanzboard wurde zwischenzeitlich gelöscht. Bitte erneut auswählen." };
     throw error;
   }
   revalidatePath("/admin/accounts");
@@ -73,12 +75,13 @@ export async function updateAccountIbanAction(
   formData: FormData,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(accountId) == null) return { error: "Konto nicht gefunden." };
   const iban = parseIban(formData.get("iban"));
   if ("error" in iban) return iban;
   const rows = await db
     .update(accounts)
     .set({ iban: iban.iban })
-    .where(eq(accounts.id, accountId))
+    .where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))
     .returning({ id: accounts.id });
   if (!rows.length) return { error: "Konto nicht gefunden." };
   revalidatePath("/admin/accounts");
@@ -92,6 +95,7 @@ export async function renameAccountAction(
   formData: FormData,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(accountId) == null) return { error: "Konto nicht gefunden." };
   const parsed = nameSchema.safeParse({ name: formData.get("name") });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
@@ -105,10 +109,12 @@ export async function renameAccountAction(
     return { error: "Diese Bezeichnung ist bereits vergeben." };
   }
   try {
-    await db
+    const rows = await db
       .update(accounts)
       .set({ name: parsed.data.name })
-      .where(eq(accounts.id, accountId));
+      .where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))
+      .returning({ id: accounts.id });
+    if (!rows.length) return { error: "Konto nicht gefunden." };
   } catch (error) {
     if (isUniqueViolation(error)) return { error: "Diese Bezeichnung ist bereits vergeben." };
     throw error;
@@ -132,10 +138,11 @@ async function parseFinanceBoard(value: FormDataEntryValue | null): Promise<{id:
 }
 export async function assignAccountFinanceBoardAction(accountId:number,_prev:State,formData:FormData):Promise<State> {
   await requireAdmin();
+  if (parseDbId(accountId) == null) return { error: "Konto nicht gefunden." };
   const source=await parseFinanceBoard(formData.get("financeBoardId"));
   if("error" in source)return source;
   try {
-    const rows=await db.update(accounts).set({financeBoardId:source.id}).where(eq(accounts.id,accountId)).returning({id:accounts.id});
+    const rows=await db.update(accounts).set({financeBoardId:source.id}).where(trashAnd(activeRows.accounts, eq(accounts.id,accountId))).returning({id:accounts.id});
     if(!rows.length)return {error:"Konto nicht gefunden."};
   } catch(error) { if(isForeignKeyViolation(error))return {error:"Das Finanzboard wurde zwischenzeitlich gelöscht. Bitte erneut auswählen."}; throw error; }
   revalidatePath("/admin/accounts"); revalidatePath("/intern", "layout");

@@ -44,7 +44,7 @@ export async function requireCashbook(user: User, id: number, level: "read" | "w
     // Ohne jedes Recht dieselbe Meldung wie bei einem Buch, das es nicht gibt.
     if (!permission)
         throw new Error("Kassenbuch nicht verfügbar.");
-    if (level !== "read" && book.closedAt || level === "manage" && permission !== "manage" && user.role !== "admin" || level === "write" && !["manage", "write"].includes(permission))
+    if (level !== "read" && book.closedAt || level === "manage" && permission !== "manage" || level === "write" && !["manage", "write"].includes(permission))
         throw new Error("Sie haben nicht die nötigen Rechte für dieses Kassenbuch.");
     return { book, permission };
 }
@@ -65,5 +65,6 @@ export async function cashbookWriters(book: Cashbook) {
     return db.select().from(users).where(and(eq(users.isActive, true), eq(users.isSystem, false), inArray(users.id, [...ids, ...admins])));
 }
 export async function requireCashbookEntry(user: User, id: number) { const [entry] = Number.isSafeInteger(id) && id > 0 && id <= 2147483647 ? await db.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))) : []; if (!entry)
-    throw new Error("Vorgang nicht verfügbar."); const access = await requireCashbook(user, entry.cashbookId); if (access.permission === "office" && entry.state !== "posted")
+    throw new Error("Vorgang nicht verfügbar."); const access = await requireCashbook(user, entry.cashbookId); if (access.permission === "office" && entry.kind === "income")
+    throw new Error("Einnahmen sind für die Bürokraft nicht zugänglich."); if (access.permission === "office" && entry.state !== "posted")
     throw new Error("Sie haben nicht die nötigen Rechte für diesen Vorgang."); return { ...access, entry }; }

@@ -36,6 +36,23 @@ function preview(c: FormCfg): string {
   return [c.prefix, c.year, num].filter((p) => p !== "").join(c.separator);
 }
 
+function cleanLine(value: string, max: number): string {
+  return value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function normalizeCfg(c: FormCfg): FormCfg {
+  const padNum = Number.parseInt(c.padding.trim(), 10);
+  const nextNum = Number.parseInt(c.next.trim(), 10);
+  return {
+    enabled: c.enabled,
+    prefix: cleanLine(c.prefix, 20),
+    year: cleanLine(c.year, 10),
+    separator: cleanLine(c.separator, 3) || "_",
+    padding: String(Number.isFinite(padNum) ? Math.min(10, Math.max(0, padNum)) : 0),
+    next: String(Number.isFinite(nextNum) ? Math.min(1_000_000_000, Math.max(1, nextNum)) : 1),
+  };
+}
+
 export function InventoryNumberingForm({
   boardId,
   config,
@@ -50,28 +67,34 @@ export function InventoryNumberingForm({
     next: number;
   };
 }) {
-  const now: FormCfg = { enabled: config.enabled, prefix: config.prefix, year: config.year, separator: config.separator, padding: String(config.padding), next: String(config.next) };
+  const now: FormCfg = normalizeCfg({ enabled: config.enabled, prefix: config.prefix, year: config.year, separator: config.separator, padding: String(config.padding), next: String(config.next) });
   const incoming = JSON.stringify(now);
   const [c, setC] = useState<FormCfg>(now);
   const [saved, setSaved] = useState(incoming);
   const [seen, setSeen] = useState(incoming);
-  const dirty = JSON.stringify(c) !== saved;
+  const normalizedCurrent = normalizeCfg(c);
+  const dirty = JSON.stringify(normalizedCurrent) !== saved;
   // Wie bei den Antragsnummern: Der Zähler läuft mit jedem neuen Gegenstand weiter; was hier
-  // nicht selbst geändert wurde, folgt dem neuen Stand. Sonst setzte das Speichern ihn zurück.
+  // nicht selbst geändert wurde (oder nach Normalisierung dem neuen Stand entspricht), folgt dem Server.
   if (incoming !== seen) {
     const before = JSON.parse(saved) as FormCfg;
     setSeen(incoming);
     setSaved(incoming);
-    setC((current) => Object.fromEntries(Object.entries(now).map(([key, value]) => {
-      const own = current[key as keyof FormCfg];
-      return [key, own === before[key as keyof FormCfg] ? value : own];
-    })) as FormCfg);
+    setC((current) => {
+      const norm = normalizeCfg(current);
+      return Object.fromEntries(Object.entries(now).map(([key, value]) => {
+        const k = key as keyof FormCfg;
+        return [key, norm[k] === before[k] || norm[k] === value ? value : current[k]];
+      })) as FormCfg;
+    });
   }
   const set = (patch: Partial<FormCfg>) => setC((p) => ({ ...p, ...patch }));
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<LoanBoardState>({});
 
   function save() {
+    const submitted = normalizeCfg(c);
+    const submittedKey = JSON.stringify(submitted);
     const fd = new FormData();
     fd.set("boardId", String(boardId));
     if (c.enabled) fd.set("enabled", "on");
@@ -80,13 +103,16 @@ export function InventoryNumberingForm({
     fd.set("separator", c.separator);
     fd.set("padding", c.padding);
     // Nur ein selbst geänderter Zähler wird geschrieben; sonst läuft der aktuelle Stand auf dem Server weiter.
-    if (c.next !== (JSON.parse(saved) as FormCfg).next) fd.set("next", c.next);
+    if (submitted.next !== (JSON.parse(saved) as FormCfg).next) fd.set("next", c.next);
     startTransition(async () => {
       setMsg({});
       const res = await callAction(() => updateInventoryNumberingAction({} as LoanBoardState, fd));
       setMsg(res);
-      // Ist der neue Stand schon eingetroffen, gilt er.
-      if (!res.error) setSaved((current) => (current === saved ? JSON.stringify(c) : current));
+      // Ist der neue Stand schon eingetroffen, gilt er; ansonsten normalisierten Stand übernehmen, damit dirty sauber löscht.
+      if (!res.error) {
+        setSaved((current) => (current === saved ? submittedKey : current));
+        setC((live) => (JSON.stringify(normalizeCfg(live)) === submittedKey ? submitted : live));
+      }
     });
   }
 
@@ -160,7 +186,7 @@ export function InventoryNumberingForm({
 
       <div className="rounded-lg border border-subtle bg-sunken/50 px-3.5 py-3 text-sm">
         Nächste Inventarnummer:{" "}
-        <span className="font-semibold tabular-nums text-brand-700">{preview(c) || "—"}</span>
+        <span className="font-semibold tabular-nums text-brand-700">{preview(normalizedCurrent) || "—"}</span>
       </div>
 
       <div className="flex items-center gap-3">
@@ -174,7 +200,7 @@ export function InventoryNumberingForm({
         </button>
         {msg.error && <span role="alert" className="text-sm text-red-600">{msg.error}</span>}
         {msg.success && (
-          <span className="text-sm text-green-600">{msg.success}</span>
+          <span role="status" className="text-sm text-green-600">{msg.success}</span>
         )}
       </div>
       <p className="text-xs text-slate-500">

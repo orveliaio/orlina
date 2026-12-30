@@ -107,7 +107,7 @@ export default async function KontoPage() {
           <a
             href={ssoAccountUrl}
             target="_blank"
-            rel="noopener"
+            rel="noopener noreferrer"
             className="btn-secondary max-sm:w-full"
           >
             Gremien-Konto öffnen

@@ -14,5 +14,5 @@ export async function invalidTitleEntryIds(book: Cashbook, posted: { id: number;
   // Einnahmen werden gegen die Einnahmetitel des Haushaltsplans geprüft.
   const incomeTitles = new Set((await getCashbookBudgetTitles(book, "income")).map((option) => option.value));
   if (!titles.size && !incomeTitles.size) return [];
-  return effectiveCashbookEntries(posted).filter((entry) => entry.kind === "income" ? !incomeTitles.has(entry.data.budgetTitle) : titles.size > 0 && !titles.has(entry.data.budgetTitle)).map((entry) => entry.id);
+  return effectiveCashbookEntries(posted).filter((entry) => entry.kind === "income" ? incomeTitles.size > 0 && !incomeTitles.has(entry.data.budgetTitle) : titles.size > 0 && !titles.has(entry.data.budgetTitle)).map((entry) => entry.id);
 }

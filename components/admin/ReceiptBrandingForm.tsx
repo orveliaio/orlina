@@ -2,17 +2,15 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 import Image from "next/image";
-import {useActionState,useEffect,useState} from "react";
-import {callAction} from "@/components/callAction";
-import {useRetainedForm} from "@/components/useRetainedForm";
+import {useEffect,useState} from "react";
+import {useRetainedFormAction} from "@/components/useRetainedForm";
 import {FileInput} from "@/components/FileInput";
 import {SubmitButton} from "@/components/SubmitButton";
 import {saveReceiptBrandingAction,saveScopedReceiptBrandingAction} from "@/app/admin/empfangsbestaetigung/actions";
 import type {ReceiptScope,BrandingState} from "@/lib/receipt-branding";
 export function ReceiptBrandingForm({organization,hasLogo,version,scope,enabled=false,resourceName}:{organization:string;hasLogo:boolean;version:string;scope?:ReceiptScope;enabled?:boolean;resourceName?:string}){
   const [custom,setCustom]=useState(enabled);useEffect(()=>setCustom(enabled),[enabled]);
-  const [state,action]=useActionState(async(previous:BrandingState,form:FormData):Promise<BrandingState>=>callAction(()=>scope?saveScopedReceiptBrandingAction(scope,previous,form):saveReceiptBrandingAction(previous,form)),{} as BrandingState);
-  const formRef=useRetainedForm();
+  const [state,action,,formRef]=useRetainedFormAction(async(previous:BrandingState,form:FormData):Promise<BrandingState>=>scope?saveScopedReceiptBrandingAction(scope,previous,form):saveReceiptBrandingAction(previous,form),{} as BrandingState);
   const preview=scope?`/api/receipt-logo?kind=${scope.kind}&id=${scope.id}&v=${version}`:`/api/receipt-logo?v=${version}`;
   return <form ref={formRef} action={action} className="space-y-5">
     {scope&&<><label className="flex items-start gap-2 text-sm font-medium"><input type="hidden" name="customBranding" value={custom?"on":""}/><input key={String(enabled)} type="checkbox" checked={custom} onChange={e=>setCustom(e.target.checked)} className="mt-1"/>Eigene Gestaltung verwenden</label><p className="text-sm text-slate-500">Ohne eigene Gestaltung gilt der instanzweite Standard. Die eigene Gestaltung verwendet ausschließlich den hier hinterlegten Gremiennamen und das eigene Logo.</p></>}

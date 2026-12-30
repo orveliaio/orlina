@@ -8,7 +8,8 @@ import {asc,eq} from "drizzle-orm";
 import {and as trashAnd} from "drizzle-orm";
 import {requireAdmin} from "@/lib/auth";
 import {createBoardFromTemplate,type TemplateRoleAssignment} from "@/lib/boards";
-import {sanitizeSingleLine} from "@/lib/text";
+import { parseDbId } from "@/lib/ids";
+import {sanitizeMultiLine,sanitizeSingleLine} from "@/lib/text";
 import {db} from "@/lib/db";
 import {boardTemplateStatuses} from "@/lib/db/schema";
 import {activeRows} from "@/lib/trash-visibility";
@@ -24,10 +25,13 @@ function parseRoles(form:FormData,count:number):TemplateRoleAssignment{
 }
 
 export async function createApplicationBoardAction(_previous:{error?:string},form:FormData):Promise<{error?:string}>{
- const user=await requireAdmin(),name=sanitizeSingleLine(form.get("name")),description=String(form.get("description")??"");
+ const user=await requireAdmin(),name=sanitizeSingleLine(form.get("name")),description=sanitizeMultiLine(form.get("description"));
  if(!name||name.length>120||description.length>500)return {error:"Bitte einen Namen mit höchstens 120 Zeichen und eine Beschreibung mit höchstens 500 Zeichen eingeben."};
- const template=String(form.get("templateId")??""),templateId=template?Number(template):null;
- if(templateId==null||!Number.isSafeInteger(templateId)||templateId<1)return {error:"Bitte eine Spaltenvorlage wählen. Antragsboards brauchen Spalten mit Pflichtrollen."};
+ const templateId=parseDbId(form.get("templateId"));
+ if(templateId==null)return {error:"Bitte eine Spaltenvorlage wählen. Antragsboards brauchen Spalten mit Pflichtrollen."};
+ const fiscalRaw=String(form.get("fiscalYearId")??"").trim();
+ const fiscalYearId=fiscalRaw?parseDbId(fiscalRaw):null;
+ if(fiscalRaw&&fiscalYearId==null)return {error:"Bitte ein gültiges Haushaltsjahr wählen."};
  const columns=await db.select({name:boardTemplateStatuses.name}).from(boardTemplateStatuses).where(trashAnd(activeRows.boardTemplateStatuses,eq(boardTemplateStatuses.templateId,templateId))).orderBy(asc(boardTemplateStatuses.position),asc(boardTemplateStatuses.id));
  if(!columns.length)return {error:"Die gewählte Vorlage hat keine Spalten."};
  // Die Rollen kommen als Positionen: Wurde die Vorlage inzwischen geändert, träfen sie andere Spalten.
@@ -40,7 +44,7 @@ export async function createApplicationBoardAction(_previous:{error?:string},for
   columns.map((column,index)=>({id:index+1,name:column.name,isLockColumn:roles.lock.includes(index),isReceiptTrigger:roles.receipt.includes(index),allowsAmendment:roles.amendment.includes(index)})),{settings:true});
  if(issues.length)return {error:`Bitte alle Pflichtspalten zuordnen: ${issues.join(" ")}`};
  let boardId:number;
- try{boardId=await createBoardFromTemplate(user.id,name,description||null,templateId,{attachmentFields,fiscalYearId:Number(form.get("fiscalYearId"))||null,roles});}
+ try{boardId=await createBoardFromTemplate(user.id,name,description||null,templateId,{attachmentFields,fiscalYearId,roles});}
  catch(error){return {error:reportErrorMessage(error, "Antragsboard konnte nicht erstellt werden.", "admin/antragsboards")};}
  redirect(`/intern/board/${boardId}`);
 }

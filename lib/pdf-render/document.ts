@@ -84,7 +84,9 @@ export function appLogoDataUrl(): string | null {
 }
 
 export function pngDataUrl(base64Png: string | null | undefined): string | null {
-  return base64Png ? `data:image/png;base64,${base64Png}` : null;
+  if (!base64Png) return null;
+  const clean = base64Png.replace(/\s+/g, "");
+  return /^[A-Za-z0-9+/]+=*$/.test(clean) ? `data:image/png;base64,${clean}` : null;
 }
 
 const BASE_CSS = `
@@ -186,7 +188,7 @@ const TEMPLATE_FONT = PDF_TEMPLATE_FONT_FACES;
  */
 export function headerTemplate({ organization, documentType, logo, marginX = 18 }: { organization: string; documentType: string; logo?: string | null; marginX?: number }): string {
   const image = logo ?? appLogoDataUrl();
-  return `<style>${TEMPLATE_FONT}</style><div style="width:100%;margin:3.9mm ${marginX}mm 0;padding:0 0 2.5mm;border-bottom:0.5pt solid ${PDF_COLORS.rule};display:flex;align-items:center;justify-content:space-between;font-family:'IBM Plex Sans',Helvetica,sans-serif;font-size:7.5pt;color:${PDF_COLORS.muted};-webkit-print-color-adjust:exact"><span style="display:flex;align-items:center;gap:5pt;color:${PDF_COLORS.ink};font-size:8pt;font-weight:600;letter-spacing:-.005em">${image ? `<img src="${image}" style="height:12pt;width:auto">` : ""}<span>${esc(organization)}</span></span><span>${esc(documentType)}</span></div>`;
+  return `<style>${TEMPLATE_FONT}</style><div style="width:100%;margin:3.9mm ${marginX}mm 0;padding:0 0 2.5mm;border-bottom:0.5pt solid ${PDF_COLORS.rule};display:flex;align-items:center;justify-content:space-between;font-family:'IBM Plex Sans',Helvetica,sans-serif;font-size:7.5pt;color:${PDF_COLORS.muted};-webkit-print-color-adjust:exact"><span style="display:flex;align-items:center;gap:5pt;color:${PDF_COLORS.ink};font-size:8pt;font-weight:600;letter-spacing:-.005em">${image ? `<img src="${esc(image)}" style="height:12pt;width:auto">` : ""}<span>${esc(organization)}</span></span><span>${esc(documentType)}</span></div>`;
 }
 
 /**

@@ -10,6 +10,7 @@ import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { activeRows } from "@/lib/trash-visibility";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
 import { absPath } from "@/lib/attachments";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { formatCents } from "@/lib/money";
 import { ReportPdf } from "./pdf";
 import { portalCoverRows } from "@/lib/application-portal/report";
@@ -31,7 +32,7 @@ async function addApplications(report:ReportPdf,user:User,ids:number[]) {
     const amount=plan?plan.allocations.reduce((sum,p)=>sum+p.amount,0):visible.has("approved_amount")?(positions.length?positions.reduce((sum,p)=>sum+(p.approvedAmount??0),0):card.approvedAmount):null;
     const files=(await db.select().from(attachments).where(and(activeRows.attachments,eq(attachments.cardId,id))).orderBy(asc(attachments.id))).filter(file=>["decision","finance_request","annex_a","annex_b","student_card"].includes(file.kind)&&isCardAttachmentVisible(file,visible));
     // Antragsportal: Deckblatt → Antragsbescheid (ungesperrt als Entwurf gekennzeichnet) → eingereichter Antrag.
-    const cover=await portalCoverRows(card);
+    const cover=await portalCoverRows(card,visible);
     if(cover){
       await report.facts(`${number} / ${card.title}`,board.name,[...cover,["Unterlagen",files.map(f=>f.kind==="decision"&&!card.lockedAt?`${f.filename} (Entwurf)`:f.filename).join("\n")||"Keine freigegebenen Antragsunterlagen vorhanden"]],1);
     }else await report.facts(`${number} / ${card.title}`,board.name,[
@@ -43,10 +44,28 @@ async function addApplications(report:ReportPdf,user:User,ids:number[]) {
     ],1);
     const order=["decision","finance_request","annex_a","annex_b","student_card"];
     for(const file of files.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind)||a.id-b.id)){
-      const bytes=await readFile(absPath(file.path));
+      let bytes: Buffer;
+      try { bytes = await readFile(absPath(file.path)); }
+      catch { await report.unreadable(file.filename, 2); continue; }
+      if (file.mime === "application/pdf" && !(await verifyStoredApplicationPdf(file.id, bytes))) {
+        await report.unreadable(`${file.filename} (Prüfsumme weicht ab)`, 2);
+        continue;
+      }
       if(file.mime==="application/pdf")await report.append(bytes,file.kind==="decision"&&!card.lockedAt?`Antragsbescheid (Entwurf) – ${file.filename}`:file.filename,2);
       else{
-        const image=file.mime.startsWith("image/")?await sharp(bytes).rotate().png().toBuffer().catch(()=>null):null;
+        // Nur echte PNG-/JPEG-Rasterbilder verarbeiten: kein SVG/SVGZ über librsvg/libxml2 bei öffentlichen Ausweis-Uploads.
+        const isPng=bytes.length>=8&&bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47&&bytes[4]===0x0d&&bytes[5]===0x0a&&bytes[6]===0x1a&&bytes[7]===0x0a;
+        const isJpeg=bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff;
+        let image:Buffer|null=null;
+        if(file.mime.startsWith("image/")&&(isPng||isJpeg)){
+          try{
+            const pipeline=sharp(bytes,{limitInputPixels:40_000_000});
+            const meta=await pipeline.metadata();
+            if((meta.format==="png"||meta.format==="jpeg")&&(meta.pages??1)<=1){
+              image=await pipeline.rotate().resize({width:2400,height:2400,fit:"inside",withoutEnlargement:true}).png().toBuffer();
+            }
+          }catch{image=null;}
+        }
         if(image)await report.image(image,"image/png",file.filename);else await report.unreadable(file.filename,2);
       }
     }

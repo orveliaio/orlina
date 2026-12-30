@@ -70,7 +70,7 @@ const nextConfig = {
         headers: [
           // Clickjacking-Schutz (interne Seiten mit sensiblen Daten).
           { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
           // Kein MIME-Sniffing (greift auch für ausgelieferte Anhänge).
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -81,7 +81,8 @@ const nextConfig = {
         ],
       },
       { source: "/oauth/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "no-store" }] },
-      { source: "/api/v1/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+      { source: "/api/auth/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "no-store" }] },
+      { source: "/api/v1/:path*", headers: [{ key: "Cache-Control", value: "no-store" }, { key: "Referrer-Policy", value: "no-referrer" }] },
       { source: "/api/mcp", headers: [{ key: "Cache-Control", value: "no-store" }] },
       { source: "/api/mcp/:path*", headers: [{ key: "Cache-Control", value: "no-store" }, { key: "Referrer-Policy", value: "no-referrer" }] },
       // NACH der Sammelregel, damit dieser Wert gewinnt: Beim Statusabruf wird
@@ -94,13 +95,14 @@ const nextConfig = {
       },
       // Keep the session-bound document routes' privacy contract. The global
       // rule otherwise overrides the no-referrer value set by their handlers.
-      ...["/api/meetings/:path*", "/api/meeting-areas/:path*", "/api/meeting-document/:path*", "/api/roadmaps/:path*"].map(source => ({
+      ...["/api/meetings/:path*", "/api/meeting-areas/:path*", "/api/meeting-document/:path*", "/api/roadmaps/:path*", "/api/cashbook/:path*", "/api/attachment/:path*", "/finanzen/:path*", "/intern/kassenbuch/:path*", "/intern/sitzungen/:path*"].map(source => ({
         source,
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       })),
       // Antragsportal: Der Entwurfslink ist geheim (Token im Pfad) und darf nie als Referrer
-      // an verlinkte Shops oder Vergleichsangebote gehen.
-      { source: "/antrag/entwurf/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" }] },
+      // an verlinkte Shops oder Vergleichsangebote gehen. Die Entwurfsseite bettet die
+      // gleichursprüngliche PDF-Vorschau per <object> ein (object-src 'self').
+      { source: "/antrag/entwurf/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" }, { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'self'; base-uri 'self'" }] },
       // Öffentliche Statusseiten tragen den geheimen Status-Token im Pfad: kein
       // Referrer (auch nicht an die eigene Origin) und kein Zwischenspeichern.
       // SSE-Streams behalten ihr eigenes Cache-Control (no-transform, sonst puffert die Kompression).
@@ -113,7 +115,7 @@ const nextConfig = {
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       })),
       // Die PDF-Vorschau wird im Assistenten eingebettet (nur gleiche Origin).
-      { source: "/antrag/entwurf/:token/vorschau", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      { source: "/antrag/entwurf/:token/vorschau", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'" }, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
     ];
   },
 };

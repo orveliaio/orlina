@@ -10,6 +10,7 @@ import {and,eq,sql} from "drizzle-orm";
 import {db} from "@/lib/db";
 import {attachments,boards,cards,cashbookEntries,type User} from "@/lib/db/schema";
 import {absPath} from "@/lib/attachments";
+import {verifyStoredApplicationPdf} from "@/lib/application-portal/verify";
 import {INVOICE_XML_MIME,originalInvoiceName} from "@/lib/e-invoice/files";
 import {getVisibleFieldKeys} from "@/lib/board-fields";
 import {isCardAttachmentVisible} from "@/lib/card-attachment-visibility";
@@ -39,6 +40,7 @@ export async function copyAttachment(bookId:number,cardId:number,source:typeof a
  }
  // Aus einem früheren Jahr übernommene Vorgänge verweisen noch auf das alte Kassenbuch; dieses Buch erhält daraus eine eigene Kopie.
  const bytes=await readFile(absPath(existing?.path??source.path)),sha256=digest(bytes);
+ if(!existing&&!(await verifyStoredApplicationPdf(source.id,bytes)))throw new Error(`Die Datei „${source.filename}“ ist beschädigt oder wurde verändert.`);
  const path=`cashbooks/${bookId}/${kind==="receipt"?"receipts":kind==="decision"?"decisions":"applications"}/${cardId}/${source.id}/${sha256}.pdf`;
  await publishCopy(path,bytes,sha256);
  if(existing)return {...existing,path,obsolete:false};

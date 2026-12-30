@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
-import { clientIp } from "@/lib/client-ip";
+import { clientIpHmac } from "@/lib/client-ip";
+import { deriveKey } from "@/lib/crypto";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { eq } from "drizzle-orm";
@@ -15,6 +16,7 @@ import { cardChangeSSE } from "@/lib/sse";
 export { HEAD } from "@/lib/sse";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+const SSE_CLIENT_KEY = deriveKey("sse-public-client");
 
 /** Live-Stream (SSE) für die öffentliche Statusseite — nur für genau dieses Token. */
 export async function GET(
@@ -46,6 +48,13 @@ export async function GET(
   }
 
   // Token einmalig beim Abonnieren auflösen; die Änderungsereignisse tragen nur IDs.
+  // Vor dem Senden/Heartbeat prüfen, ob die Karte noch aktiv und öffentlich ist.
   const cardId = card.id;
-  return cardChangeSSE(request.signal, (c) => c.cardId === cardId, undefined, await clientIp());
+  return cardChangeSSE(
+    request.signal,
+    (c) => c.cardId === cardId,
+    async () => isPublicCardStreamToken(token),
+    await clientIpHmac(SSE_CLIENT_KEY),
+    "public",
+  );
 }

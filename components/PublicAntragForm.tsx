@@ -39,6 +39,7 @@ export function PublicAntragForm({
   // fehlende Angaben können ergänzt und dann abgesendet werden.
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pending) return;
     const fd = new FormData(e.currentTarget);
 
     const hasText = (key: string) => String(fd.get(key) ?? "").trim() !== "";

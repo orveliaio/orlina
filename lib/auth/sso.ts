@@ -8,19 +8,61 @@ import { refreshIdentity } from "./session-identity";
 import type { SessionData } from "./session";
 export const SSO_CHECK_INTERVAL_MS = 5 * 60_000;
 export type SsoStatus = "valid" | "invalid" | "unavailable";
-type Entry = { status:SsoStatus; until:number };
+type Entry = { status:SsoStatus; until:number; tokenDigest:string };
 // Hashes and short-lived results only, no raw tokens in the cache.
-const { results, pending } = processState("sso", () => ({ results: new Map<string,Entry>(), pending: new Map<string,Promise<SsoStatus>>() }));
+const MAX_REVOKED_DIGESTS = 5_000;
+const { results, pending, revoked } = processState("sso", () => ({
+  results: new Map<string, Entry>(),
+  pending: new Map<string, Promise<SsoStatus>>(),
+  revoked: new Map<string, number>(),
+}));
+const tokenDigestOf = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function isDigestRevoked(digest: string, now: number): boolean {
+  const until = revoked.get(digest);
+  if (until == null) return false;
+  if (until <= now) {
+    revoked.delete(digest);
+    return false;
+  }
+  return true;
+}
+
+/** Entfernt zwischengespeicherte Introspection-Ergebnisse für ein abgemeldetes Sitzungstoken sofort. */
+export function invalidateSsoSession(session: Pick<SessionData, "refreshToken" | "accessToken">): void {
+  const digests = new Set<string>();
+  if (session.refreshToken) digests.add(tokenDigestOf(session.refreshToken));
+  if (session.accessToken) digests.add(tokenDigestOf(session.accessToken));
+  if (!digests.size) return;
+  const now = Date.now();
+  const until = now + SSO_CHECK_INTERVAL_MS;
+  for (const digest of digests) {
+    if (revoked.size >= MAX_REVOKED_DIGESTS) {
+      for (const [k, exp] of revoked) if (exp <= now) revoked.delete(k);
+      if (revoked.size >= MAX_REVOKED_DIGESTS) revoked.delete(revoked.keys().next().value!);
+    }
+    revoked.set(digest, until);
+  }
+  for (const [id, entry] of results) {
+    if (digests.has(entry.tokenDigest)) results.delete(id);
+  }
+}
+
 export async function checkSsoSession(session:SessionData, subject:string):Promise<SsoStatus> {
   if(session.authExpiresAt!=null && (!Number.isFinite(session.authExpiresAt) || Date.now()>=session.authExpiresAt))return "invalid";
   const token=session.refreshToken || session.accessToken;
   if (!token || !subject) return "invalid";
+  const digest=tokenDigestOf(token);
+  const now=Date.now();
+  if (isDigestRevoked(digest, now) || (session.accessToken && isDigestRevoked(tokenDigestOf(session.accessToken), now))) {
+    return "invalid";
+  }
   const binding=session.refreshToken ? refreshIdentity(subject,session.refreshToken) : null;
   if(session.ssoSubject!=null && session.ssoSubject!==subject || session.refreshTokenHash!=null && session.refreshTokenHash!==binding?.refreshTokenHash)return "invalid";
   const bound=!!binding && session.ssoSubject===subject && session.refreshTokenHash===binding.refreshTokenHash;
   const hint=session.refreshToken?"refresh_token":"access_token";
   const key=createHash("sha256").update(JSON.stringify([session.userId,subject,hint,token,session.accessToken??""])).digest("hex");
-  const now=Date.now();const cached=results.get(key);
+  const cached=results.get(key);
   if(cached && now<cached.until)return cached.status;
   const running=pending.get(key);if(running)return running;
   const work=(async():Promise<SsoStatus>=>{
@@ -39,9 +81,12 @@ export async function checkSsoSession(session:SessionData, subject:string):Promi
         status=identity ? identity.sub===subject?"valid":"invalid" : "unavailable";
       }
     }
+    if (isDigestRevoked(digest, Date.now()) || (session.accessToken && isDigestRevoked(tokenDigestOf(session.accessToken), Date.now()))) {
+      return "invalid";
+    }
     const until=status==="valid"?Math.min(now+SSO_CHECK_INTERVAL_MS,session.authExpiresAt??Infinity,typeof value?.exp==="number" && value.exp>0?value.exp*1000:Infinity):now+5000;
     if(results.size>=2000){for(const [id,entry] of results)if(entry.until<=Date.now())results.delete(id);if(results.size>=2000)results.delete(results.keys().next().value!);}
-    results.set(key,{status,until});
+    results.set(key,{status,until,tokenDigest:digest});
     return status==="valid" && Date.now()>=until?"unavailable":status;
   })();
   pending.set(key,work);

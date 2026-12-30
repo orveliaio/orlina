@@ -5,7 +5,8 @@ import { and as trashAnd } from "drizzle-orm";
 import {and,eq,isNull} from "drizzle-orm";
 import {db} from "@/lib/db";
 import {boardRoleIssues} from "@/lib/application-board-roles";
-import {acceptsApplications} from "@/lib/location-board-fields";
+import { APPLICATION_REQUIRED_CARD_FIELD_KEYS } from "@/lib/constants";
+import {acceptsApplications, missingBoardFields} from "@/lib/location-board-fields";
 import {applicationFormModules,boards,boardStatuses,locations,type User} from "@/lib/db/schema";
 export type ApplicationModule="locations"|"finance";
 export const applicationModuleLabels={locations:"Standorte",finance:"Finanzanträge-Formular"};
@@ -15,17 +16,22 @@ export async function getApplicationModuleState(){
 }
 export async function setApplicationModule(user:User,module:ApplicationModule,enabled:boolean,revision:number,confirmation:string){
  if(!user.isActive||user.role!=="admin")throw new Error("Nur Administrationskonten dürfen Formularmodule verwalten.");
- if(!["locations","finance"].includes(module)||!Number.isSafeInteger(revision)||revision<0||typeof enabled!=="boolean")throw new Error("Ungültige Moduländerung.");
+ if(!["locations","finance"].includes(module)||!Number.isSafeInteger(revision)||revision<0||revision>2_147_483_647||typeof enabled!=="boolean")throw new Error("Ungültige Moduländerung.");
  if(confirmation!==(enabled?"BESTÄTIGEN":"DEAKTIVIEREN"))throw new Error(`Bitte ${enabled?"BESTÄTIGEN":"DEAKTIVIEREN"} genau so eingeben.`);
  return db.transaction(async tx=>{
   const [state]=await tx.select().from(applicationFormModules).where(eq(applicationFormModules.id,1)).for("update");
   if(!state||state.revision!==revision)throw new Error("Die Module wurden zwischenzeitlich geändert. Bitte die Seite aktualisieren.");
   if(enabled){
    if(state.activeModule!=null)throw new Error(`Bitte zuerst das Modul „${applicationModuleLabels[state.activeModule]}“ deaktivieren.`);
-   const targets=await tx.select({board:boards}).from(locations).innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,locations.targetBoardId))).innerJoin(boardStatuses,trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,locations.targetStatusId),eq(boardStatuses.boardId,locations.targetBoardId)))).where(trashAnd(activeRows.locations, and(eq(locations.module,module),eq(locations.enabled,true),isNull(boards.inventoryBoardId),module==="finance"?eq(boards.isApplicationBoard,true):undefined)));
+   const targets=await tx.select({board:boards}).from(locations).innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,locations.targetBoardId))).innerJoin(boardStatuses,trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,locations.targetStatusId),eq(boardStatuses.boardId,locations.targetBoardId)))).where(trashAnd(activeRows.locations, and(eq(locations.module,module),eq(locations.enabled,true),isNull(boards.inventoryBoardId),isNull(boards.closedAt),module==="finance"?eq(boards.isApplicationBoard,true):undefined)));
    // Dieselben Bedingungen wie im öffentlichen Portal; sonst wäre das Modul aktiv, ohne dass jemand einen Antrag stellen kann.
    const ready=[];
-   for(const {board} of targets)if(module!=="finance"||(acceptsApplications(board)&&!(await boardRoleIssues(board,tx)).length))ready.push(board.id);
+   for(const {board} of targets){
+    if(!acceptsApplications(board))continue;
+    if((await missingBoardFields(board.id,APPLICATION_REQUIRED_CARD_FIELD_KEYS,tx)).length)continue;
+    if(module==="finance"&&(await boardRoleIssues(board,tx)).length)continue;
+    ready.push(board.id);
+   }
    if(!ready.length)throw new Error("Bitte zuerst mindestens einen Standort mit gültigem Ziel einrichten und aktivieren."+(module==="finance"?" Das Antragsboard braucht vollständige Pflichtspalten sowie die Anhangsbereiche Finanzantrag und Studierendenausweis.":""));
   }else if(state.activeModule!==module)throw new Error("Dieses Modul ist bereits deaktiviert.");
   await tx.update(applicationFormModules).set({activeModule:enabled?module:null,revision:state.revision+1}).where(eq(applicationFormModules.id,1));

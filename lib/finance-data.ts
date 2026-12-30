@@ -102,8 +102,8 @@ export function buildIncomeView(incomeTops: PlanItem[], childrenOf: (id: number)
 }
 
 /** Lädt alle Daten der vier Finanz-Views (für Anzeige und Export). */
-export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
-  const items = await db
+export async function loadFinanceData(fb: FinanceBoard, reader: Pick<typeof db, "select"> = db): Promise<FinanceData> {
+  const items = await reader
     .select()
     .from(financePlanItems)
     .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, fb.id)))
@@ -116,7 +116,7 @@ export async function loadFinanceData(fb: FinanceBoard): Promise<FinanceData> {
   const incomeTops = tops.filter((i) => i.kind === "income");
   const expenseTops = tops.filter((i) => i.kind === "expense");
   if (!fb.legacySources) {
-    const projection = await accountFinanceProjection(fb);
+    const projection = await accountFinanceProjection(fb, reader);
     return {
       accountModel: { accountName: projection.accountName, year: fb.year!, cashbook: projection.cashbook },
       cashbookUnreadable: projection.cashbookUnreadable,

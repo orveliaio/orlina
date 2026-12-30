@@ -3,11 +3,12 @@
 "use client";
 import {useRef,useState} from "react";
 import {Select} from "@/components/Select";
+import {trimmed} from "@/components/useServerValue";
 import {MeetingActionForm} from "./ActionForm";
 import {saveFinanceConfigurationAction} from "@/app/intern/sitzungen/actions";
 import {financeMotionFields,renderFinanceMotion} from "@/lib/meetings/finance-motion";
 type Draft={source:number[];target:string;motion:string};
-const snapshot=(board:string,draft:Draft)=>JSON.stringify([board,[...draft.source].sort((a,b)=>a-b),draft.target,draft.motion]);
+const snapshot=(board:string,draft:Draft)=>board===""?JSON.stringify([""]):JSON.stringify([board,[...draft.source].sort((a,b)=>a-b),draft.target,trimmed(draft.motion)]);
 type BoardOption={id:number;name:string;statuses:{id:number;name:string}[];fields:string[]};
 export function FinanceConfiguration({areaId,boards,boardId,sourceIds,targetId,motionTemplate}:{areaId:number;boards:BoardOption[];boardId:number|null;sourceIds:number[];targetId:number|null;motionTemplate:string}) {
   const savedBoard=boardId==null?"":String(boardId),savedDraft:Draft={source:sourceIds,target:targetId==null?"":String(targetId),motion:motionTemplate},saved=snapshot(savedBoard,savedDraft);
@@ -15,8 +16,8 @@ export function FinanceConfiguration({areaId,boards,boardId,sourceIds,targetId,m
   const [drafts,setDrafts]=useState<Record<string,Draft>>({[savedBoard]:savedDraft});
   const textarea=useRef<HTMLTextAreaElement>(null);
   const draft=drafts[selected]??{source:[],target:"",motion:""};
-  // Änderungen anderer Personen übernehmen, solange hier nichts bearbeitet wurde.
-  if(saved!==seen){setSeen(saved);if(snapshot(selected,draft)===seen){setSelected(savedBoard);setDrafts({[savedBoard]:savedDraft});}}
+  // Änderungen anderer Personen (und eigene kanonisierte Speicherstände) übernehmen, solange kein abweichender Entwurf vorliegt.
+  if(saved!==seen){const current=snapshot(selected,draft);setSeen(saved);if(current===seen||current===saved){setSelected(savedBoard);setDrafts({[savedBoard]:savedDraft});}}
   const update=(values:Partial<typeof draft>)=>setDrafts(previous=>({...previous,[selected]:{...draft,...values}}));
   const insert=(key:string)=>{const field=textarea.current;if(!field)return;const start=field.selectionStart,end=field.selectionEnd,token=`{{${key}}}`;update({motion:draft.motion.slice(0,start)+token+draft.motion.slice(end)});requestAnimationFrame(()=>{field.focus();field.setSelectionRange(start+token.length,start+token.length);});};
   const board=boards.find(b=>String(b.id)===selected);

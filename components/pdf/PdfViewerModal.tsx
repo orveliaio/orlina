@@ -6,6 +6,7 @@
 import { Icon } from "@/components/ui/Icon";
 import { Download } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useDialog } from "@/components/ui/use-dialog";
@@ -57,39 +58,50 @@ export function PdfViewerModal({
   saveButtonTitle,
   activeSignatureSlotId,
 }: PdfViewerModalProps) {
-  // Ungespeicherte Editor-Änderungen nicht per Esc/Klick daneben verwerfen.
+  // Ungespeicherte Editor-Änderungen nicht per Esc/Klick daneben verwerfen;
+  // während des Speicherns/Signierens gar nicht schließen.
   const dirtyRef = useRef(false);
+  const busyRef = useRef(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const onDirtyChange = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
   }, []);
+  const onBusyChange = useCallback((busy: boolean) => {
+    busyRef.current = busy;
+  }, []);
   const requestClose = useCallback(() => {
+    if (busyRef.current) return;
     if (dirtyRef.current) setConfirmClose(true);
     else onClose();
   }, [onClose]);
   const discardAndClose = () => {
+    if (busyRef.current) return;
     dirtyRef.current = false;
     setConfirmClose(false);
     onClose();
   };
 
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   const panel = useRef<HTMLDivElement>(null);
-  useDialog(open, panel, requestClose);
+  useDialog(open && mounted, panel, requestClose);
 
   // Beim erneuten Öffnen ohne alte Markierung starten.
   useEffect(() => {
     if (!open) {
       dirtyRef.current = false;
+      busyRef.current = false;
       setConfirmClose(false);
     }
   }, [open]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   const isPdf = mime === "application/pdf";
   const isImage = mime.startsWith("image/");
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-modal !m-0 flex animate-fade-in items-center justify-center bg-overlay p-0 sm:p-6"
       onMouseDown={(e) => {
@@ -107,6 +119,7 @@ export function PdfViewerModal({
             hasCert={hasCert}
             onClose={requestClose}
             onDirtyChange={onDirtyChange}
+            onBusyChange={onBusyChange}
             fieldsUrl={fieldsUrl}
             saveAction={saveAction}
             sourceVersion={sourceVersion}
@@ -159,6 +172,7 @@ export function PdfViewerModal({
         onClose={() => setConfirmClose(false)}
         onConfirm={discardAndClose}
       />
-    </div>
+    </div>,
+    document.body,
   );
 }

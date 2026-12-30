@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { clsx } from "clsx";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Icon } from "./ui/Icon";
@@ -88,6 +88,24 @@ export function DatePicker({
   const valueId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const resetValueRef = useRef(defaultValue ?? "");
+  useLayoutEffect(() => {
+    resetValueRef.current = defaultValue ?? "";
+  }, [defaultValue]);
+
+  // Unkontrolliertes Datumsfeld beim nativen Formular-Reset zurücksetzen (sofern nicht unterbunden).
+  useEffect(() => {
+    if (isControlled) return;
+    const form = ref.current?.closest("form");
+    if (!form) return;
+    const onReset = (event: Event) => {
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) setInternal(resetValueRef.current);
+      });
+    };
+    form.addEventListener("reset", onReset);
+    return () => form.removeEventListener("reset", onReset);
+  }, [isControlled, setInternal]);
 
   const allowed = (date:string) => (!minDate||date>=minDate)&&(!maxDate||date<=maxDate);
   const bounded = (date:Date) => minDate&&toISO(date)<minDate?parseISO(minDate)!:maxDate&&toISO(date)>maxDate?parseISO(maxDate)!:date;
@@ -104,7 +122,7 @@ export function DatePicker({
   // Öffnen hinein und beim Schließen zurück.
   const setMenu = useCallback((node: HTMLDivElement | null) => {
     menuRef.current = node;
-    (node?.querySelector<HTMLElement>("[data-day-focus]:not(:disabled)") ?? node?.querySelector<HTMLElement>("[data-day]:not(:disabled)"))?.focus({ preventScroll: true });
+    (node?.querySelector<HTMLElement>("[data-day-focus]:not(:disabled)") ?? node?.querySelector<HTMLElement>("[data-day]:not(:disabled)") ?? node?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
   }, []);
   function onMenuKey(e: ReactKeyboardEvent) {
     if (e.key === "Escape") {
@@ -128,7 +146,12 @@ export function DatePicker({
       if (ref.current && !ref.current.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        ref.current?.querySelector("button")?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);

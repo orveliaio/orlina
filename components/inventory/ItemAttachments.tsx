@@ -30,6 +30,7 @@ function fmt(d: Date | string): string {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    timeZone: "Europe/Berlin",
   });
 }
 
@@ -118,6 +119,7 @@ function AttachmentKindSection({
 
       {canEdit && <form
         ref={formRef}
+        noValidate
         action={action}
         className={UPLOAD_ROW}
       >
@@ -127,10 +129,10 @@ function AttachmentKindSection({
         <SubmitButton className="btn-secondary shrink-0">
           Hochladen
         </SubmitButton>
+        {state.error && (
+          <p role="alert" className="w-full text-xs text-danger-700">{state.error}</p>
+        )}
       </form>}
-      {state.error && (
-        <p role="alert" className="mt-1 text-xs text-danger-700">{state.error}</p>
-      )}
     </div>
   );
 }

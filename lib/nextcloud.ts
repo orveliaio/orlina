@@ -58,7 +58,7 @@ function guardedLookup(hostname: string, options: any, cb: any): void {
     const list = Array.isArray(address) ? address : [{ address, family }];
     for (const a of list) {
       if (!isPublicHost(a.address)) {
-        return cb(new Error(`SSRF-Schutz: ${a.address} ist intern/privat.`));
+        return cb(new Error("SSRF-Schutz: Zieladresse ist intern/privat."));
       }
     }
     cb(null, address, family);

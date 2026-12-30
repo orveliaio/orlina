@@ -18,6 +18,7 @@ import { boards, boardStatuses, locations, type Board } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-errors";
 import { APPLICATION_REQUIRED_CARD_FIELD_KEYS } from "@/lib/constants";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeSingleLine } from "@/lib/text";
 
 export type State = { error?: string; success?: string };
@@ -76,6 +77,7 @@ export async function renameLocationAction(
   formData: FormData,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(locationId) == null) return { error: "Standort nicht gefunden." };
   const parsed = nameSchema.safeParse({ name: formData.get("name") });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ungültig." };
@@ -91,10 +93,12 @@ export async function renameLocationAction(
     return { error: "Standort-Name bereits vergeben." };
   }
   try {
-    await db
+    const updated = await db
       .update(locations)
       .set({ name: parsed.data.name })
-      .where(eq(locations.id, locationId));
+      .where(trashAnd(activeRows.locations, eq(locations.id, locationId)))
+      .returning({ id: locations.id });
+    if (!updated.length) return { error: "Standort nicht gefunden." };
   } catch (e) {
     if (isUniqueViolation(e)) {
       return { error: "Standort-Name bereits vergeben." };
@@ -130,6 +134,7 @@ export async function setLocationTargetAction(
   formData: FormData,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(locationId) == null) return { error: "Standort nicht gefunden." };
   // „Kein Ziel gewählt" (leer) und „ungültiger Wert" (NaN/Nachkommastellen)
   // strikt trennen: `Number("abc")` ist NaN und damit falsy — ein kaputter
   // Wert hätte sonst STILL das Routing entfernt und den Standort deaktiviert.
@@ -137,65 +142,65 @@ export async function setLocationTargetAction(
   const statusStr = String(formData.get("statusId") ?? "").trim();
 
   if (!boardStr) {
-    await db
+    const updated = await db
       .update(locations)
       .set({ targetBoardId: null, targetStatusId: null, enabled: false })
-      .where(eq(locations.id, locationId));
+      .where(trashAnd(activeRows.locations, eq(locations.id, locationId)))
+      .returning({ id: locations.id });
+    if (!updated.length) return { error: "Standort nicht gefunden." };
     revalidatePath("/admin/standorte");
-  revalidatePath("/admin/finanzantraege-formular");
-  revalidatePath("/");
+    revalidatePath("/admin/finanzantraege-formular");
+    revalidatePath("/");
     return { success: "Ziel entfernt (Standort deaktiviert)." };
   }
-  const boardId = Number(boardStr);
-  if (!Number.isInteger(boardId) || boardId <= 0) {
+  const boardId = parseDbId(boardStr);
+  if (boardId == null) {
     return { error: "Ungültiges Ziel-Board." };
   }
   if (!statusStr) {
     return { error: "Bitte auch eine Ziel-Spalte wählen." };
   }
-  const statusId = Number(statusStr);
-  if (!Number.isInteger(statusId) || statusId <= 0) {
+  const statusId = parseDbId(statusStr);
+  if (statusId == null) {
     return { error: "Ungültige Ziel-Spalte." };
   }
-  // Leih-System-Boards scheiden als Ziel aus: Sie tragen ausschließlich die
-  // Tracking-Karten der Leihvorgänge, und die öffentlichen Kartenrouten weisen
-  // Karten von dort mit 404 ab (lib/public-status.ts). Ein dorthin gerouteter
-  // Antrag würde zwar angelegt, sein Status-Link führte aber sofort ins Leere —
-  // die REST-API lehnt das Anlegen dort aus demselben Grund mit 409 ab.
-  const [sourceLocation] = await db.select().from(locations).where(trashAnd(activeRows.locations, eq(locations.id,locationId)));
-  if(!sourceLocation)return {error:"Standort nicht gefunden."};
-  const [zielBoard] = await db
-    .select()
-    .from(boards)
-    .where(trashAnd(activeRows.boards, eq(boards.id, boardId)))
-    .limit(1);
-  if (!zielBoard) return { error: "Ungültiges Ziel-Board." };
-  if(sourceLocation.module==="finance"&&!zielBoard.isApplicationBoard)return {error:"Im Finanzanträge-Formular sind nur Antragsboards als Ziel erlaubt."};
-  if (zielBoard.inventoryBoardId != null) {
-    return {
-      error:
-        "Leihvorgang-Boards können kein Ziel sein — sie werden über das Inventar verwaltet. Bitte ein normales Board wählen.",
-    };
-  }
-  if (!acceptsApplications(zielBoard)) return { error: NO_APPLICATION_UPLOADS_MESSAGE };
-  const [status] = await db
-    .select({ id: boardStatuses.id })
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, boardId))))
-    .limit(1);
-  if (!status) {
-    return { error: "Die Spalte gehört nicht zum gewählten Board." };
-  }
   try {
-    const result=await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       await lockLocationBoard(tx, boardId);
-      const problem=await routingProblem(sourceLocation.module,zielBoard,tx);
-      if(problem)return {error:problem};
-      await tx.update(locations)
+      const [sourceLocation] = await tx.select().from(locations).where(trashAnd(activeRows.locations, eq(locations.id, locationId))).for("update");
+      if (!sourceLocation) return { error: "Standort nicht gefunden." };
+      // Leih-System-Boards scheiden als Ziel aus: Sie tragen ausschließlich die
+      // Tracking-Karten der Leihvorgänge, und die öffentlichen Kartenrouten weisen
+      // Karten von dort mit 404 ab (lib/public-status.ts).
+      const [zielBoard] = await tx
+        .select()
+        .from(boards)
+        .where(trashAnd(activeRows.boards, eq(boards.id, boardId)))
+        .limit(1);
+      if (!zielBoard) return { error: "Ungültiges Ziel-Board." };
+      if (sourceLocation.module === "finance" && !zielBoard.isApplicationBoard) return { error: "Im Finanzanträge-Formular sind nur Antragsboards als Ziel erlaubt." };
+      if (zielBoard.inventoryBoardId != null) {
+        return {
+          error:
+            "Leihvorgang-Boards können kein Ziel sein — sie werden über das Inventar verwaltet. Bitte ein normales Board wählen.",
+        };
+      }
+      const [status] = await tx
+        .select({ id: boardStatuses.id })
+        .from(boardStatuses)
+        .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, boardId))))
+        .limit(1);
+      if (!status) {
+        return { error: "Die Spalte gehört nicht zum gewählten Board." };
+      }
+      const problem = await routingProblem(sourceLocation.module, zielBoard, tx);
+      if (problem) return { error: problem };
+      const updated = await tx.update(locations)
         .set({ targetBoardId: boardId, targetStatusId: statusId })
-        .where(eq(locations.id, locationId)).returning({ id: locations.id });
+        .where(trashAnd(activeRows.locations, eq(locations.id, locationId))).returning({ id: locations.id });
+      if (!updated.length) return { error: "Standort nicht gefunden." };
     });
-    if(result?.error)return result;
+    if (result?.error) return result;
   } catch (e) {
     // Board/Spalte wurde zwischen Prüfung und UPDATE gelöscht (RESTRICT-FK).
     if (isForeignKeyViolation(e)) {
@@ -215,6 +220,7 @@ export async function toggleLocationEnabledAction(
   locationId: number,
 ): Promise<State> {
   await requireAdmin();
+  if (parseDbId(locationId) == null) return { error: "Standort nicht gefunden." };
   const [loc] = await db
     .select()
     .from(locations)
@@ -243,6 +249,7 @@ export async function toggleLocationEnabledAction(
       .update(locations)
       .set({ enabled: !loc.enabled })
       .where(
+        trashAnd(activeRows.locations,
         loc.enabled
           ? and(eq(locations.id, locationId), eq(locations.enabled, true))
           : and(
@@ -250,7 +257,7 @@ export async function toggleLocationEnabledAction(
               eq(locations.enabled, false),
               eq(locations.targetBoardId, loc.targetBoardId!),
               eq(locations.targetStatusId, loc.targetStatusId!),
-            ),
+            )),
       )
       .returning({ id: locations.id });
     return updated;

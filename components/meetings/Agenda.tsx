@@ -4,7 +4,7 @@
 import { actionErrorText } from "@/components/callAction";
 import { Icon } from "@/components/ui/Icon";
 import { ArrowRight, Banknote, ChevronRight, ChevronsDownUp, ChevronsUpDown, Clock, EyeOff, GripVertical, Paperclip, UserRound } from "lucide-react";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -51,9 +51,10 @@ function AgendaRow({ item, group, number, time, editable, showGrip, actions, tra
   </li>;
 }
 export function Agenda({ items, meetingId, revision, editable, startsAt, actions={}, trails={}, settings={} }: { items: AgendaItem[]; meetingId: number; revision: number; editable: boolean; startsAt: string | null; actions?:Record<number,React.ReactNode>; trails?:Record<number,React.ReactNode>; settings?:AgendaSettings }) {
-  const [rows,setRows] = useState(items), [error,setError] = useState(""), [saving,setSaving] = useState(false);
+  const [rows,setRows] = useState(items), [error,setError] = useState(""), [saving,setSaving] = useState(false), [refreshing,startRefresh] = useTransition();
+  const busy = saving || refreshing;
   const router = useRouter();
-  useEffect(() => setRows(items), [items]);
+  useEffect(() => { if (!busy) setRows(items); }, [items, busy]);
   // Collapsed main TOPs (hide their sub-TOPs) — a per-viewer display preference per meeting.
   const storageKey = `orlina:agenda-collapsed:${meetingId}`;
   const [collapsed,setCollapsed] = useState<Set<number>>(new Set());
@@ -64,7 +65,7 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
   function saveCollapsed(next: Set<number>) { setCollapsed(next); try { localStorage.setItem(storageKey, JSON.stringify([...next])); } catch {} }
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   async function end(event: DragEndEvent) {
-    if (!event.over || event.over.id === event.active.id || saving) return;
+    if (!event.over || event.over.id === event.active.id || busy) return;
     const source=rows.find(row=>row.id===event.active.id),target=rows.find(row=>row.id===event.over!.id);
     if(!source||!target||source.isMiscellaneous)return;
     if(source.section!==target.section){setError("TOPs werden innerhalb ihres Bereichs sortiert. Den Bereich kannst du im TOP ändern.");return;}
@@ -84,7 +85,7 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
     }
     next=agendaTopics(next.map((row,index)=>({...row,position:index})),settings).map((row,index)=>({...row,position:index}));
     setRows(next);setSaving(true);setError("");
-    try { const result = await reorderTopicsAction(meetingId,next.map(row=>row.id),revision); if (result.error) {setRows(items);setError(result.error);} router.refresh(); }
+    try { const result = await reorderTopicsAction(meetingId,next.map(row=>row.id),revision); if (result.error) {setRows(items);setError(result.error);} else { startRefresh(() => { router.refresh(); }); } }
     catch(error) {setRows(items);setError(actionErrorText(error,"Die Reihenfolge konnte nicht gespeichert werden."));}
     finally {setSaving(false);}
   }
@@ -100,7 +101,7 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
   const allCollapsed = parents.length>0 && parents.every(id=>collapsed.has(id));
   const toggle = (id: number) => { const next = new Set(collapsed); if (next.has(id)) next.delete(id); else next.add(id); saveCollapsed(next); };
   const endTime = startsAt ? new Date(new Date(startsAt).getTime()+total*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}) : "";
-  return <div data-live-refresh-block={saving} className="space-y-5">
+  return <div data-live-refresh-block={busy} className="space-y-5">
     {/* `hidden` nimmt das Skript aus der Abstandsregel (space-y); sonst rutscht die Tagesordnung hoch, sobald es verschwindet. */}
     {hydrating&&parents.length>0&&<script hidden dangerouslySetInnerHTML={{__html:collapseBeforePaint(storageKey)}}/>}
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -111,10 +112,10 @@ export function Agenda({ items, meetingId, revision, editable, startsAt, actions
     <DndContext id={`agenda-${meetingId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}><SortableContext items={ordered.filter(row=>!isHidden(row)).map(row=>row.id)} strategy={verticalListSortingStrategy}>
       {agendaSections(settings).map(section=>{const sectionItems=ordered.filter(item=>item.section===section);return <section key={section} aria-label={agendaSectionLabels[section]} className="space-y-2"><h3 className="flex items-center justify-between gap-3 px-1 text-sm font-semibold text-primary"><span className="flex items-center gap-2">{agendaSectionLabels[section]}<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-neutral-150 px-1.5 text-2xs font-semibold tabular-nums text-secondary">{sectionItems.length}</span></span><span className="text-xs font-normal tabular-nums text-muted">{sectionItems.reduce((sum,item)=>sum+item.durationMinutes,0)} Min.</span></h3>
         {sectionItems.length?<ol className="divide-y divide-subtle rounded-xl border border-subtle bg-surface">
-        {sectionItems.map(item=>{ const time=startsAt&&agendaMinutes(item)?new Date(new Date(startsAt).getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";elapsed+=agendaMinutes(item);if(isHidden(item))return null;const count=childCount.get(item.id);return <AgendaRow key={item.id} item={item} group={item.parentId!=null&&shownIds.has(item.parentId)?item.parentId:undefined} number={item.number} time={time} editable={editable&&!saving} showGrip={editable} actions={actions[item.id]} trail={trails[item.id]} fold={count?{count,collapsed:collapsed.has(item.id),toggle:()=>toggle(item.id)}:undefined}/>;})}
+        {sectionItems.map(item=>{ const time=startsAt&&agendaMinutes(item)?new Date(new Date(startsAt).getTime()+elapsed*60000).toLocaleTimeString("de-DE",{timeZone:"Europe/Berlin",hour:"2-digit",minute:"2-digit"}):"";elapsed+=agendaMinutes(item);if(isHidden(item))return null;const count=childCount.get(item.id);return <AgendaRow key={item.id} item={item} group={item.parentId!=null&&shownIds.has(item.parentId)?item.parentId:undefined} number={item.number} time={time} editable={editable&&!busy} showGrip={editable} actions={actions[item.id]} trail={trails[item.id]} fold={count?{count,collapsed:collapsed.has(item.id),toggle:()=>toggle(item.id)}:undefined}/>;})}
       </ol>:<p className="rounded-xl border border-dashed border-subtle px-4 py-3 text-small text-muted">Keine TOPs in diesem Bereich eingeplant.</p>}</section>;})}
     </SortableContext></DndContext>
     {editable && <p className="text-xs text-muted">Zeiten beziehen sich auf die sichtbaren TOPs einschließlich Unter-TOPs, ohne vertagte und zurückgezogene. Am Griff ziehen oder mit Leertaste und Pfeiltasten sortieren; Haupt-TOPs nehmen ihre Unter-TOPs mit.</p>}
-    {saving && <p role="status" className="text-sm text-slate-500">Reihenfolge wird gespeichert …</p>}{error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {busy && <p role="status" className="text-sm text-slate-500">Reihenfolge wird gespeichert …</p>}{error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;
 }

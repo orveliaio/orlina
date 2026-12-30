@@ -87,11 +87,12 @@ type TextWidget = {
   sizeRatio: number;
   multiline?: boolean;
   maxLength?: number;
+  readOnly?: boolean;
 };
 type Control =
-  | { kind: "checkbox"; name: string; page: number; rect: Rect }
-  | { kind: "select"; name: string; page: number; rect: Rect; options: string[] }
-  | { kind: "radio"; name: string; page: number; rect: Rect; optionValue: string };
+  | { kind: "checkbox"; name: string; page: number; rect: Rect; readOnly?: boolean }
+  | { kind: "select"; name: string; page: number; rect: Rect; options: string[]; readOnly?: boolean }
+  | { kind: "radio"; name: string; page: number; rect: Rect; optionValue: string; readOnly?: boolean };
 
 export type PdfEditorProps = {
   src: string;
@@ -109,6 +110,8 @@ export type PdfEditorProps = {
   saveButtonTitle?: string;
   /** Meldet ungespeicherte Änderungen (für die Rückfrage beim Schließen). */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Meldet laufendes Speichern/Signieren (sperrt Schließen im Modal). */
+  onBusyChange?: (busy: boolean) => void;
   /** Optional: nur dieses vordefinierte Signaturfeld (z. B. "speaker"/"finance") zum Anklicken anbieten. */
   activeSignatureSlotId?: string;
 };
@@ -173,6 +176,7 @@ export default function PdfEditor({
   saveButtonLabel = "Speichern",
   saveButtonTitle = "Speichert die Änderungen ins Original",
   onDirtyChange,
+  onBusyChange,
   activeSignatureSlotId,
 }: PdfEditorProps) {
   const router = useRouter();
@@ -213,7 +217,7 @@ export default function PdfEditor({
     const measure = () => {
       const style = getComputedStyle(container);
       const w = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      if (w > 0) setBaseWidth(Math.max(320, Math.min(1100, Math.floor(w))));
+      if (w > 0) setBaseWidth(Math.max(240, Math.min(1100, Math.floor(w))));
     };
     measure();
     // Nicht nur das Fenster ändert die Breite: Das Seitenpanel erscheint erst nach dem Laden.
@@ -258,10 +262,10 @@ export default function PdfEditor({
         setTexts(seeded);
         initialTextItemsRef.current = seeded;
         initialTextsRef.current = JSON.stringify(seeded.map(normText));
-        // Restliche Felder fürs Panel / feste Overlays.
+        // Restliche Felder fürs Panel / feste Overlays (inkl. schreibgeschützter Freitextfelder).
         const init: Record<string, string | boolean> = {};
         for (const f of fs) {
-          if (f.appText) continue;
+          if (f.appText && !f.readOnly) continue;
           if (f.type === "checkbox") init[f.name] = Boolean(f.value);
           else init[f.name] = typeof f.value === "string" ? f.value : "";
         }
@@ -431,6 +435,10 @@ export default function PdfEditor({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    onBusyChange?.(saving);
+    return () => onBusyChange?.(false);
+  }, [saving, onBusyChange]);
 
   // Neu laden, Tab schließen oder „Zurück“ verwarfen den Entwurf ohne Rückfrage; `onClose` fragt nach.
   useUnsavedGuard(dirty, onClose);
@@ -491,6 +499,7 @@ export default function PdfEditor({
           setReloadKey((k) => k + 1);
           router.refresh();
         } else {
+          onBusyChange?.(false);
           onDirtyChange?.(false);
           router.refresh();
           onClose();
@@ -522,7 +531,7 @@ export default function PdfEditor({
   const controls: Control[] = [];
   if (editable) {
     for (const f of fields) {
-      if (f.readOnly || f.appText) continue;
+      if (f.appText && !f.readOnly) continue;
       if (f.type === "text") {
         for (const w of widgetsOf(f)) {
           textWidgets.push({
@@ -532,11 +541,12 @@ export default function PdfEditor({
             sizeRatio: f.sizeRatio ?? 0.02,
             multiline: f.multiline,
             maxLength: f.maxLength,
+            readOnly: f.readOnly,
           });
         }
       } else if (f.type === "checkbox") {
         for (const w of widgetsOf(f)) {
-          controls.push({ kind: "checkbox", name: f.name, page: w.page, rect: w.rect });
+          controls.push({ kind: "checkbox", name: f.name, page: w.page, rect: w.rect, readOnly: f.readOnly });
         }
       } else if (f.type === "dropdown" || f.type === "optionlist") {
         for (const w of widgetsOf(f)) {
@@ -546,6 +556,7 @@ export default function PdfEditor({
             page: w.page,
             rect: w.rect,
             options: f.options ?? [],
+            readOnly: f.readOnly,
           });
         }
       } else if (f.type === "radio" && f.optionWidgets?.length) {
@@ -556,6 +567,7 @@ export default function PdfEditor({
             page: ow.page,
             rect: ow.rect,
             optionValue: ow.value,
+            readOnly: f.readOnly,
           });
         }
       }
@@ -567,7 +579,7 @@ export default function PdfEditor({
     ...controls.map((c) => c.name),
   ]);
   const panelFields = fields.filter(
-    (f) => !f.appText && !placedNames.has(f.name),
+    (f) => f.type !== "other" && (!f.appText || f.readOnly) && !placedNames.has(f.name),
   );
 
   const onChangeField = (name: string, value: string | boolean) =>
@@ -576,7 +588,7 @@ export default function PdfEditor({
   return (
     <div data-live-refresh-managed data-live-refresh-dirty={dirty} data-live-refresh-block={dirty||saving} className="flex h-full flex-col">
       {/* Toolbar */}
-      <div className="grid grid-cols-3 items-center gap-2 border-b border-subtle bg-surface px-3 py-2.5 text-sm sm:flex sm:min-h-14 sm:flex-wrap sm:px-4">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-subtle bg-surface px-3 py-2 text-sm sm:min-h-14 sm:gap-2 sm:px-4 sm:py-2.5">
         {/* Dateiname nur auf Desktop — auf Mobil ist der Platz für die
             Bedienelemente reserviert (welche Datei ist aus dem Kontext klar). */}
         <span
@@ -587,22 +599,22 @@ export default function PdfEditor({
           <span className="truncate">{filename}</span>
         </span>
         {/* Zoom bleibt als Einheit zusammen (bricht nicht zwischen − % + um). */}
-        <div className="flex items-center justify-between gap-0.5 rounded-lg bg-neutral-100 p-px sm:justify-start">
+        <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-neutral-100 p-px">
           <button
             type="button"
-            className="inline-flex h-7 w-8 items-center justify-center rounded-md text-secondary transition-colors duration-fast hover:bg-surface hover:text-primary"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors duration-fast hover:bg-surface hover:text-primary sm:w-8"
             onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}
             aria-label="Verkleinern"
             title="Verkleinern"
           >
             <Icon icon={ZoomOut} />
           </button>
-          <span className="w-12 text-center text-small font-medium tabular-nums text-primary">
+          <span className="w-10 text-center text-small font-medium tabular-nums text-primary sm:w-12">
             {Math.round(zoom * 100)}%
           </span>
           <button
             type="button"
-            className="inline-flex h-7 w-8 items-center justify-center rounded-md text-secondary transition-colors duration-fast hover:bg-surface hover:text-primary"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors duration-fast hover:bg-surface hover:text-primary sm:w-8"
             onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}
             aria-label="Vergrößern"
             title="Vergrößern"
@@ -655,10 +667,8 @@ export default function PdfEditor({
           </>
         )}
 
-        {/* Auf Mobil lösen sich diese drei per display:contents in das 3-Spalten-
-            Grid auf (gleich große Zellen wie Zoom/Text/Signieren). Ab sm: wieder
-            als rechtsbündige Gruppe. */}
-        <div className="contents sm:ml-auto sm:flex sm:items-center sm:gap-2">
+        {/* Rechtsbündige Aktionen; brechen auf schmalen Bildschirmen sauber um ohne Clipping. */}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
           <a
             href={src}
             download={filename}
@@ -666,7 +676,7 @@ export default function PdfEditor({
             title="PDF herunterladen"
           >
             <Icon icon={Download} />
-            Herunterladen
+            <span className="max-[379px]:sr-only">Herunterladen</span>
           </a>
           {editable && (
             <button
@@ -682,6 +692,7 @@ export default function PdfEditor({
           <button
             type="button"
             className="btn-secondary btn-sm"
+            disabled={saving}
             onClick={onClose}
           >
             Schließen
@@ -695,7 +706,7 @@ export default function PdfEditor({
         </div>
       )}
       {editable && fieldsError && (
-        <div className="border-b border-warning-200 bg-warning-50 px-4 py-2 text-sm text-warning-800">
+        <div role="alert" className="border-b border-warning-200 bg-warning-50 px-4 py-2 text-sm text-warning-800">
           Die Formularfelder dieses PDFs konnten nicht gelesen werden. Freitext und
           Signatur sind weiterhin möglich.
         </div>
@@ -706,7 +717,7 @@ export default function PdfEditor({
         {/* Seiten */}
         <div ref={containerRef} data-pdf-pages className="min-h-0 min-w-0 flex-1 overflow-auto bg-neutral-800 p-4 [scrollbar-gutter:stable] sm:p-6">
           {loadError ? (
-            <p className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-secondary">
+            <p role="alert" className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-secondary">
               PDF konnte nicht geladen werden.{" "}
               <a href={src} target="_blank" rel="noopener" className="text-brand-600 underline">
                 In neuem Tab öffnen
@@ -720,7 +731,7 @@ export default function PdfEditor({
               onLoadSuccess={(pdf) => void handleDocumentLoad(pdf as unknown as Parameters<typeof handleDocumentLoad>[0])}
               onLoadError={() => setLoadError(true)}
               loading={<p className="p-6 text-center text-sm text-neutral-300">PDF wird geladen…</p>}
-              error={<p className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-red-700">Fehler beim Laden.</p>}
+              error={<p role="alert" className="mx-auto max-w-md rounded-lg bg-surface p-6 text-sm text-red-700">Fehler beim Laden.</p>}
             >
               {pageRatios.map((ratio, i) => (
                 <PageLayer
@@ -739,7 +750,7 @@ export default function PdfEditor({
                   hasCert={hasCert}
                   onSelectSlot={selectSignatureSlot}
                   editable={editable}
-                  editFormFields={editable && !signOnly}
+                  editFormFields={editable && !signOnly && !fieldsError && (textWidgets.length > 0 || controls.length > 0 || fields.some((f) => f.appText && !f.readOnly))}
                   onAddText={addText}
                   onMoveText={moveText}
                   onResizeText={resizeText}
@@ -1024,15 +1035,17 @@ function PageLayer({
   }
   function onPointerUp() {
     if (!draw) return;
-    const x = Math.min(draw.x0, draw.x1);
-    const y = Math.min(draw.y0, draw.y1);
+    let x = Math.min(draw.x0, draw.x1);
+    let y = Math.min(draw.y0, draw.y1);
     let w = Math.abs(draw.x1 - draw.x0);
     let hh = Math.abs(draw.y1 - draw.y0);
     setDraw(null);
-    // Zu kleiner Bereich (nur Klick) → sinnvolle Standardgröße.
+    // Zu kleiner Bereich (nur Klick) → feste Größe in PDF-Punkten (zoomunabhängig) und innerhalb der Seite.
     if (w < 0.04 || hh < 0.02) {
       w = 0.28;
-      hh = 74 / Math.max(1, h);
+      hh = Math.min(0.25, 64 / Math.max(1, ptH || 842));
+      x = Math.min(x, Math.max(0, 1 - w));
+      y = Math.min(y, Math.max(0, 1 - hh));
     }
     onDrawSign({ page: pageIndex, xRatio: x, yRatio: y, wRatio: w, hRatio: hh });
   }
@@ -1054,6 +1067,7 @@ function PageLayer({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={() => setDraw(null)}
         className="relative bg-white"
         style={{
           width,
@@ -1103,20 +1117,27 @@ function PageLayer({
           return (
             <div
               key={`${tw.name}-${idx}`}
-              className="absolute z-10 overflow-hidden rounded-sm bg-white/60 ring-1 ring-inset ring-emerald-400/70"
+              className={
+                tw.readOnly
+                  ? "pointer-events-none absolute z-10 overflow-hidden"
+                  : "absolute z-10 overflow-hidden rounded-sm bg-white/60 ring-1 ring-inset ring-emerald-400/70"
+              }
               style={{
                 left: `${r.xRatio * 100}%`,
                 top: `${r.yRatio * 100}%`,
                 width: `${r.wRatio * 100}%`,
                 height: `${r.hRatio * 100}%`,
               }}
-              title={`Feld: ${tw.name}`}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
+              title={tw.readOnly ? `${tw.name} (schreibgeschützt)` : `Feld: ${tw.name}`}
+              onClick={tw.readOnly ? undefined : (e) => e.stopPropagation()}
+              onPointerDown={tw.readOnly ? undefined : (e) => e.stopPropagation()}
             >
               <textarea
+                aria-label={tw.name}
+                readOnly={tw.readOnly}
+                tabIndex={tw.readOnly ? -1 : undefined}
                 value={typeof v === "string" ? v : ""}
-                onChange={(e) => onChangeField(tw.name, fieldText(e.target.value, tw))}
+                onChange={tw.readOnly ? undefined : (e) => onChangeField(tw.name, fieldText(e.target.value, tw))}
                 onKeyDown={(e) => {
                   // Einzeilige PDF-Felder können keinen Umbruch speichern.
                   if (e.key === "Enter" && !tw.multiline) e.preventDefault();
@@ -1155,12 +1176,14 @@ function PageLayer({
               <input
                 key={`cb-${c.name}-${idx}`}
                 type="checkbox"
+                aria-label={c.name}
+                disabled={c.readOnly}
                 checked={Boolean(fieldValues[c.name])}
-                onChange={(e) => onChangeField(c.name, e.target.checked)}
+                onChange={c.readOnly ? undefined : (e) => onChangeField(c.name, e.target.checked)}
                 onClick={stop}
                 onPointerDown={stop}
-                title={`Feld: ${c.name}`}
-                className="absolute z-10 m-0 cursor-pointer accent-brand-600"
+                title={c.readOnly ? `${c.name} (schreibgeschützt)` : `Feld: ${c.name}`}
+                className={`absolute z-10 m-0 accent-brand-600 ${c.readOnly ? "pointer-events-none" : "cursor-pointer"}`}
                 style={pos}
               />
             );
@@ -1173,12 +1196,14 @@ function PageLayer({
             return (
               <select
                 key={`sel-${c.name}-${idx}`}
+                aria-label={c.name}
+                disabled={c.readOnly}
                 value={val}
-                onChange={(e) => onChangeField(c.name, e.target.value)}
+                onChange={c.readOnly ? undefined : (e) => onChangeField(c.name, e.target.value)}
                 onClick={stop}
                 onPointerDown={stop}
-                title={`Feld: ${c.name}`}
-                className="absolute z-10 rounded-sm border border-emerald-400/70 bg-white/90 px-0.5 text-xs"
+                title={c.readOnly ? `${c.name} (schreibgeschützt)` : `Feld: ${c.name}`}
+                className={`absolute z-10 rounded-sm px-0.5 text-xs ${c.readOnly ? "pointer-events-none bg-transparent" : "border border-emerald-400/70 bg-white/90"}`}
                 style={pos}
               >
                 <option value="">—</option>
@@ -1195,13 +1220,15 @@ function PageLayer({
             <input
               key={`rd-${c.name}-${c.optionValue}-${idx}`}
               type="radio"
+              aria-label={`${c.name}: ${c.optionValue}`}
+              disabled={c.readOnly}
               name={`rg-${c.name}`}
               checked={fieldValues[c.name] === c.optionValue}
-              onChange={() => onChangeField(c.name, c.optionValue)}
+              onChange={c.readOnly ? undefined : () => onChangeField(c.name, c.optionValue)}
               onClick={stop}
               onPointerDown={stop}
-              title={`${c.name}: ${c.optionValue}`}
-              className="absolute z-10 m-0 cursor-pointer accent-brand-600"
+              title={c.readOnly ? `${c.name}: ${c.optionValue} (schreibgeschützt)` : `${c.name}: ${c.optionValue}`}
+              className={`absolute z-10 m-0 accent-brand-600 ${c.readOnly ? "pointer-events-none" : "cursor-pointer"}`}
               style={pos}
             />
           );
@@ -1314,6 +1341,7 @@ function PageLayer({
               onClick={onRemoveSign}
               className="absolute -right-2 -top-2 h-4 w-4 rounded-full bg-red-600 text-[10px] leading-4 text-white"
               title="Signatur entfernen"
+              aria-label="Signatur entfernen"
             >
               ×
             </button>
@@ -1355,6 +1383,8 @@ function FreeTextBox({
   onRemove: () => void;
 }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const stopDragRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => { stopDragRef.current?.(); }, []);
   const pt = pageH / pagePt; // px je pt beim aktuellen Zoom
   const fontPx = Math.max(1, item.sizeRatio * pageH);
   const sizePt = Math.round(item.sizeRatio * pagePt);
@@ -1401,7 +1431,10 @@ function FreeTextBox({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      if (stopDragRef.current === end) stopDragRef.current = null;
     };
+    stopDragRef.current?.();
+    stopDragRef.current = end;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
@@ -1420,6 +1453,7 @@ function FreeTextBox({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <span
+        aria-hidden="true"
         onPointerDown={startDrag}
         className="absolute -left-4 top-0 flex h-5 w-4 cursor-move select-none items-center justify-center rounded-l bg-brand-200 text-[10px] text-brand-700"
         style={{ touchAction: "none" }}
@@ -1487,6 +1521,7 @@ function FreeTextBox({
         onClick={onRemove}
         className="absolute -right-2 -top-2 h-4 w-4 rounded-full bg-red-600 text-[10px] leading-4 text-white"
         title="Text entfernen"
+        aria-label="Text entfernen"
       >
         ×
       </button>

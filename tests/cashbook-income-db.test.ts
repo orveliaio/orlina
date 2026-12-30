@@ -125,10 +125,10 @@ test("the previous year's closing balance is offered as opening balance of the n
   await db.insert(s.financePlanItems).values([{ financeBoardId: finance.id, kind: "income", haushaltstitel: "100", title: "Beiträge", plannedAmount: 100_000, position: 0 }]);
   const [previous] = await db.insert(s.cashbooks).values({ name: "Vorjahr", year: 2040, ownerId: admin.id, accountId: account.id, openingBalance: 50_000, config: defaultCashbookConfig }).returning();
   const [next] = await db.insert(s.cashbooks).values({ name: "Folgejahr", year: 2041, ownerId: admin.id, accountId: account.id, config: defaultCashbookConfig }).returning();
-  assert.equal(await previousYearClosing(previous), null, "no earlier cashbook");
+  assert.equal(await previousYearClosing(admin, previous), null, "no earlier cashbook");
   await postCashbookIncome(admin, previous.id, { amount: 70_000, budgetTitle: "100", holder: "Hochschule", purpose: "" }, "2040-05-02", "BESTÄTIGEN");
   await db.insert(s.cashbookEntries).values({ cashbookId: previous.id, creatorId: admin.id, state: "posted", role: "speaker", authorizedAt: new Date(), data: { cardId: null, business: true, number: "G1", receiptIds: [], amount: 20_000, budgetTitle: "1200", holder: "Muster", iban: "DE89370400440532013000", bank: "Bank", purpose: "", place: "", date: "" } });
-  const closing = await previousYearClosing(next);
+  const closing = await previousYearClosing(admin, next);
   assert.deepEqual(closing && [closing.year, closing.balance, closing.closed], [2040, 100_000, false]);
   // Account model: the finance overview of the account and year shows the income.
   const data = await loadFinanceData(finance);

@@ -10,6 +10,7 @@ import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import { doneSinceForStatus } from "@/lib/done-archive";
 import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
 import { LoanCapacityError, loanActivationError, syncLoanFromCard } from "@/lib/inventory-loans";
+import { parseDbId } from "@/lib/ids";
 import { archiveAfterCommit } from "@/lib/archive";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -67,6 +68,7 @@ export async function writeColumnOrder(tx: Tx, current: { id: number; position: 
  * kommt eine verschobene Karte ans Ende der Spalte.
  */
 export async function moveCard(user: User, cardId: number, statusId: number, orderedIds?: number[]): Promise<{ boardId: number; changed: boolean } | null> {
+  if (parseDbId(cardId) == null || parseDbId(statusId) == null) return null;
   const [card] = await db.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).limit(1);
   if (!card) return null;
   const board = await getBoardById(card.boardId);

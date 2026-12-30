@@ -9,6 +9,7 @@ import { listPublicLocations } from "@/lib/public-application-submission";
 import { boardRoleIssues } from "@/lib/application-board-roles";
 import { acceptsApplications } from "@/lib/location-board-fields";
 import { activeRows } from "@/lib/trash-visibility";
+import { parseDbId } from "@/lib/ids";
 import { sanitizeMultiLine } from "@/lib/text";
 
 export class PortalSettingsError extends Error {}
@@ -27,7 +28,7 @@ export async function saveApplicationSettings(user: User, input: { revision: num
   const rawUrl = typeof input.privacyUrl === "string" ? input.privacyUrl.trim() : "";
   let privacyUrl: string | null = null;
   if (rawUrl) {
-    try { const url = new URL(rawUrl); if (!["https:", "http:"].includes(url.protocol)) throw new Error(); privacyUrl = url.toString(); }
+    try { const url = new URL(rawUrl); if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) throw new Error(); privacyUrl = url.toString(); }
     catch { throw new PortalSettingsError("Bitte einen gültigen Link zur Datenschutzerklärung (http/https) eingeben."); }
   }
   return db.transaction(async (tx) => {
@@ -45,12 +46,12 @@ export type PortalLocation = { id: number; name: string; thresholdCents: number;
  * vollständig geroutet (gleiche Quelle wie bisher), Antragsboard mit Finanzantrag
  * und Studierendenausweis sowie vollständigen Pflichtspalten.
  */
-export async function listPortalLocations(): Promise<PortalLocation[]> {
-  const [moduleState] = await db.select().from(applicationFormModules).where(eq(applicationFormModules.id, 1));
+export async function listPortalLocations(reader: Pick<typeof db, "select"> = db): Promise<PortalLocation[]> {
+  const [moduleState] = await reader.select().from(applicationFormModules).where(eq(applicationFormModules.id, 1));
   if (moduleState?.activeModule !== "finance") return [];
-  const routed = await listPublicLocations({ includeFinance: true });
+  const routed = await listPublicLocations({ includeFinance: true, reader });
   if (!routed.length) return [];
-  const rows = await db.select({ id: locations.id, name: locations.name, thresholdCents: locations.offerThresholdCents, boardId: boards.id, board: boards })
+  const rows = await reader.select({ id: locations.id, name: locations.name, thresholdCents: locations.offerThresholdCents, boardId: boards.id, board: boards })
     .from(locations).innerJoin(boards, and(activeRows.boards, eq(boards.id, locations.targetBoardId)))
     .where(and(inArray(locations.id, routed.map((row) => row.id)), eq(locations.module, "finance")));
   const result: PortalLocation[] = [];
@@ -58,7 +59,7 @@ export async function listPortalLocations(): Promise<PortalLocation[]> {
     const match = rows.find((candidate) => candidate.id === row.id);
     if (!match) continue;
     if (!acceptsApplications(match.board)) continue;
-    if ((await boardRoleIssues(match.board)).length) continue;
+    if ((await boardRoleIssues(match.board, reader)).length) continue;
     result.push({ id: match.id, name: match.name, thresholdCents: match.thresholdCents, boardId: match.boardId });
   }
   return result;
@@ -66,6 +67,7 @@ export async function listPortalLocations(): Promise<PortalLocation[]> {
 
 export async function setOfferThreshold(user: User, locationId: number, cents: number) {
   if (!user.isActive || user.role !== "admin") throw new PortalSettingsError("Nur Administrationskonten verwalten Standorte.");
+  if (parseDbId(locationId) == null) throw new PortalSettingsError("Standort nicht gefunden.");
   if (!Number.isSafeInteger(cents) || cents < 0 || cents > 100_000_000) throw new PortalSettingsError("Bitte einen Betrag zwischen 0 € und 1.000.000 € eingeben.");
   const [row] = await db.update(locations).set({ offerThresholdCents: cents }).where(and(activeRows.locations, eq(locations.id, locationId), eq(locations.module, "finance"))).returning({ id: locations.id });
   if (!row) throw new PortalSettingsError("Standort nicht gefunden.");

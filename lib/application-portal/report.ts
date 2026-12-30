@@ -10,7 +10,10 @@ import type { Card } from "@/lib/db/schema";
 const day = (value: string) => value ? value.split("-").reverse().join(".") : "—";
 
 /** Faktenzeilen des Antragsdeckblatts, null für Karten ohne Portal-Antrag. */
-export async function portalCoverRows(card: Pick<Card, "id" | "number" | "title" | "lockedAt" | "applicationDecision" | "decidedAt" | "withdrawnAt">): Promise<[string, string][] | null> {
+export async function portalCoverRows(
+  card: Pick<Card, "id" | "number" | "title" | "lockedAt" | "applicationDecision" | "decidedAt" | "withdrawnAt">,
+  visible?: ReadonlySet<string>,
+): Promise<[string, string][] | null> {
   const version = await currentVersion(card.id);
   if (!version) return null;
   const payload = versionPayload(version), items = await versionItems(version.id), totals = itemTotals(items);
@@ -23,7 +26,7 @@ export async function portalCoverRows(card: Pick<Card, "id" | "number" | "title"
     return `beantragt ${formatCents(requested)}, ${!pending ? `genehmigt ${formatCents(approved)}` : open === group.length ? "Genehmigung noch offen" : `bisher genehmigt ${formatCents(approved)} (${open} von ${group.length} Positionen noch offen)`}`;
   };
   return [
-    ["Antragsnummer", card.number ?? "Ohne Antragsnummer"],
+    ...(!visible || visible.has("number") ? [["Antragsnummer", card.number ?? "Ohne Antragsnummer"] as [string, string]] : []),
     ["Fassung", `${version.version} vom ${version.submittedAt.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}`],
     ["Titel", card.title],
     ["Antragsteller/in", payload.applicant.name],

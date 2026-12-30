@@ -16,6 +16,7 @@ import { zip } from "@/lib/zip";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
 import { attachmentArchiveLayout } from "@/lib/attachment-organization";
+import { verifyStoredApplicationPdf } from "@/lib/application-portal/verify";
 import { parseApiId } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -61,20 +62,28 @@ export async function GET(
   const files: { name: string; data: Buffer }[] = [];
   let total = 0;
   for (const { attachment: a, name } of layout.files) {
+    let data: Buffer;
     try {
-      const data = await readFile(absPath(a.path));
-      total += data.length;
-      if (total > ZIP_MAX_TOTAL_BYTES) {
-        // Alles wird im Speicher gepackt → Gesamtgröße deckeln (RAM-/Zip64-Schutz).
-        return new Response(
-          "Die Dokumente sind zu groß für ein gemeinsames ZIP.",
-          { status: 413 },
-        );
-      }
-      files.push({ name, data });
+      data = await readFile(absPath(a.path));
     } catch {
       // Datei fehlt physisch — überspringen
+      continue;
     }
+    if (a.mime === "application/pdf" && !(await verifyStoredApplicationPdf(a.id, data))) {
+      return new Response(
+        "Eine gespeicherte Datei ist beschädigt oder wurde verändert. Bitte die Administration informieren.",
+        { status: 409 },
+      );
+    }
+    total += data.length;
+    if (total > ZIP_MAX_TOTAL_BYTES) {
+      // Alles wird im Speicher gepackt → Gesamtgröße deckeln (RAM-/Zip64-Schutz).
+      return new Response(
+        "Die Dokumente sind zu groß für ein gemeinsames ZIP.",
+        { status: 413 },
+      );
+    }
+    files.push({ name, data });
   }
   if (!files.length) {
     return new Response("Keine Dokumente vorhanden", { status: 404 });

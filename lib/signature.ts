@@ -5,11 +5,11 @@ import sharp from "sharp";
 import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { env } from "@/lib/env";
-import { writeStoredFile } from "@/lib/attachments";
+import { absPath, writeStoredFile } from "@/lib/attachments";
+import { detectRasterImageFormat, matchesDetectedRasterFormat } from "@/lib/raster-magic";
 
 export function signatureAbsPath(relPath: string): string {
-  return join(env.UPLOAD_DIR, relPath);
+  return absPath(relPath);
 }
 
 /**
@@ -22,10 +22,14 @@ export async function processAndSaveSignature(
   userId: number,
   input: Buffer,
 ): Promise<string> {
+  // Magic Bytes vor sharp prüfen, damit SVG/SVGZ nie an librsvg/libxml2 gelangen.
+  const detected = detectRasterImageFormat(input);
+  if (!detected) {
+    throw new Error("Nicht unterstütztes Bildformat.");
+  }
   const pipeline = sharp(input, { limitInputPixels: 24_000_000 });
   const meta = await pipeline.metadata();
-  const allowed = new Set(["jpeg", "png", "webp", "gif", "avif", "tiff"]);
-  if (!meta.format || !allowed.has(meta.format)) {
+  if (!matchesDetectedRasterFormat(detected, meta)) {
     throw new Error("Nicht unterstütztes Bildformat.");
   }
   const out = await pipeline

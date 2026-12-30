@@ -16,13 +16,17 @@ import { lockFinanceMeetings,scheduleFinancialCard,finishFinancialMove } from ".
 export async function saveFinanceConfiguration(user:User,areaId:number,boardId:number|null,sourceIds:number[],targetId:number|null,motionTemplate?:string) {
   const previous=await requireArea(user,areaId,"settings");
   if(sourceIds.length>200||sourceIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(sourceIds).size!==sourceIds.length)throw new MeetingError("Ungültige Spaltenauswahl.");
+  // Verwaltungsrechte auf dem Zielboard VOR jeder Feld-/Platzhalterprüfung verifizieren (kein Feld-Orakel).
+  let board:Awaited<ReturnType<typeof getBoardById>>|undefined;
+  if(boardId!=null) {
+    board=await getBoardById(boardId);
+    if(!board||board.inventoryBoardId!=null||!await canManageBoard(user,board))throw new MeetingError("Die Anbindung erfordert Verwaltungsrechte auf dem Antragsboard.");
+  }
   const template=motionTemplate===undefined?undefined:sanitizeMultiLine(motionTemplate);
   const visible = boardId == null ? new Set<string>() : await getVisibleFieldKeys(boardId);
-  if (boardId != null && (await getBoardById(boardId))?.isApplicationBoard) visible.add("planned_budget");
+  if (board?.isApplicationBoard) visible.add("planned_budget");
   if(template!==undefined&&!validFinanceMotion(template,boardId==null||template===previous.financeMotionTemplate&&boardId===previous.financeBoardId?new Set(financeMotionFields.map(f=>f.field)):visible))throw new MeetingError("Bitte höchstens 10.000 Zeichen und nur verfügbare Kartenfeld-Platzhalter verwenden.");
   if(boardId!=null) {
-    const board=await getBoardById(boardId);
-    if(!board||board.inventoryBoardId!=null||!await canManageBoard(user,board))throw new MeetingError("Die Anbindung erfordert Verwaltungsrechte auf dem Antragsboard.");
     const statuses=await db.select({id:boardStatuses.id}).from(boardStatuses).where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId,boardId)));
     if(targetId==null||![...sourceIds,targetId].every(id=>statuses.some(s=>s.id===id)))throw new MeetingError("Bitte gültige Quellspalten und eine Zielspalte des Antragsboards wählen.");
   }
@@ -74,7 +78,7 @@ export async function planFinanceCard(user:User,topicId:number,cardId:number,rev
     const [existing]=await tx.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(eq(meetingTopics.meetingId,meeting.id),eq(meetingTopics.financeCardId,card.id),eq(meetingTopics.transferred,false))));
     if(existing)throw new MeetingError("Diese Karte ist in der Sitzung bereits eingeplant.");
     const [max]=await tx.select({position:sql<number>`coalesce(max(${meetingTopics.position}),-1)+1`}).from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.meetingId,meeting.id)));
-    const [created]=await tx.insert(meetingTopics).values({meetingId:meeting.id,parentId:topicId,title:"Finanzantrag",motion:area.financeMotionTemplate,isFinanceItem:true,financeCardId:card.id,state:"scheduled",kind:"decision",createdBy:user.id,position:max.position}).returning({id:meetingTopics.id});
+    const [created]=await tx.insert(meetingTopics).values({meetingId:meeting.id,parentId:topicId,section:parent.section,confidential:parent.confidential,title:"Finanzantrag",motion:area.financeMotionTemplate,isFinanceItem:true,financeCardId:card.id,state:"scheduled",kind:"decision",createdBy:user.id,position:max.position}).returning({id:meetingTopics.id});
     await tx.insert(meetingTopicCards).values({topicId:created.id,cardId:card.id});
     const move=await scheduleFinancialCard(tx,user,card.id,meeting,topicId);
     return {id:created.id,...move};
