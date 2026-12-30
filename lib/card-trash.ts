@@ -16,11 +16,12 @@ export function cardTrashContext(value: unknown): CardTrashContext {
   if (!context || !Number.isSafeInteger(context.boardId) || context.boardId < 1) throw new TrashError("Der Karten-Eintrag ist nicht verfügbar.");
   return context;
 }
-export async function authorizeCardTrash(client: PoolClient, user: User, rawContext: unknown, boardId?: number) {
+export async function authorizeCardTrash(client: PoolClient, user: User, rawContext: unknown, boardId?: number, lock = true) {
   const context = cardTrashContext(rawContext);
   if (boardId !== undefined && context.boardId !== boardId) throw new TrashError("Die Karte gehört nicht zu diesem Board.");
-  const person = (await client.query("select role,is_active from users where id=$1 for share", [user.id])).rows[0];
-  const board=(await client.query("select * from boards where id=$1 and deleted_at is null for share",[context.boardId])).rows[0];
+  const share = lock ? " for share" : "";
+  const person = (await client.query(`select role,is_active from users where id=$1${share}`, [user.id])).rows[0];
+  const board=(await client.query(`select * from boards where id=$1 and deleted_at is null${share}`,[context.boardId])).rows[0];
   if(!person?.is_active||!board)throw new TrashError("Kein Schreibzugriff auf dieses Board.");
   const owner=person.role==="admin"||board.owner_id===user.id||(await client.query("select 1 from board_owners where board_id=$1 and user_id=$2",[board.id,user.id])).rowCount;
   const grant=owner||(await client.query("select 1 from board_access a where a.board_id=$1 and a.access_level='write' and (a.user_id=$2 or exists(select 1 from user_groups ug join groups g on g.id=ug.group_id and g.deleted_at is null where ug.user_id=$2 and ug.group_id=a.group_id)) limit 1",[board.id,user.id])).rowCount;

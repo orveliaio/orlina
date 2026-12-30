@@ -5,6 +5,7 @@
 
 import { useState, useTransition } from "react";
 import { callAction } from "@/components/callAction";
+import { sanitizeSingleLine } from "@/lib/text";
 import {
   setBoardNumberingAction,
   type State,
@@ -45,7 +46,7 @@ function preview(c: FormCfg): string {
 }
 
 function cleanLine(value: string, max: number): string {
-  return value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return sanitizeSingleLine(value).slice(0, max);
 }
 
 function normalizeCfg(c: FormCfg): FormCfg {

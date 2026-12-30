@@ -54,9 +54,9 @@ async function lockMeetingParent(client:PoolClient,kind:TrashKind,id:number){
 }
 /** Unterregister vor dem Beschluss sperren, in derselben Reihenfolge wie lib/resolutions/service.ts. */
 async function lockRegister(client:PoolClient,resolutionId:number){await client.query("select id from resolution_registers where id=(select register_id from resolutions where id=$1) for update",[resolutionId]);}
-async function authorize(client:PoolClient,user:User,kind:TrashKind,row:ResourceRow){
+async function authorize(client:PoolClient,user:User,kind:TrashKind,row:ResourceRow,lock=true){
  if(kind==="card"){
-  await authorizeCardTrash(client,user,{boardId:row.board_id});
+  await authorizeCardTrash(client,user,{boardId:row.board_id},undefined,lock);
   if(row.locked_at)throw new TrashError("Diese Karte ist dauerhaft gesperrt und kann nicht gelöscht werden.");
  }else if(kind==="board"){
   if(row.is_application_board&&user.role!=="admin")throw new TrashError("Antragsboards dürfen nur durch Administrationskonten gelöscht werden.");
@@ -71,7 +71,7 @@ async function authorize(client:PoolClient,user:User,kind:TrashKind,row:Resource
   try{await requireRoadmap(user,kind==="roadmap"?row.id:row.roadmap_id!,kind==="roadmap"?"manage":"write",drizzle(client));}
   catch(error){if(error instanceof RoadmapError)throw new TrashError(kind==="roadmap"?"Nur Eigentümer und Admins dürfen dieses Vorhaben löschen.":"Kein Schreibzugriff auf dieses Vorhaben.");throw error;}
  }
- else if(kind==="resolution"){const level=await resolutionLevel(client,user,row.register_id!);if(level!=="write")throw new TrashError("Kein Schreibzugriff auf dieses Beschlussregister.");}
+ else if(kind==="resolution"){const level=await resolutionLevel(client,user,row.register_id!,lock);if(level!=="write")throw new TrashError("Kein Schreibzugriff auf dieses Beschlussregister.");}
  else if(kind==="meeting")await requireMeeting(user,row.id,"manage");
  else if(kind==="topic")await requireTopic(user,row.id,true);
  else if(kind.endsWith("_template")){if(!["admin","template_manager"].includes(user.role))throw new TrashError("Keine Vorlagenverwaltung.");}
@@ -79,8 +79,8 @@ async function authorize(client:PoolClient,user:User,kind:TrashKind,row:Resource
 }
 async function routingBlocker(client:PoolClient,boardIds:number[]){if(!boardIds.length)return;for(const table of ["locations","feedback_areas"]){const row=(await client.query(`select name from ${table} where target_board_id=any($1) and deleted_at is null limit 1`,[boardIds])).rows[0];if(row)throw new TrashError(`Ein Standort oder Feedback-Bereich („${row.name}“) verwendet dieses Board. Bitte zuerst das Routing umstellen.`);}}
 /** Live-Zugriffsstufe auf ein Unterregister des Beschlussregisters (lib/resolutions/access.ts). */
-async function resolutionLevel(client:PoolClient,user:User,registerId:number):Promise<"read"|"write"|null>{
- if(!(await client.query("select 1 from resolution_registers where id=$1 and deleted_at is null for share",[registerId])).rowCount)return null;
+async function resolutionLevel(client:PoolClient,user:User,registerId:number,lock=true):Promise<"read"|"write"|null>{
+ if(!(await client.query(`select 1 from resolution_registers where id=$1 and deleted_at is null${lock?" for share":""}`,[registerId])).rowCount)return null;
  if(user.role==="admin")return "write";
  const rows=(await client.query("select a.access_level from resolution_register_access a where a.register_id=$1 and (a.user_id=$2 or a.group_id in (select ug.group_id from user_groups ug join groups g on g.id=ug.group_id and g.deleted_at is null where ug.user_id=$2))",[registerId,user.id])).rows;
  return rows.some(row=>row.access_level==="write")?"write":rows.length?"read":null;
@@ -110,7 +110,8 @@ export async function moveToTrash(user:User,kind:TrashKind,id:number,confirmatio
    if(await owns(client,user,"board",peek))throw new TrashError("Antragsboards dürfen nur durch Administrationskonten gelöscht werden.");
    throw new TrashError(deniedDelegated);
   }
-  try{await authorize(client,user,kind,peek);}
+  // Im Pre-Lock-Peek keine FOR-SHARE-Sperren setzen (verhindert Lock-Upgrade-Deadlock bei resolution und AB-BA bei card/transferCards).
+  try{await authorize(client,user,kind,peek,false);}
   catch(authErr){
    if(authErr instanceof TrashError||authErr instanceof MeetingError){
     // Zustandsmeldungen für Berechtigte (gesperrt, abgeschlossen, weitergegeben) bewahren; reine Zugriffs-/Existenzfehler vereinheitlichen.
@@ -127,7 +128,8 @@ export async function moveToTrash(user:User,kind:TrashKind,id:number,confirmatio
   if(kind==="resolution")await lockRegister(client,id);
   const lockedMeetingId=await lockMeetingParent(client,kind,id);
   const row=(await client.query<ResourceRow>(`select * from ${table} where id=$1 and deleted_at is null for update`,[id])).rows[0];if(!row)throw new TrashError(deniedDelegated);
-  await authorize(client,user,kind,row);
+  if(kind==="card"&&cardBoard!==row.board_id)throw new TrashError("Die Karte wurde zwischenzeitlich verschoben. Bitte neu laden.");
+  await authorize(client,user,kind,row,true);
   if(kind==="topic"&&(row.meeting_id??null)!==lockedMeetingId)throw new TrashError("Das Thema wurde zwischenzeitlich verschoben. Bitte neu laden.");
   // Gesperrte Haushaltsjahr-Bestände und das Archiv sind unlöschbar (Migration 0119).
   const closedRow=(kind==="board"||kind==="finance"||kind==="cashbook")&&(row as {closed_at?:Date|null}).closed_at!=null;

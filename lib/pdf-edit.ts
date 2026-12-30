@@ -372,13 +372,10 @@ async function applyPdfEditsToDocument(doc: PDFDocument, edits: PdfEdits): Promi
           field = form.getFields().find((candidate) => candidate.acroField.dict === origDict) ?? field;
           fieldsByName.set(fe.name, field);
         }
+        // Feld- und Widget-Level-/DA vor jeder pdf-lib-Bearbeitung absichern (Schutz gegen tfRegex & colorRegex O(N^5)).
+        sanitizeFieldAppearanceDa(field);
         if (field instanceof PDFTextField) {
           const multiline = isMultilineField(field);
-          // Überlanges/kaputtes /DA vor pdf-lib-Aufrufen normalisieren (pdf-lib's interner tfRegex ist ReDoS-anfällig).
-          const rawDa = inheritedPdfKey(field.acroField.dict, "DA");
-          if ((rawDa instanceof PDFString || rawDa instanceof PDFHexString) && rawDa.asString().length > MAX_DA_RAW_BYTES) {
-            field.acroField.setDefaultAppearance("/Helv 11 Tf 0 g");
-          }
           // Mehrzeilen-Felder mit Auto-/absurd großer Schrift auf eine
           // vernünftige feste Größe setzen — sonst bäckt pdf-lib beim Speichern
           // eine riesige Größe ein (Fließtext-Felder sind dann unbrauchbar groß).
@@ -482,6 +479,7 @@ async function applyPdfEditsToDocument(doc: PDFDocument, edits: PdfEdits): Promi
           continue;
         }
         if (multiline) existing.enableMultiline();
+        sanitizeFieldAppearanceDa(existing);
         const widget = existing.acroField.getWidgets()[0];
         if (widget) widget.setRectangle(rect);
         existing.setFontSize(size);
@@ -539,14 +537,23 @@ export function refreshFieldAppearances(form: PDFForm, priorityFields?: Readonly
   let untouchedBudget = MAX_UNTOUCHED_APPEARANCE_RAW_BYTES;
   for (const field of form.getFields()) {
     try {
+      const kidsInfo = inspectFieldKids(field);
+      // Manipulierte/duplizierte /Kids-Arrays dürfen niemals tausende Appearance-Streams erzeugen.
+      if (kidsInfo.unsafe || kidsInfo.hasDuplicates) continue;
       const isPriority = priorityDicts?.has(field.acroField.dict) ?? false;
       const rawDa = inheritedPdfKey(field.acroField.dict, "DA");
-      const oversizedDa = (rawDa instanceof PDFString || rawDa instanceof PDFHexString) && rawDa.asString().length > MAX_DA_RAW_BYTES;
+      const unsafeDa = !isSafeDefaultAppearance(rawDa) || kidsInfo.widgets.some((w) => !isSafeDefaultAppearance(w.dict.lookup(PDFName.of("DA"))));
       if (!isPriority) {
-        if (oversizedDa) continue;
+        if (unsafeDa) continue;
         const rawV = inheritedPdfKey(field.acroField.dict, "V");
         if (hasOversizedPdfString(rawV)) continue;
-        const estBytes = rawV instanceof PDFString || rawV instanceof PDFHexString ? rawV.asString().length : 64;
+        let optBytes = 0;
+        if (field instanceof PDFOptionList || field instanceof PDFDropdown) {
+          const optCheck = isSafeChoiceOptions(field);
+          if (!optCheck.safe) continue;
+          optBytes = optCheck.totalRawBytes;
+        }
+        const estBytes = (rawV instanceof PDFString || rawV instanceof PDFHexString ? rawV.asString().length : 64) + optBytes;
         if (untouchedBudget <= 0 || estBytes > untouchedBudget) continue;
         if (field.needsAppearancesUpdate()) {
           untouchedBudget -= Math.max(64, estBytes);
@@ -554,7 +561,8 @@ export function refreshFieldAppearances(form: PDFForm, priorityFields?: Readonly
         }
         continue;
       }
-      if (oversizedDa) field.acroField.setDefaultAppearance("/Helv 11 Tf 0 g");
+      if (unsafeDa) sanitizeFieldAppearanceDa(field);
+      if ((field instanceof PDFOptionList || field instanceof PDFDropdown) && !isSafeChoiceOptions(field).safe) continue;
       if (field.needsAppearancesUpdate()) field.defaultUpdateAppearances(font);
     } catch {
       // Feldwerte können vertraulich sein: weder Wert noch Fehlertext protokollieren.
@@ -603,11 +611,103 @@ export type FieldMeta = {
 const MAX_READ_FIELDS = 2_000;
 const MAX_FIELD_NAME_RAW_BYTES = 4_096;
 const MAX_DA_RAW_BYTES = 512;
+const MAX_WIDGETS_PER_FIELD = 500;
 const MAX_NAME_RAW_BYTES = 1_024;
 const MAX_FIELD_RAW_STRING_BYTES = 65_536;
 const MAX_FIELD_OPTIONS = 500;
 const MAX_CHOICE_TOTAL_CHARS = 256_000;
 const MAX_TOTAL_FIELD_CHARS = 2_000_000;
+
+/**
+ * Prüft ein `/DA`-Wörterbuchobjekt gegen `pdf-lib`s interne Regexes (`tfRegex` und
+ * `colorRegex` mit O(N^5)-Backtracking): begrenzt Länge, Token-Zahl und Ziffernfolgen.
+ */
+function isSafeDefaultAppearance(rawDa: unknown): boolean {
+  if (!rawDa) return true;
+  if (!(rawDa instanceof PDFString || rawDa instanceof PDFHexString)) return false;
+  if (rawDa.asString().length > MAX_DA_RAW_BYTES) return false;
+  let da: string;
+  try {
+    da = rawDa.decodeText();
+  } catch {
+    return false;
+  }
+  if (/[\d.]{25,}/.test(da)) return false;
+  const trimmed = da.trim();
+  if (trimmed && trimmed.split(/\s+/).length > 24) return false;
+  return true;
+}
+
+function inspectFieldKids(field: PDFField): { unsafe: boolean; hasDuplicates: boolean; widgets: ReturnType<PDFField["acroField"]["getWidgets"]> } {
+  const rawKids = field.acroField.dict.lookup(PDFName.of("Kids"));
+  if (rawKids instanceof PDFArray && rawKids.size() > MAX_WIDGETS_PER_FIELD) {
+    return { unsafe: true, hasDuplicates: false, widgets: [] };
+  }
+  let all: ReturnType<PDFField["acroField"]["getWidgets"]>;
+  try {
+    all = field.acroField.getWidgets();
+  } catch {
+    return { unsafe: true, hasDuplicates: false, widgets: [] };
+  }
+  if (all.length > MAX_WIDGETS_PER_FIELD) {
+    return { unsafe: true, hasDuplicates: false, widgets: [] };
+  }
+  const seen = new Set<PDFDict>();
+  let hasDuplicates = false;
+  const unique: typeof all = [];
+  for (const w of all) {
+    if (seen.has(w.dict)) {
+      hasDuplicates = true;
+      continue;
+    }
+    seen.add(w.dict);
+    unique.push(w);
+  }
+  return { unsafe: false, hasDuplicates, widgets: unique };
+}
+
+/** Repariert unsichere `/DA`-Einträge auf Feld- UND Widget-Ebene (`/Kids[i]/DA`). */
+function sanitizeFieldAppearanceDa(field: PDFField): void {
+  const rawDa = inheritedPdfKey(field.acroField.dict, "DA");
+  if (!isSafeDefaultAppearance(rawDa)) {
+    field.acroField.setDefaultAppearance("/Helv 11 Tf 0 g");
+  }
+  const kidsInfo = inspectFieldKids(field);
+  for (const w of kidsInfo.widgets) {
+    if (!isSafeDefaultAppearance(w.dict.lookup(PDFName.of("DA")))) {
+      w.dict.delete(PDFName.of("DA"));
+    }
+  }
+}
+
+function isSafeChoiceOptions(field: PDFDropdown | PDFOptionList): { safe: boolean; totalRawBytes: number } {
+  const rawOpt = inheritedPdfKey(field.acroField.dict, "Opt");
+  if (!rawOpt) return { safe: true, totalRawBytes: 0 };
+  if (rawOpt instanceof PDFString || rawOpt instanceof PDFHexString) {
+    const len = rawOpt.asString().length;
+    return { safe: len <= MAX_FIELD_RAW_STRING_BYTES, totalRawBytes: len };
+  }
+  if (rawOpt instanceof PDFArray) {
+    if (rawOpt.size() > MAX_FIELD_OPTIONS) return { safe: false, totalRawBytes: MAX_CHOICE_TOTAL_CHARS + 1 };
+    let total = 0;
+    for (let i = 0; i < rawOpt.size(); i++) {
+      const entry = rawOpt.lookup(i);
+      const items = entry instanceof PDFArray
+        ? [entry.lookup(0), ...(entry.size() >= 2 ? [entry.lookup(1)] : [])]
+        : [entry];
+      for (const item of items) {
+        if (item instanceof PDFString || item instanceof PDFHexString) {
+          const len = item.asString().length;
+          if (len > MAX_FIELD_RAW_STRING_BYTES) return { safe: false, totalRawBytes: MAX_CHOICE_TOTAL_CHARS + 1 };
+          total += len;
+          if (total > MAX_CHOICE_TOTAL_CHARS) return { safe: false, totalRawBytes: total };
+        }
+      }
+    }
+    return { safe: true, totalRawBytes: total };
+  }
+  return { safe: true, totalRawBytes: 0 };
+}
 
 function inheritedPdfKey(dict: PDFDict, key: string): unknown {
   const seen = new Set<PDFDict>();
@@ -654,7 +754,8 @@ function safeDefaultAppearanceFontSize(field: PDFField): number {
   if (!da) return 0;
   const tokens = da.trim().split(/\s+/);
   for (let i = 1; i < tokens.length; i++) {
-    if (tokens[i] === "Tf" && /^\d{1,6}(?:\.\d{1,6})?$/.test(tokens[i - 1])) {
+    // Beliebig viele Nachkommastellen zulassen (Orlina/pdf-lib schreiben volle IEEE-754-Floats; da <= 512 B bleibt linear).
+    if (tokens[i] === "Tf" && /^\d{1,6}(?:\.\d+)?$/.test(tokens[i - 1])) {
       const n = Number.parseFloat(tokens[i - 1]);
       return Number.isFinite(n) ? n : 0;
     }
@@ -966,17 +1067,20 @@ export async function readPdfFields(pdf: Buffer): Promise<FieldMeta[]> {
  * bei .select() erwartet (sonst InvalidAcroFieldValueError bei Combo-Feldern).
  */
 function selectChoice(field: PDFDropdown | PDFOptionList, value: string): void {
+  if (!isSafeChoiceOptions(field).safe) {
+    throw new Error("Auswahlfeld überschreitet zulässige Größe.");
+  }
   let toSelect = value;
   let resolved = true; // konnte der Wert einer Option zugeordnet werden?
   try {
-    const raw = field.acroField.getOptions();
-    const isDisplay = raw.some(
-      (o) => (o.display ?? o.value).decodeText() === value,
-    );
-    if (!isDisplay) {
-      const byExport = raw.find((o) => o.value.decodeText() === value);
-      if (byExport) toSelect = (byExport.display ?? byExport.value).decodeText();
-      else resolved = false;
+    const entries = readChoiceEntries(field, MAX_CHOICE_TOTAL_CHARS, new WeakMap());
+    if (entries.length > 0) {
+      const isDisplay = entries.some((o) => o.display === value);
+      if (!isDisplay) {
+        const byExport = entries.find((o) => o.exportValue === value);
+        if (byExport) toSelect = byExport.display;
+        else resolved = false;
+      }
     }
   } catch {
     /* Roh-Optionen nicht lesbar — Originalwert versuchen */
@@ -1036,23 +1140,37 @@ function radioOnOptions(field: PDFField, limit = MAX_FIELD_OPTIONS): string[] {
  */
 function selectRadio(field: PDFRadioGroup, value: string): void {
   const acro = field.acroField;
-  const onValues = acro.getOnValues();
-  const direct = onValues.find((n) => n.decodeText() === value);
-  if (direct) {
-    acro.setValue(direct);
-    return;
+  // Deduplizierte, längenbegrenzte Widget-On-States statt ungekapptem acro.getOnValues()/field.select().
+  const seenDicts = new Set<PDFDict>();
+  const onValues: PDFName[] = [];
+  for (const w of acro.getWidgets()) {
+    if (seenDicts.has(w.dict)) continue;
+    seenDicts.add(w.dict);
+    const on = w.getOnValue();
+    if (on && on.asString().length <= MAX_NAME_RAW_BYTES) {
+      onValues.push(on);
+      if (safePdfNameText(on) === value) {
+        acro.setValue(on);
+        return;
+      }
+    }
+    if (seenDicts.size >= MAX_FIELD_OPTIONS) break;
   }
   try {
-    const ev = acro.getExportValues?.();
-    if (ev) {
-      const idx = ev.findIndex((s) => s.decodeText() === value);
-      if (idx >= 0 && onValues[idx]) {
-        acro.setValue(onValues[idx]);
-        return;
+    const rawOpt = inheritedPdfKey(acro.dict, "Opt");
+    if (rawOpt instanceof PDFArray && rawOpt.size() <= MAX_FIELD_OPTIONS) {
+      for (let idx = 0; idx < rawOpt.size() && idx < onValues.length; idx++) {
+        const entry = rawOpt.lookup(idx);
+        if ((entry instanceof PDFString || entry instanceof PDFHexString) && entry.asString().length <= MAX_NAME_RAW_BYTES) {
+          if (entry.decodeText() === value) {
+            acro.setValue(onValues[idx]);
+            return;
+          }
+        }
       }
     }
   } catch {
     /* ignore */
   }
-  field.select(value);
+  throw new Error("Unbekannte Radio-Option.");
 }

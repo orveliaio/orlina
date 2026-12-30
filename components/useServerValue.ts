@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 import { useCallback, useState, type SetStateAction } from "react";
+import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 
 /**
  * `useState` für ein Feld, das einen gespeicherten Wert bearbeitet: Solange hier nichts
@@ -24,11 +25,11 @@ export function useServerValue<T>(server: T, keyOf: (value: T) => string = JSON.
 /** Vergleich für Auswahlen, bei denen die Reihenfolge nichts bedeutet. */
 export const unordered = (values: Iterable<string | number>) => JSON.stringify([...values].map(String).sort());
 
-/** Vergleich für getrimmte Textfelder (inkl. CRLF-Normalisierung), damit serverseitiges Trimmen den Live-Refresh nicht einfriert. */
-export const trimmed = (value: string) => JSON.stringify(value.replace(/\r\n?/g, "\n").trim());
+/** Vergleich für mehrzeilige Textfelder gemäß `sanitizeMultiLine` (inkl. CRLF, Tab, Zero-Width und C0-Bereinigung). */
+export const trimmed = (value: string) => JSON.stringify(sanitizeMultiLine(value));
 
-/** Vergleich für einzeilige Felder, die serverseitig über `sanitizeSingleLine` (Mehrfachleerzeichen → eins) gespeichert werden. */
-export const singleLine = (value: string) => JSON.stringify(value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim());
+/** Vergleich für einzeilige Felder gemäß `sanitizeSingleLine` (inkl. Mehrfachleerzeichen, Zero-Width und C0-Bereinigung). */
+export const singleLine = (value: string) => JSON.stringify(sanitizeSingleLine(value));
 
 /** Vergleich für optionale Ganzzahlen (z. B. „05“ === „5“). */
 export const normalizedInt = (value: string) => {

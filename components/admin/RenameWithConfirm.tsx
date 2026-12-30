@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { callAction } from "@/components/callAction";
 import { Modal } from "@/components/Modal";
 import { singleLine, useServerValue } from "@/components/useServerValue";
+import { sanitizeSingleLine } from "@/lib/text";
 import { ConfirmFooter } from "@/components/ui/ConfirmParts";
 
 type State = { error?: string; success?: string };
@@ -35,7 +36,7 @@ export function RenameWithConfirm({
   const [success, setSuccess] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const normalized = name.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  const normalized = sanitizeSingleLine(name);
   const changed = normalized.length > 0 && normalized !== currentName;
 
   const confirm = () =>

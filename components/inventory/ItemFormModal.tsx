@@ -5,7 +5,7 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { callAction } from "@/components/callAction";
 import { useFormAction } from "@/components/useFormAction";
 import { Select } from "@/components/Select";
@@ -67,11 +67,6 @@ export function ItemFormModal({
     deleteInventoryItemAction,
     {} as ItemActionState,
   );
-  // Speichern und Löschen teilen sich das Formular (`formAction` am Button).
-  const formRef = useCallback((form: HTMLFormElement | null) => {
-    const cleanups = [saveRef(form), deleteRef(form)];
-    return () => cleanups.forEach((cleanup) => cleanup?.());
-  }, [saveRef, deleteRef]);
 
   const [locationId, setLocationId] = useState<number | null>(
     item?.locationId ?? null,
@@ -143,7 +138,7 @@ export function ItemFormModal({
       title={isEdit ? "Gegenstand bearbeiten" : "Neuer Gegenstand"}
       maxWidth="max-w-4xl"
     >
-      <form id="inventory-item-form" ref={formRef} action={formAction} noValidate>
+      <form id="inventory-item-form" ref={saveRef} action={formAction} noValidate>
         {isEdit ? (
           <>
             <input type="hidden" name="itemId" value={item.id} />
@@ -401,7 +396,7 @@ export function ItemFormModal({
           </p>
         )}
         {isEdit && confirmDelete && (
-          <form action={delAction} className="flex flex-wrap items-end gap-2 rounded-lg bg-danger-50 p-3">
+          <form ref={deleteRef} action={delAction} className="flex flex-wrap items-end gap-2 rounded-lg bg-danger-50 p-3">
             <input type="hidden" name="itemId" value={item.id} />
             {leaveAfterDelete && <input type="hidden" name="leaveAfterDelete" value="1" />}
             <p className="w-full text-small text-danger-800">
@@ -434,6 +429,7 @@ export function ItemFormModal({
               </button>
               <button
                 type="button"
+                disabled={pending || delPending}
                 onClick={() => {
                   setConfirmDelete(false);
                   setDeleteWord("");

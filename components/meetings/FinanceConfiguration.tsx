@@ -17,7 +17,12 @@ export function FinanceConfiguration({areaId,boards,boardId,sourceIds,targetId,m
   const textarea=useRef<HTMLTextAreaElement>(null);
   const draft=drafts[selected]??{source:[],target:"",motion:""};
   // Änderungen anderer Personen (und eigene kanonisierte Speicherstände) übernehmen, solange kein abweichender Entwurf vorliegt.
-  if(saved!==seen){const current=snapshot(selected,draft);setSeen(saved);if(current===seen||current===saved){setSelected(savedBoard);setDrafts({[savedBoard]:savedDraft});}}
+  if(saved!==seen){
+    const current=snapshot(selected,draft),cachedSaved=drafts[savedBoard];
+    setSeen(saved);
+    if(current===seen||current===saved){setSelected(savedBoard);setDrafts({[savedBoard]:savedDraft});}
+    else if(cachedSaved&&snapshot(savedBoard,cachedSaved)===seen){setDrafts(previous=>({...previous,[savedBoard]:savedDraft}));}
+  }
   const update=(values:Partial<typeof draft>)=>setDrafts(previous=>({...previous,[selected]:{...draft,...values}}));
   const insert=(key:string)=>{const field=textarea.current;if(!field)return;const start=field.selectionStart,end=field.selectionEnd,token=`{{${key}}}`;update({motion:draft.motion.slice(0,start)+token+draft.motion.slice(end)});requestAnimationFrame(()=>{field.focus();field.setSelectionRange(start+token.length,start+token.length);});};
   const board=boards.find(b=>String(b.id)===selected);

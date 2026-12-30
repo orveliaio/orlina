@@ -138,8 +138,10 @@ export async function setLoanColumnAction(loanId: number, statusId: number): Pro
 export async function returnLoanAction(fd: FormData): Promise<void> {
   await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) throw new Error("Kein Zugriff.");
-  const { item } = await assertItemAccess(loan.itemId);
+  if (!loan) return;
+  let item;
+  try { ({ item } = await assertItemAccess(loan.itemId)); }
+  catch (e) { if (isSessionExpired(e)) throw e; return; }
   await returnLoan(loan.id);
   revItem(item);
 }
@@ -178,8 +180,10 @@ export async function approveLoanAction(_prev: LoanActionState, fd: FormData): P
 export async function rejectLoanAction(fd: FormData): Promise<void> {
   await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) throw new Error("Kein Zugriff.");
-  const { item } = await assertItemAccess(loan.itemId);
+  if (!loan) return;
+  let item;
+  try { ({ item } = await assertItemAccess(loan.itemId)); }
+  catch (e) { if (isSessionExpired(e)) throw e; return; }
   await rejectLoan(loan.id);
   revItem(item);
 }
@@ -211,8 +215,10 @@ export async function setLoanBorrowerNoteAction(
 export async function addLoanItemAction(fd: FormData): Promise<void> {
   await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) throw new Error("Kein Zugriff.");
-  const { item } = await assertItemAccess(loan.itemId);
+  if (!loan) return;
+  let item;
+  try { ({ item } = await assertItemAccess(loan.itemId)); }
+  catch (e) { if (isSessionExpired(e)) throw e; return; }
   const itemId = parseDbId(fd.get("itemId"));
   if (itemId != null) await addLoanItem(loan.id, itemId);
   revItem(item);
@@ -223,8 +229,10 @@ export async function addLoanItemAction(fd: FormData): Promise<void> {
 export async function removeLoanItemAction(fd: FormData): Promise<void> {
   await requireUser();
   const loan = await getLoanById(Number(fd.get("loanId")));
-  if (!loan) throw new Error("Kein Zugriff.");
-  const { item } = await assertItemAccess(loan.itemId);
+  if (!loan) return;
+  let item;
+  try { ({ item } = await assertItemAccess(loan.itemId)); }
+  catch (e) { if (isSessionExpired(e)) throw e; return; }
   const itemId = parseDbId(fd.get("itemId"));
   if (itemId != null) await removeLoanItem(loan.id, itemId);
   revItem(item);
@@ -245,8 +253,10 @@ export async function createDefectAction(fd: FormData): Promise<void> {
 export async function toggleDefectAction(fd: FormData): Promise<void> {
   await requireUser();
   const defect = await getDefectById(Number(fd.get("defectId")));
-  if (!defect) throw new Error("Kein Zugriff.");
-  const { item } = await assertItemAccess(defect.itemId);
+  if (!defect) return;
+  let item;
+  try { ({ item } = await assertItemAccess(defect.itemId)); }
+  catch (e) { if (isSessionExpired(e)) throw e; return; }
   await setDefectResolved(defect.id, !defect.resolvedAt);
   revItem(item);
 }
@@ -254,8 +264,10 @@ export async function toggleDefectAction(fd: FormData): Promise<void> {
 export async function deleteDefectAction(fd: FormData): Promise<void> {
   await requireUser();
   const defect = await getDefectById(Number(fd.get("defectId")));
-  if (!defect) throw new Error("Kein Zugriff.");
-  const { item } = await assertItemAccess(defect.itemId);
+  if (!defect) return;
+  let item;
+  try { ({ item } = await assertItemAccess(defect.itemId)); }
+  catch (e) { if (isSessionExpired(e)) throw e; return; }
   await deleteDefect(defect.id);
   revItem(item);
 }

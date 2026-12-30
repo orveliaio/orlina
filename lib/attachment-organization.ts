@@ -37,9 +37,14 @@ function limited(value: string, maxLength: number, maxBytes: number): string {
   return result;
 }
 
-function defangWindowsReserved(name: string): string {
+function defangWindowsReserved(name: string, defangExtension = false): string {
   if (!isWindowsReservedName(name)) return name;
-  return `_${limited(name, 119, 254)}`;
+  const cut = limited(name, 119, 254);
+  // Falls die Kürzung um 1 Zeichen eine Endung (z. B. `CON.aaa...exe!`) oder Trailing-Dots/-Spaces freilegt, bereinigen.
+  const safe = defangExtension && cut.length < name.length
+    ? cut.replace(/\.([A-Za-z0-9][A-Za-z0-9_-]*)[\p{Cf}.\s]*$/u, "_$1").replace(/[.\s]+$/, "")
+    : cut.replace(/[.\s]+$/, "");
+  return `_${safe || "datei"}`;
 }
 
 export function sanitizeSegment(s: string): string {
@@ -54,11 +59,14 @@ export function sanitizeFileSegment(s: string): string {
   const stem = extension && cleaned.slice(0, -extension.length);
   if (!stem) {
     const truncated = limited(cleaned, 120, 255);
-    // Verhindern, dass ein 120-Zeichen-Schnitt eine vorher maskierte Endung (z. B. `...exe.!` oder `...exe\u200E!`) am Ende freilegt.
+    // Verhindern, dass ein 120-Zeichen-Schnitt eine vorher maskierte Endung (z. B. `...exe.!` oder `...exe\u200E!`) am Ende freilegt;
+    // bei ungekürzten Namen mit abschließendem Punkt (z. B. `bericht .`, `rechnung.exe .`) ebenfalls bereinigen.
     const safe = truncated.length < cleaned.length
       ? truncated.replace(/\.([A-Za-z0-9][A-Za-z0-9_-]*)[\p{Cf}.\s]*$/u, "_$1").replace(/\.+$/, "")
-      : truncated.replace(/\.+$/, "");
-    return safe ? defangWindowsReserved(safe) : "ordner";
+      : truncated.endsWith(".")
+        ? truncated.replace(/\.([A-Za-z0-9][A-Za-z0-9_-]*)[\p{Cf}.\s]*$/u, "_$1").replace(/[.\s]+$/, "")
+        : truncated;
+    return safe ? defangWindowsReserved(safe, true) : "ordner";
   }
   const safeStem = limited(stem, 120 - extension.length, 255 - extension.length).replace(/[.\s]+$/, "");
   if (!safeStem) return defangWindowsReserved(`datei${extension}`);

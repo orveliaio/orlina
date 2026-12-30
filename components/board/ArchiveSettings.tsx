@@ -5,7 +5,7 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { GripVertical } from "lucide-react";
-import { useActionState, useState, useTransition } from "react";
+import { useActionState, useRef, useState, useTransition } from "react";
 import {
   DndContext,
   closestCenter,
@@ -19,7 +19,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { callAction } from "@/components/callAction";
-import { singleLine, useServerValue } from "@/components/useServerValue";
+import { useServerValue } from "@/components/useServerValue";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import {
   setArchiveConfigAction,
@@ -56,12 +56,14 @@ export function ArchiveSettings({
   // Imperativer Action-Aufruf (kein <form action>), damit React 19 das Formular
   // nach dem Speichern nicht zurücksetzt — sonst entkoppeln sich die
   // kontrollierten Ordnernamen-Haken kurz (Flackern). Muster wie BoardNumberingForm.
+  // Server-Action (`setArchiveConfigAction`) wendet auf URL, Benutzername und Zielordner nur `.trim()` an (keine Leerzeichen-Kollabierung).
+  const rawTrimmed = (value: string) => JSON.stringify(value.trim());
   const normSep = (value: string) => JSON.stringify(value === "" || value === " " ? " " : value);
   const [archiveEnabled, setArchiveEnabled] = useServerValue(config.enabled);
-  const [ncUrl, setNcUrl] = useServerValue(config.ncUrl ?? "", singleLine);
-  const [ncUsername, setNcUsername] = useServerValue(config.ncUsername ?? "", singleLine);
+  const [ncUrl, setNcUrl] = useServerValue(config.ncUrl ?? "", rawTrimmed);
+  const [ncUsername, setNcUsername] = useServerValue(config.ncUsername ?? "", rawTrimmed);
   const [ncPassword, setNcPassword] = useState("");
-  const [targetFolder, setTargetFolder] = useServerValue(config.targetFolder ?? "", singleLine);
+  const [targetFolder, setTargetFolder] = useServerValue(config.targetFolder ?? "", rawTrimmed);
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<State>({});
 
@@ -81,6 +83,8 @@ export function ArchiveSettings({
     ...ALL_KEYS.filter((k) => !initialEnabled.includes(k)),
   ]);
   const [enabled, setEnabled] = useState<Set<string>>(() => new Set(initialEnabled));
+  const liveEnabledRef = useRef(enabled);
+  liveEnabledRef.current = enabled;
   const [seenFieldsKey, setSeenFieldsKey] = useState(initialFieldsKey);
   const currentActiveKey = (order.filter((k) => enabled.has(k)).join(",")) || "title";
   if (initialFieldsKey !== seenFieldsKey) {
@@ -112,8 +116,8 @@ export function ArchiveSettings({
   const effectiveFolderFields = folderFieldsValue || "title";
   const effSep = sep === "" ? " " : sep;
   const storedSep = config.folderSeparator === "" ? " " : config.folderSeparator;
-  const values = JSON.stringify([archiveEnabled, singleLine(ncUrl), singleLine(ncUsername), ncPassword, singleLine(targetFolder), effectiveFolderFields, effSep]);
-  const stored = JSON.stringify([config.enabled, singleLine(config.ncUrl ?? ""), singleLine(config.ncUsername ?? ""), "", singleLine(config.targetFolder ?? ""), initialFieldsKey, storedSep]);
+  const values = JSON.stringify([archiveEnabled, rawTrimmed(ncUrl), rawTrimmed(ncUsername), ncPassword, rawTrimmed(targetFolder), effectiveFolderFields, effSep]);
+  const stored = JSON.stringify([config.enabled, rawTrimmed(config.ncUrl ?? ""), rawTrimmed(config.ncUsername ?? ""), "", rawTrimmed(config.targetFolder ?? ""), initialFieldsKey, storedSep]);
   const [saved, setSaved] = useState(stored);
   const [seenStored, setSeenStored] = useState(stored);
   if (stored !== seenStored) {
@@ -125,7 +129,7 @@ export function ArchiveSettings({
     "(leer → Titel)";
 
   function save() {
-    const submittedKey = JSON.stringify([archiveEnabled, singleLine(ncUrl), singleLine(ncUsername), "", singleLine(targetFolder), effectiveFolderFields, effSep]);
+    const submittedKey = JSON.stringify([archiveEnabled, rawTrimmed(ncUrl), rawTrimmed(ncUsername), "", rawTrimmed(targetFolder), effectiveFolderFields, effSep]);
     const fd = new FormData();
     if (archiveEnabled) fd.set("enabled", "on");
     fd.set("ncUrl", ncUrl);
@@ -142,12 +146,12 @@ export function ArchiveSettings({
       // Das Passwort ist jetzt hinterlegt. Bliebe es im Feld, überschriebe das nächste Speichern ein neueres.
       setNcPassword("");
       setSaved((current) => (current === saved ? submittedKey : current));
-      // Wenn alle Felder abgewählt waren, fällt der Server auf „title“ zurück → UI unmittelbar angleichen.
-      if (!enabledOrdered.length) {
+      // Nur anpassen, wenn der Nutzer während `pending` noch nicht selbst weiterbearbeitet hat.
+      if (!enabledOrdered.length && liveEnabledRef.current.size === 0) {
         setEnabled(new Set(["title"]));
         setOrder(["title", ...ALL_KEYS.filter((k) => k !== "title")]);
       }
-      if (sep === " ") setSep("");
+      if (sep === " ") setSep((live) => (live === " " ? "" : live));
     });
   }
 
