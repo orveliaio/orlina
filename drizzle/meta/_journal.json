@@ -1058,6 +1058,13 @@
       "when": 1797778804000,
       "tag": "0150_unarchive_locked_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "7",
+      "when": 1797778805000,
+      "tag": "0151_app_change_topics",
+      "breakpoints": true
     }
   ]
 }

@@ -689,6 +689,7 @@ Betrifft: Board-Tabellenansicht, Kassenbuch-Hauptbuch, Finanz-Antragsübersicht,
 - **Kennungen:** `tabular-nums text-small` (keine Monospace-Schrift). IBAN in 4er-Gruppen (Anzeige).
 - **Status-Spalte:** `StatusPill`, nie farbiger Text allein.
 - **Leere Zellen:** `—` in `text-disabled`.
+- **Lange Listen** (auch Kanban-Spalten): zunächst nur ein Teil, der Rest folgt beim Scrollen ohne Ladeanzeige. Am Listenende steht mittig „Alle anzeigen ({n} weitere)“ (`btn-ghost btn-sm`, `components/ui/PartialList.tsx`); der Zähler nennt immer die Gesamtzahl.
 - **Notzustände** (Rücksprache erforderlich) markieren die Zeile mit `bg-danger-50` + Badge in der ersten Spalte (keine Seitenstreifen).
 - Mobil (< `md`): Tabellen mit mehr als 4 Spalten werden zu **Listenkarten** (`divide-y`, je Zeile Titel 14/500, darunter 2 Metazeilen 13 muted, Betrag rechts oben). Kassenbuch und Finanzen behalten horizontales Scrollen mit sticky erster Spalte, weil Vergleichbarkeit wichtiger ist.
 - Spaltenkonfiguration („Ansicht einstellen“, „Tabellenspalten auswählen“): Popover bzw. Modal `md` mit sortierbarer Liste (`GripVertical`), Switch je Spalte, Fußzeile „Alle anzeigen“ · „Zurücksetzen“.

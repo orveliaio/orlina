@@ -44,7 +44,11 @@ import { BoardViews } from "./BoardViews";
 import { BOARD_VIEW_COOKIE, isBoardView, withBoardView, type BoardView } from "./board-view-cookie";
 import { Banknote, CalendarDays, CircleCheckBig, Clock, CloudUpload, FilePlus2, Lock, LockKeyhole, Receipt, RotateCcw, Search, X } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
+import { usePartialList } from "@/components/ui/PartialList";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/Segmented";
+
+/** So viele Karten zeichnet eine Spalte zunächst; weitere folgen beim Scrollen. */
+const COLUMN_STEP = 30;
 
 /** Horizontaler Stand der Spalten beim Öffnen einer Karte (sessionStorage). */
 const KANBAN_SCROLL = "orlina:kanban-scroll";
@@ -222,7 +226,11 @@ export function KanbanBoard({
       let index = order.indexOf(from) + step;
       while (order[index] != null && !canMoveCard(card, order[index])) index += step;
       if (order[index] == null) return;
-      target = visibleIds(order[index])[Math.max(0, visibleIds(from).indexOf(id))] ?? `col-${order[index]}`;
+      const ids = visibleIds(order[index]);
+      let at = Math.max(0, visibleIds(from).indexOf(id));
+      // Auf gleicher Höhe ist die Zielspalte vielleicht noch nicht gezeichnet: dann ihre unterste gezeichnete Karte.
+      if (ids[at] != null) while (at > 0 && !droppableRects.has(ids[at])) at--;
+      target = ids[at] ?? `col-${order[index]}`;
     }
     const rect = target == null ? undefined : droppableRects.get(target);
     return rect && { x: rect.left, y: rect.top };
@@ -564,6 +572,7 @@ export function KanbanBoard({
                 closed={closedStatusIds.includes(st.id)}
                 cardIds={ids}
                 cardById={cardById}
+                activeId={activeId}
                 visibleSet={visibleSet}
                 priorityMap={priorityMap}
                 onOpen={openCard}
@@ -591,6 +600,7 @@ function Column({
   closed,
   cardIds,
   cardById,
+  activeId,
   canEdit,
   officeMoveRules,
   visibleSet,
@@ -603,11 +613,19 @@ function Column({
   closed: boolean;
   cardIds: number[];
   cardById: Map<number, KanbanCard>;
+  /** Gerade gezogene Karte; sie bleibt gezeichnet, auch wenn sie ans Ende einer langen Spalte rückt. */
+  activeId: number | null;
   visibleSet: Set<string>;
   priorityMap: PriorityMap;
   onOpen: (id: number) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col-${status.id}` });
+  const { limit, extend, more } = usePartialList(`col-${status.id}`, cardIds.length, COLUMN_STEP);
+  const activeIndex = activeId == null ? -1 : cardIds.indexOf(activeId);
+  const shownIds = !more ? cardIds : activeIndex < limit ? cardIds.slice(0, limit) : [...cardIds.slice(0, limit), activeId!];
+  // Mit den Pfeiltasten bis kurz vor das gezeichnete Ende: rechtzeitig die nächsten Karten bereitstellen.
+  const nearEnd = !!more && activeIndex >= limit - 3 && activeIndex <= limit;
+  useEffect(() => { if (nearEnd) extend(); }, [nearEnd, extend]);
   const markers: { icon: typeof Lock; label: string }[] = [
     ...(status.isArchiveTrigger ? [{ icon: CloudUpload, label: "Nextcloud-Archiv-Trigger" }] : []),
     ...(status.markers?.lock ? [{ icon: Lock, label: "Sperrspalte" }] : []),
@@ -638,11 +656,11 @@ function Column({
           </span>
         </div>
       </div>
-      <SortableContext items={cardIds} strategy={verticalListSortingStrategy}>
+      <SortableContext items={shownIds} strategy={verticalListSortingStrategy}>
         {/* Innenabstand oben/seitlich mit Gegenversatz: Die angehobene Hover-Karte
             (Versatz, Rahmen, Schatten) wird vom Scrollcontainer nicht abgeschnitten. */}
         <div className="-mx-1.5 -mt-1 flex min-h-[64px] flex-1 flex-col gap-2 px-1.5 pb-1.5 pt-1 md:overflow-y-auto">
-          {cardIds.map((id) => {
+          {shownIds.map((id) => {
             const c = cardById.get(id);
             return c ? (
               <SortableCard
@@ -656,6 +674,7 @@ function Column({
               />
             ) : null;
           })}
+          {more}
         </div>
       </SortableContext>
     </div>

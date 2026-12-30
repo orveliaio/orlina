@@ -11,9 +11,11 @@ const cards: KanbanCard[] = [
   { id: 2, statusId: 10, title: "Materialkosten", number: "A-10", applicant: "Max", priorityId: null, resubmitted: true, deadline: `${month}-15`, meeting: null, assignees: [], fields: { approved_amount: 12000, account: "Testkonto" }, searchText: "materialkosten max a-10" },
   { id: 3, statusId: 20, title: "Ohne Termin", number: null, applicant: "Test", priorityId: null, resubmitted: false, deadline: null, meeting: null, assignees: [], fields: { approved_amount: null }, searchText: "ohne termin test" },
 ];
+/** Lange Spalte: 80 Karten in „Eingegangen“, 40 in „Angenommen“. */
+const many: KanbanCard[] = Array.from({ length: 120 }, (_, index) => ({ ...cards[2], id: 1000 + index, statusId: index < 80 ? 10 : 20, title: `Karte ${index + 1}`, searchText: `karte ${index + 1}` }));
 function Fixture() {
   const searchNavigation = location.search.includes("search-navigation");
-  const [items, setItems] = useState(() => cards.map(card => searchNavigation && card.id === 1 ? { ...card, deadline: "2031-03-12" } : card));
+  const [items, setItems] = useState(() => location.search.includes("long") ? many : cards.map(card => searchNavigation && card.id === 1 ? { ...card, deadline: "2031-03-12" } : card));
   const office = location.search.includes("office");
   const restricted = location.search.includes("restricted");
   useEffect(() => {

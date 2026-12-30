@@ -12,6 +12,7 @@ import type { InventoryItemView } from "@/lib/inventory-items";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/Segmented";
 import { Select } from "@/components/Select";
 import { Badge, CountPill } from "@/components/ui/Badge";
+import { PartialList } from "@/components/ui/PartialList";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AvailabilityBadge, QuantityAvailabilityBadge } from "./AvailabilityBadge";
 import * as T from "./table";
@@ -32,6 +33,9 @@ export type BoardItemRow = Pick<
   | "availability" | "quantity" | "availableQuantity" | "openDefects"
   | "activeBorrower" | "activeUntil" | "price" | "purchaseDate"
 >;
+
+/** Sammelposten einer Obergruppe oder ein einzelner Gegenstand (`name` leer). */
+type ItemGroup = { key: string; name: string | null; items: BoardItemRow[]; total: number; available: number };
 
 type Col = { key: string; label: string; always?: boolean };
 
@@ -156,7 +160,7 @@ export function InventoryBoardView({
 
   // Nach „Obergruppe" bündeln: gleiche groupName → ein Sammel-Posten,
   // Gegenstände ohne Obergruppe bleiben einzeln.
-  const groups = useMemo(() => {
+  const groups = useMemo<ItemGroup[]>(() => {
     const map = new Map<string, BoardItemRow[]>();
     const singles: BoardItemRow[] = [];
     for (const it of filtered) {
@@ -319,6 +323,7 @@ export function InventoryBoardView({
                 : `${filtered.length} von ${items.length} Gegenständen`}
             </span>
           </div>
+          <PartialList<ItemGroup | BoardItemRow> id={grouped ? "groups" : "items"} key={grouped ? "groups" : "items"} items={grouped ? groups : filtered}>{(shown, more) => <>
           <div className={`${T.tableScroll} transition-opacity duration-fast ${stale ? "opacity-70" : ""}`}>
             <table className={T.tableEl}>
               <thead className={T.theadRow}>
@@ -335,8 +340,11 @@ export function InventoryBoardView({
                 </tr>
               </thead>
               <tbody>
-                {grouped
-                  ? groups.map((g) => {
+                {shown.map((entry) => {
+                      if (!("items" in entry)) {
+                        return <ItemRow key={entry.id} item={entry} cols={cols} onOpen={openItem} onPrefetch={prefetchItem} />;
+                      }
+                      const g = entry;
                       if (g.name === null) {
                         return (
                           <ItemRow
@@ -374,16 +382,7 @@ export function InventoryBoardView({
                             ))}
                         </Fragment>
                       );
-                    })
-                  : filtered.map((it) => (
-                      <ItemRow
-                        key={it.id}
-                        item={it}
-                        cols={cols}
-                        onOpen={openItem}
-                        onPrefetch={prefetchItem}
-                      />
-                    ))}
+                    })}
                 {filtered.length === 0 && (
                   <tr>
                     <td
@@ -397,6 +396,8 @@ export function InventoryBoardView({
               </tbody>
             </table>
           </div>
+          {more}
+          </>}</PartialList>
         </div>
       )}
 

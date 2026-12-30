@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 
 import {subscribeAppChanges} from "@/lib/app-realtime";
+import type { LiveChange } from "@/lib/live-topics";
 import { processState } from "@/lib/process-state";
 import {
   subscribeCardChanges,
@@ -38,6 +39,8 @@ function changeSSE<T>(
   authorize?: () => Promise<boolean>,
   client = "",
   group: "public" | "internal" = authorize ? "internal" : "public",
+  /** Grobe Bereiche statt des festen „change“; bis zum Senden gesammelt. */
+  areas?: (c: T) => LiveChange[],
 ): Response {
   const clientMap = group === "public" ? publicClients : internalClients;
   const perClientLimit = group === "public" ? MAX_PUBLIC_SSE_PER_CLIENT : MAX_INTERNAL_SSE_PER_USER;
@@ -98,11 +101,12 @@ function changeSSE<T>(
       let inFlight = false;
       let pendingChange = false;
       let pendingPing = false;
+      const pendingAreas = new Set<LiveChange>();
       const runChecked = async () => {
         if (released || inFlight) return;
-        const payload = pendingChange ? "data: change\n\n" : pendingPing ? ": ping\n\n" : null;
+        const payload = pendingChange ? `data: ${areas ? (pendingAreas.has("all") ? "all" : [...pendingAreas].join(",")) : "change"}\n\n` : pendingPing ? ": ping\n\n" : null;
         if (!payload) return;
-        if (pendingChange) { pendingChange = false; pendingPing = false; }
+        if (pendingChange) { pendingChange = false; pendingPing = false; pendingAreas.clear(); }
         else pendingPing = false;
         inFlight = true;
         try {
@@ -121,6 +125,7 @@ function changeSSE<T>(
       unsub = subscribe((c) => {
         if ((c as { resync?: true } | undefined)?.resync || match(c)) {
           pendingChange = true;
+          for (const area of areas?.(c) ?? []) pendingAreas.add(area);
           if (!flushTimer && !inFlight) {
             flushTimer = setTimeout(() => { flushTimer = null; void runChecked(); }, 75);
           }
@@ -203,5 +208,5 @@ export function inventoryLoanChangeSSE(
   );
 }
 
-/** Authenticated application-wide invalidation; never contains record data. */
-export function appChangeSSE(signal:AbortSignal,authorize:()=>Promise<boolean>,client?:string):Response{return changeSSE(signal,cb=>subscribeAppChanges(()=>cb(undefined)),()=>true,authorize,client);}
+/** Authenticated application-wide invalidation; names coarse areas only, never record data. */
+export function appChangeSSE(signal:AbortSignal,authorize:()=>Promise<boolean>,client?:string):Response{return changeSSE<LiveChange[]>(signal,subscribeAppChanges,()=>true,authorize,client,"internal",changes=>changes);}

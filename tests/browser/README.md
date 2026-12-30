@@ -119,6 +119,9 @@ before confirmation, pending/saving/saved indicators, failed saves with retained
 drafts and successful retries at desktop/mobile widths. Run with the existing
 `PLAYWRIGHT_MODULE` and `CHROME_PATH` options. `board-views.cjs` additionally
 checks table header drag-and-drop, keyboard sorting in column selection, matching body cells, reload persistence and reset.
+Its `?long` fixture (120 cards) checks partially drawn columns, lists and tables:
+counts, search, keyboard moves past the drawn part, complete saved order, loading
+while scrolling, and full drawing before browser search and printing.
 
 Office-role checks in `access-levels-db.test.ts` cover existing-read-access
 requirements, same-board constraints, allowed/forbidden/stale source moves,
@@ -157,7 +160,7 @@ The meetings production workflow also checks the agenda/proposal tabs for reader
 
 `ownership-receipts-production.cjs` runs with the same isolated database and separate production build as the other workflows, using `node --import tsx`. It verifies typed appointments for all board kinds, new-owner management access, self-departure, admin-only removal, last-owner protection, admin logo upload, protected logo preview and branded public/email PDFs. It uses the original CC0 fixture logo and renders synthetic emails without sending. `tests/board-ownership-db.test.ts` also races simultaneous departures and checks inherited inventory-system permissions and API ownership roles.
 
-`app-live-production.cjs` runs against the isolated database and separate production build with synthetic SSO. It verifies live meeting proposals, board/finance/admin views, one stream across client navigation, dirty-form and dialog protection, offline catch-up and revoked area access. The explicit `tests/app-live-notifications-check.cjs` must run alone against a migrated `orlina_workflows_live_test_*` database; it checks commit-only payload-free notifications, rollback, zero-row writes, usage-only token writes and delivery updates.
+`app-live-production.cjs` runs against the isolated database and separate production build with synthetic SSO. It verifies live meeting proposals, board/finance/admin views, one stream across client navigation, dirty-form and dialog protection, offline catch-up and revoked area access. The explicit `tests/app-live-notifications-check.cjs` must run alone against a migrated `orlina_workflows_live_test_*` database; it checks commit-only payload-free notifications, rollback, zero-row writes, usage-only token writes and delivery updates. It also verifies that changes in unrelated areas do not reload a page and that navigating back to an affected page shows the skipped change.
 
 `meeting-finance-production.cjs` uses a separate production build and an isolated
 `orlina_workflows_test_*` database with synthetic SSO. It checks area-level board

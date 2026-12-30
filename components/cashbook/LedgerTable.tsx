@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 "use client";
 
+import { PartialList } from "@/components/ui/PartialList";
 import { DensityToggle, useDensity } from "@/components/ui/Density";
 import { usePersonalViewGuard } from "@/components/ui/personal-view";
 import Link from "next/link";
@@ -175,7 +176,7 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
     <div data-personal-view className="border-y border-subtle bg-sunken/45 px-5 py-2 text-xs text-muted" aria-live="polite">
       Sortiert nach <span className="font-medium text-primary">{sortLabel}</span>, {view.sort.direction === 1 ? "aufsteigend" : "absteigend"}
     </div>
-    {visible.length ? <div data-personal-view className="overflow-x-auto">
+    {visible.length ? <PartialList id="ledger" items={sorted}>{(shown, more) => <div data-personal-view><div className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-sm">
         <caption className="sr-only">Buchungen (Ausgaben und Einnahmen). Spaltenüberschriften anklicken, um die Sortierung zu ändern.</caption>
         <thead className="bg-sunken">
@@ -189,7 +190,7 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
             >{columns.find(column => column.key === key)!.label}</button>
           </th>)}</tr>
         </thead>
-        <tbody>{sorted.map(row => <tr key={row.id}
+        <tbody>{shown.map(row => <tr key={row.id}
           onClick={event => {
             if ((event.target as HTMLElement).closest("a") || window.getSelection()?.toString()) return;
             const href = `/intern/kassenbuch/vorgang/${row.id}`;
@@ -206,7 +207,7 @@ export function LedgerTable({ bookId, rows, userId, invalidTitleIds = [], balanc
         </tr>)}</tbody>
       </table>
       {!rows.length && <p className="px-5 py-12 text-center text-sm text-muted">Noch keine Buchungen.</p>}
-    </div> : <div className="space-y-3 px-5 py-8"><p className="text-sm text-slate-500">Alle Spalten sind ausgeblendet.</p><button type="button" className="btn-secondary" onClick={() => setView(current => ({ ...current, hidden: [] }))}>Spalten anzeigen</button></div>}
+    </div>{more}</div>}</PartialList> : <div className="space-y-3 px-5 py-8"><p className="text-sm text-slate-500">Alle Spalten sind ausgeblendet.</p><button type="button" className="btn-secondary" onClick={() => setView(current => ({ ...current, hidden: [] }))}>Spalten anzeigen</button></div>}
 
     <Modal portal manageFocus open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Ansicht einstellen" showCloseButton={false}
       headerActions={<button type="button" className="btn-secondary btn-sm" onClick={() => setSettingsOpen(false)}>Schließen</button>}

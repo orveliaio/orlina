@@ -216,6 +216,60 @@ writeFileSync(join(output, "index.html"), '<!doctype html><html lang="de"><meta 
       assert.equal(await fixed.getAttribute("aria-disabled"), null);
       await fixed.press("Enter");
       await page.waitForFunction(() => location.hash === "#/intern/card/1");
+      // Lange Spalten: erst ein Teil gezeichnet, Zähler, Suche, Verschieben und gespeicherte Reihenfolge gelten für alle.
+      await page.goto(`${url}?long`);
+      await view("Kanban").click();
+      const first = page.locator('[data-status-id="10"]'), drawn = first.locator("[aria-roledescription]");
+      assert.equal(await drawn.count(), 30);
+      assert.equal(await first.getByText("80", { exact: true }).count(), 1);
+      await search.fill("karte 77");
+      await page.getByText("Karte 77", { exact: true }).waitFor();
+      await search.fill("");
+      await page.waitForFunction(() => document.querySelectorAll('[data-status-id="10"] [aria-roledescription]').length === 30);
+      // Tastatur: über das gezeichnete Ende hinaus.
+      await first.getByText("Karte 28", { exact: true }).locator("xpath=ancestor::*[@aria-roledescription]").focus();
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(200);
+      for (let i = 0; i < 6; i++) { await page.keyboard.press("ArrowDown"); await page.waitForTimeout(350); }
+      await page.keyboard.press("Space");
+      await page.waitForFunction(() => window.lastMove?.cardId === 1027);
+      const moved = await page.evaluate(() => window.lastMove);
+      assert.equal(moved.orderedIds.length, 80);
+      assert.equal(moved.orderedIds.indexOf(1027), 33, "sechs Plätze weiter unten");
+      // In eine andere Spalte, deren Karte auf gleicher Höhe noch nicht gezeichnet ist.
+      await page.goto(`${url}?long`);
+      await first.getByRole("button", { name: /^Alle anzeigen/ }).evaluate((button) => button.click());
+      assert.equal(await drawn.count(), 80);
+      await first.getByText("Karte 35", { exact: true }).locator("xpath=ancestor::*[@aria-roledescription]").focus();
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(200);
+      await page.keyboard.press("ArrowRight");
+      await page.waitForTimeout(400);
+      await page.keyboard.press("Space");
+      await page.waitForFunction(() => window.lastMove?.cardId === 1034);
+      const across = await page.evaluate(() => window.lastMove);
+      assert.deepEqual([across.statusId, across.orderedIds.length], [20, 41]);
+      // Gleiche Höhe (Platz 35) oder die unterste bereits gezeichnete Karte (Platz 30), nie ans Ende.
+      assert.ok(across.orderedIds.indexOf(1034) >= 29 && across.orderedIds.indexOf(1034) <= 34, String(across.orderedIds.indexOf(1034)));
+      // Scrollen zeichnet die nächsten Karten; die Browsersuche zeichnet vorher alles.
+      await page.goto(`${url}?long`);
+      await drawn.nth(29).scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => document.querySelectorAll('[data-status-id="10"] [aria-roledescription]').length >= 60);
+      await page.goto(`${url}?long`);
+      assert.equal(await drawn.count(), 30);
+      await page.keyboard.press("Control+f");
+      assert.equal(await page.locator("[data-status-id] [aria-roledescription]").count(), 120);
+      await view("Tabelle").click();
+      assert.equal(await page.locator("tbody tr").count(), 50);
+      assert.equal(await page.getByText(/^120 Karten/).count(), 1);
+      await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+      assert.equal(await page.locator("tbody tr").count(), 120);
+      await view("Liste").click();
+      await page.getByRole("button", { name: "Alle aufklappen" }).click();
+      assert.equal(await page.locator("#board-status-10 li").count(), 50);
+      await page.mouse.move(width / 2, 400);
+      for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 1500); await page.waitForTimeout(60); }
+      await page.waitForFunction(() => document.querySelectorAll("#board-status-10 li").length === 80);
       assert.deepEqual(errors, []);
       await page.close();
     }

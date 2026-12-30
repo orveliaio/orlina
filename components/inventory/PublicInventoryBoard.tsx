@@ -5,6 +5,7 @@
 
 import { Icon } from "@/components/ui/Icon";
 import { Check, Search } from "lucide-react";
+import { PartialList } from "@/components/ui/PartialList";
 import { Badge } from "@/components/ui/Badge";
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -205,7 +206,7 @@ export function PublicInventoryBoard({
             Aktuell sind keine Gegenstände vorhanden.
           </div>
         ) : (
-          <div className={T.tableCard}>
+          <PartialList id="items" items={rows}>{(shown, more) => <div className={T.tableCard}>
           <div className={T.tableScroll}>
             <table className={T.tableEl}>
               <thead className={T.theadRow}>
@@ -219,7 +220,7 @@ export function PublicInventoryBoard({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {shown.map((r) => (
                   <tr
                     key={r.key}
                     className="transition-colors duration-fast hover:bg-surface-hover"
@@ -266,7 +267,8 @@ export function PublicInventoryBoard({
               </tbody>
             </table>
           </div>
-          </div>
+          {more}
+          </div>}</PartialList>
         )}
       </div>
 

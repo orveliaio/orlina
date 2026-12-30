@@ -5,6 +5,7 @@
 
 import { CalendarDays, ChevronDown, Clock, Columns3, GripVertical, ListChecks, Milestone, SlidersHorizontal } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
+import { PartialList } from "@/components/ui/PartialList";
 import { EmptyState } from "@/components/ui/EmptyState";
 import Link from "next/link";
 import { useState } from "react";
@@ -294,16 +295,16 @@ export function TaskOverview({
         </div>
       ) : (
         <div className="space-y-4">
-          {boardGroups.map((g) => (
+          <PartialList id="task-groups" items={boardGroups} step={8}>{(groups, moreGroups) => <>{groups.map((g) => (
             <section key={g.board.id} className="card overflow-hidden" aria-label={g.board.name}>
               <div className="flex items-center gap-2.5 border-b border-subtle bg-sunken/55 px-4 py-2.5">
                 <Icon icon={Columns3} size={16} className="text-brand-600" />
                 <span className="truncate text-sm font-semibold text-primary">{g.board.name}</span>
                 <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface px-1.5 text-2xs font-semibold tabular-nums text-secondary ring-1 ring-inset ring-subtle">{g.items.length}</span>
               </div>
-              <div className="divide-y divide-subtle">{g.items.map(renderCard)}</div>
+              <PartialList id={`tasks-${g.board.id}`} items={g.items} step={25}>{(shown, more) => <><div className="divide-y divide-subtle">{shown.map(renderCard)}</div>{more}</>}</PartialList>
             </section>
-          ))}
+          ))}{moreGroups}</>}</PartialList>
           {goalGroups.map((group) => (
             <section key={`goals-${group.id}`} className="card overflow-hidden" aria-label={`Vorhaben ${group.name}`}>
               <div className="flex items-center gap-2.5 border-b border-subtle bg-sunken/55 px-4 py-2.5">

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LiveRefreshGuard } from "@/lib/live-refresh-guard";
 import { registerRefreshCoordinator } from "@/lib/live-refresh-client";
+import { pageShows, parseLiveChange, type LiveChange } from "@/lib/live-topics";
 import { PAGE_LEAVE_MS, retryWhileLeaving } from "@/lib/page-leave";
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -28,6 +29,10 @@ export function AppLiveRefresh() {
   const guard = useRef<LiveRefreshGuard | null>(null);
   const redirected = useRef(false);
   const streamOpen = useRef(false);
+  const currentPath = useRef(pathname);
+  // Übergangene Änderungen seit dem letzten Neuladen: Next.js hält bereits besuchte
+  // und vorgeladene Seiten im Speicher, die dadurch veraltet sein können.
+  const skipped = useRef(new Set<LiveChange>());
   const protectedPage = /^\/(intern|admin|finanzen|vorlagen)(\/|$)/.test(pathname);
 
   // Next.js behält nach redirect() aus einer Server Action die Scrollposition der
@@ -141,6 +146,7 @@ export function AppLiveRefresh() {
       setWaiting(false);
       lastRefresh = Date.now();
       guard.current!.clear();
+      skipped.current.clear();
       router.refresh();
     };
 
@@ -237,6 +243,8 @@ export function AppLiveRefresh() {
   useEffect(() => {
     guard.current?.clear();
     setWaiting(false);
+    currentPath.current = pathname;
+    if (pageShows(pathname, skipped.current)) request.current(false);
   }, [pathname]);
 
   useEffect(() => {
@@ -251,7 +259,11 @@ export function AppLiveRefresh() {
     const connect = () => {
       if (closed) return;
       stream = new EventSource("/api/app/stream");
-      stream.onmessage = () => request.current(true);
+      stream.onmessage = (event) => {
+        const changes = parseLiveChange(event.data);
+        if (pageShows(currentPath.current, changes)) request.current(true);
+        else changes.forEach((change) => skipped.current.add(change));
+      };
       stream.onopen = () => {
         streamOpen.current = true;
         // Erstverbindung folgt unmittelbar auf das frische SSR-HTML; nur Wiederverbindungen holen verpasste Änderungen nach.
