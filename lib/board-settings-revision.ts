@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { gather } from "@/lib/db/gather";
 import { boardAccounts, boardArchive, boardCardFields, boardOfficeRoles, boardOfficeStatuses, boards, boardStatuses, boardTriggerAssignees, boardTriggerAssignments } from "@/lib/db/schema";
 import type { TriggerKind } from "@/lib/constants";
 
@@ -19,15 +20,17 @@ const sorted = <T extends number | string>(values: T[]) => values.map(String).so
  * geladen wurde; passt sie nicht mehr, hat inzwischen jemand anderes denselben Abschnitt gespeichert.
  */
 export async function boardSettingsRevisions(boardId: number, executor: Executor = db): Promise<(section: BoardSettingsSection) => string> {
-  const [board] = await executor.select().from(boards).where(eq(boards.id, boardId));
-  const statuses = await executor.select().from(boardStatuses).where(eq(boardStatuses.boardId, boardId));
-  const fields = await executor.select().from(boardCardFields).where(eq(boardCardFields.boardId, boardId));
-  const accounts = await executor.select().from(boardAccounts).where(eq(boardAccounts.boardId, boardId));
-  const [office] = await executor.select().from(boardOfficeRoles).where(eq(boardOfficeRoles.boardId, boardId));
-  const officeStatuses = await executor.select().from(boardOfficeStatuses).where(eq(boardOfficeStatuses.boardId, boardId));
-  const [archive] = await executor.select().from(boardArchive).where(eq(boardArchive.boardId, boardId));
-  const triggers = await executor.select().from(boardTriggerAssignments).where(eq(boardTriggerAssignments.boardId, boardId));
-  const triggerUsers = await executor.select().from(boardTriggerAssignees).where(eq(boardTriggerAssignees.boardId, boardId));
+  const [[board], statuses, fields, accounts, [office], officeStatuses, [archive], triggers, triggerUsers] = await gather(executor, [
+    () => executor.select().from(boards).where(eq(boards.id, boardId)),
+    () => executor.select().from(boardStatuses).where(eq(boardStatuses.boardId, boardId)),
+    () => executor.select().from(boardCardFields).where(eq(boardCardFields.boardId, boardId)),
+    () => executor.select().from(boardAccounts).where(eq(boardAccounts.boardId, boardId)),
+    () => executor.select().from(boardOfficeRoles).where(eq(boardOfficeRoles.boardId, boardId)),
+    () => executor.select().from(boardOfficeStatuses).where(eq(boardOfficeStatuses.boardId, boardId)),
+    () => executor.select().from(boardArchive).where(eq(boardArchive.boardId, boardId)),
+    () => executor.select().from(boardTriggerAssignments).where(eq(boardTriggerAssignments.boardId, boardId)),
+    () => executor.select().from(boardTriggerAssignees).where(eq(boardTriggerAssignees.boardId, boardId)),
+  ]);
   const columns = (flag: "isLockColumn" | "allowsAmendment" | "isReceiptTrigger" | "isArchiveTrigger") => sorted(statuses.filter((status) => status[flag]).map((status) => status.id));
   return (section) => {
     if (section.startsWith("trigger:")) {

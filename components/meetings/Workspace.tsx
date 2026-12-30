@@ -3,7 +3,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { topicKinds,topicStates } from "@/lib/meetings/validation";
+import { topicKinds,topicStates } from "@/lib/meetings/labels";
 type Topic={parentState?:string;id:number;title:string;description:string;presenter:string;durationMinutes:number;kind:keyof typeof topicKinds;state:keyof typeof topicStates;confidential:boolean;own:boolean};
 export function MeetingWorkspace({agenda,topics,actions,trails={},writer,scheduledCount}:{agenda:React.ReactNode;topics:Topic[];actions:Record<number,React.ReactNode>;trails?:Record<number,React.ReactNode>;writer:boolean;scheduledCount:number}){
   const [tab,setTab]=useState("agenda"),[query,setQuery]=useState("");

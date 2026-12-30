@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
+import { filterAsync } from "@/lib/filter-async";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { accounts, boards, cards, cardBudgetPlans, cardBudgetPositions, type User } from "@/lib/db/schema";
 import { canAccessBoard } from "@/lib/authz";
-import { getVisibleFieldKeys } from "@/lib/board-fields";
+import { getVisibleFieldKeysForBoards } from "@/lib/board-fields";
 import {financeMotionFields,renderFinanceMotion} from "./finance-motion";
 import { budgetPlanMotionValues } from "@/lib/card-budget-plan";
 import { formatCents } from "@/lib/money";
@@ -18,21 +19,30 @@ export async function projectFinanceTopics<T extends {title:string;isFinanceItem
   if(!ids.length)return topics.map(t=>t.isFinanceItem?{...t,title:"Finanzantrag (nicht mehr verfügbar)",...(t.motion!==undefined?{motion:renderFinanceMotion(t.motion,{})}:{})}:t);
   const rows=await db.select({card:cards,board:boards}).from(cards).innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,cards.boardId))).where(trashAnd(activeRows.cards, inArray(cards.id,ids)));
   const result=new Map<number,{title:string;financeDetails:FinanceDetails;values:Record<string,string>}>();
-  for(const board of [...new Map(rows.map(r=>[r.board.id,r.board])).values()]) {
-    if(!await canAccessBoard(user,board))continue;
-    const fields=await getVisibleFieldKeys(board.id);
+  const shown=await filterAsync([...new Map(rows.map(r=>[r.board.id,r.board])).values()],board=>canAccessBoard(user,board)),shownIds=new Set(shown.map(board=>board.id));
+  // Angaben aller zugänglichen Anträge gesammelt laden, nicht je TOP.
+  const shownCards=rows.filter(row=>shownIds.has(row.board.id)).map(row=>row.card),cardIds=shownCards.map(card=>card.id);
+  const [visibleFields,allPositions,plans]=cardIds.length?await Promise.all([
+    getVisibleFieldKeysForBoards([...shownIds]),
+    db.select().from(cardBudgetPositions).where(trashAnd(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.cardId,cardIds))),
+    db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, inArray(cardBudgetPlans.cardId,cardIds))),
+  ]):[new Map<number,Set<string>>(),[],[]];
+  const usedAccounts=[...new Set([...shownCards.map(card=>card.accountId),...allPositions.map(row=>row.accountId),...plans.flatMap(plan=>plan.allocations.map(row=>row.accountId))].filter((id):id is number=>id!=null))];
+  const allAccounts=usedAccounts.length?await db.select({id:accounts.id,name:accounts.name,active:sql<boolean>`${activeRows.accounts}`}).from(accounts).where(inArray(accounts.id,usedAccounts)).orderBy(accounts.id):[];
+  for(const board of shown) {
+    const fields=visibleFields.get(board.id)!;
     if (board.isApplicationBoard) fields.add("planned_budget");
     for(const {card} of rows.filter(r=>r.board.id===board.id)) {
-      const positions=card.budgetMode==="positions"?await db.select().from(cardBudgetPositions).where(trashAnd(activeRows.cardBudgetPositions, eq(cardBudgetPositions.cardId,card.id))):[];
+      const positions=card.budgetMode==="positions"?allPositions.filter(row=>row.cardId===card.id):[];
       const accountIds=fields.has("account")?(positions.length?positions.map(p=>p.accountId):card.accountId?[card.accountId]:[]):[];
-      const accountRows=accountIds.length?await db.select({name:accounts.name}).from(accounts).where(trashAnd(activeRows.accounts, inArray(accounts.id,accountIds))):[];
-      const [plan] = board.isApplicationBoard ? await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, card.id))) : [];
+      const accountRows=allAccounts.filter(account=>account.active&&accountIds.includes(account.id));
+      const plan = board.isApplicationBoard ? plans.find((row) => row.cardId === card.id) : undefined;
       const planValues = budgetPlanMotionValues(plan?.allocations ?? []);
       // Konto und Haushaltstitel stehen auf Antragsboards in der Einplanung. Die alten Kartenfelder gibt es
       // auf neuen Boards nicht mehr; ohne Einplanung ist dort noch nichts zugeordnet.
       const planned = plan?.allocations.length ? plan.allocations : null, plannedOnly = board.isApplicationBoard && !board.legacyFinanceFields;
       const plannedIds = [...new Set((planned ?? []).flatMap((row) => row.accountId ?? []))];
-      const plannedAccounts = plannedIds.length ? await db.select({ id: accounts.id, name: accounts.name }).from(accounts).where(inArray(accounts.id, plannedIds)) : [];
+      const plannedAccounts = allAccounts.filter((account) => plannedIds.includes(account.id));
       const values:Record<string,string>={};
       for(const field of financeMotionFields){
         let value="";

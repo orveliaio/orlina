@@ -61,15 +61,18 @@ export default async function CashbookEntryPage({ params }: {
     const { book, permission } = access;
     const entry = await entryWithDocuments(access.entry);
     const writable = ["manage", "write"].includes(permission), canDraft = writable && entry.state === "draft" && entry.creatorId === user.id;
-    const [original] = entry.correctsId ? await db.select({ id:cashbookEntries.id, bookingNumber:cashbookEntries.bookingNumber }).from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id,entry.correctsId))) : [];
-    const [correction] = await db.select({ id: cashbookEntries.id, bookingNumber:cashbookEntries.bookingNumber }).from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.correctsId, entry.id)));
-    const people = Object.fromEntries((await db.select({ id: users.id, name: users.name, username: users.username }).from(users)).map(u => [String(u.id), u.name || u.username]));
-    const activities = await db.select({ event: cashbookActivity, name: users.name, username: users.username }).from(cashbookActivity).innerJoin(users, eq(users.id, cashbookActivity.userId)).where(trashAnd(activeRows.cashbookActivity, eq(cashbookActivity.entryId, entry.id))).orderBy(desc(cashbookActivity.createdAt), desc(cashbookActivity.id));
     const isIncome = entry.kind === "income";
-    const budgetTitles = await getCashbookBudgetTitles(book, isIncome ? "income" : "expense");
-    const invoiceDuplicates = await cashbookInvoiceDuplicates(entry);
-    const workingFiles = await listWorkingFiles(entry.id);
-    const writers = writable ? await cashbookWriters(book) : [];
+    const [[original], [correction], people, activities, budgetTitles, invoiceDuplicates, workingFiles, writers, candidates] = await Promise.all([
+        entry.correctsId ? db.select({ id:cashbookEntries.id, bookingNumber:cashbookEntries.bookingNumber }).from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id,entry.correctsId))) : [],
+        db.select({ id: cashbookEntries.id, bookingNumber:cashbookEntries.bookingNumber }).from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.correctsId, entry.id))),
+        db.select({ id: users.id, name: users.name, username: users.username }).from(users).then(rows => Object.fromEntries(rows.map(u => [String(u.id), u.name || u.username]))),
+        db.select({ event: cashbookActivity, name: users.name, username: users.username }).from(cashbookActivity).innerJoin(users, eq(users.id, cashbookActivity.userId)).where(trashAnd(activeRows.cashbookActivity, eq(cashbookActivity.entryId, entry.id))).orderBy(desc(cashbookActivity.createdAt), desc(cashbookActivity.id)),
+        getCashbookBudgetTitles(book, isIncome ? "income" : "expense"),
+        cashbookInvoiceDuplicates(entry),
+        listWorkingFiles(entry.id),
+        writable ? cashbookWriters(book) : [],
+        canDraft ? cashbookCandidates(user, book) : [],
+    ]);
     const hasForm = entry.files.some(f => ["form", "prepared", "signed"].includes(f.kind) && !f.obsolete);
     const isCorrection = entry.correctsId != null;
     const flagOpen = hasOpenCashbookFlag(entry);
@@ -128,7 +131,7 @@ export default async function CashbookEntryPage({ params }: {
                     <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr]">
                         <EntryTaskBox className="self-start lg:col-start-2 lg:row-start-1" />
                         <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                            {canDraft ? <PaymentEditor title="Zahlung" businessInvoices={entry.files.flatMap(f => f.kind === "receipt" && !f.obsolete && !f.sourceAttachmentId && f.invoice ? [f.invoice] : [])} budgetTitles={budgetTitles} hasForm={hasForm} bookId={book.id} entryId={entry.id} revision={entry.revision} initial={entry.data} role={book.config.speakerId === user.id ? "speaker" : book.config.financeId === user.id ? "finance" : entry.role} candidates={await cashbookCandidates(user, book)} previewNumber={buildCardNumber(book.config.numbering, book.nextNumber)}/> : <section className="card p-5">
+                            {canDraft ? <PaymentEditor title="Zahlung" businessInvoices={entry.files.flatMap(f => f.kind === "receipt" && !f.obsolete && !f.sourceAttachmentId && f.invoice ? [f.invoice] : [])} budgetTitles={budgetTitles} hasForm={hasForm} bookId={book.id} entryId={entry.id} revision={entry.revision} initial={entry.data} role={book.config.speakerId === user.id ? "speaker" : book.config.financeId === user.id ? "finance" : entry.role} candidates={candidates} previewNumber={buildCardNumber(book.config.numbering, book.nextNumber)}/> : <section className="card p-5">
                                 <h2 className="mb-4 text-base font-semibold text-primary">{isIncome ? "Einnahme" : "Zahlung"}</h2>
                                 <div className="flex flex-wrap items-end gap-x-10 gap-y-4 border-b border-subtle pb-5">
                                     <div><p className="text-xs font-medium text-muted">Betrag</p><p className={`mt-0.5 text-2xl font-semibold tabular-nums tracking-tight ${isIncome ? "text-success-700" : "text-primary"}`}>{isIncome ? "+ " : ""}{formatCents(entry.data.amount)}</p></div>

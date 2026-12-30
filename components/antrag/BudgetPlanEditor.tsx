@@ -11,7 +11,7 @@ import type { AccountBudgetCatalogs } from "@/lib/budget-title-catalog";
 import { Select } from "@/components/Select";
 import { saveBudgetPlanAction } from "@/app/intern/card/[id]/budget-plan-actions";
 import { useBudgetPlanWarnings } from "@/components/antrag/BudgetPlanWarningDialog";
-import { MAX_BUDGET_POSITIONS } from "@/lib/card-budget";
+import { MAX_BUDGET_POSITIONS } from "@/lib/budget-positions";
 import { type BudgetPlanAllocation, type BudgetPlanDraft, parseBudgetPlan } from "@/lib/card-budget-plan";
 import { centsToInput, formatCents, parseEuroToCents } from "@/lib/money";
 import type { AccountOption } from "@/lib/accounts";

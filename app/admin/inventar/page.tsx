@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { resourceOwnersOf } from "@/lib/board-ownership";
 import { activeRows } from "@/lib/trash-visibility";
 import { OwnerSettings } from "@/components/ownership/OwnerSettings";
 import Link from "next/link";
@@ -24,6 +25,7 @@ export default async function AdminInventoryPage() {
     .from(inventoryBoards)
     .leftJoin(users, eq(users.id, inventoryBoards.ownerId)).where(activeRows.inventoryBoards)
     .orderBy(asc(byText(inventoryBoards.name)));
+  const owners = await resourceOwnersOf("inventory", boards.map((b) => b.id));
 
   return (
     <div className="space-y-4">
@@ -60,7 +62,7 @@ export default async function AdminInventoryPage() {
               <div className="text-xs text-slate-500">
                 Eigentümer verwalten
               </div>
-              <div className="mt-3"><OwnerSettings kind="inventory" id={b.id}/></div>
+              <div className="mt-3"><OwnerSettings kind="inventory" id={b.id} owners={owners.get(b.id)}/></div>
             </div>
             <div className="flex items-center gap-3">
               <span

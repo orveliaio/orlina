@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import { z } from "zod";
+import { emptyExportSelection, exportColumns } from "@/lib/export-columns";
 import type { Cell, Row, Table } from "@/lib/export";
 import { parseEuroToCents } from "@/lib/money";
 
-export type ExportColumn = { id:string; label:string; type:"text"|"number"|"date" };
 export const exportSelectionSchema=z.object({
  search:z.string().trim().max(200).default(""),
  filters:z.array(z.object({column:z.string().max(80),operator:z.enum(["contains","equals","notEquals","gte","lte","empty","notEmpty"]),value:z.string().trim().max(200).default("")}).strict()).max(10).default([]),
@@ -12,8 +12,6 @@ export const exportSelectionSchema=z.object({
  columns:z.array(z.string().max(80)).min(1).max(100).optional(),
 }).strict();
 export type ExportSelection=z.infer<typeof exportSelectionSchema>;
-export const emptyExportSelection=():ExportSelection=>({search:"",filters:[],sort:[]});
-export const exportColumns=(table:Table):ExportColumn[]=>table.columns.map((column,index)=>({id:column.key??`c${index}`,label:column.header,type:column.money?"number":column.date?"date":"text"}));
 const norm=(row:Row)=>Array.isArray(row)?{cells:row}:row;
 const text=(value:Cell|undefined)=>value==null?"":String(value);
 const canonical=(value:string)=>value.normalize("NFKC").toLocaleLowerCase("de-DE");
@@ -89,3 +87,4 @@ export function sortCompleteExportTable(table:Table,sort:ExportSelection["sort"]
  for(const row of table.rows){const style=norm(row).style;if(style==="section"||style==="total"){flush();result.push(row);}else segment.push(row);}flush();
  return {...table,rows:result};
 }
+export * from "@/lib/export-columns";

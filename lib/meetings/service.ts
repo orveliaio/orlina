@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
+import { filterAsync } from "@/lib/filter-async";
 import { moveToTrash } from "@/lib/trash";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -393,16 +394,12 @@ export async function linkTopicCard(user: User, topicId: number, cardId: number,
 export async function visibleTopicLinks(user: User, topicId: number) {
   await requireTopic(user, topicId);
   const rows = await db.select({ card: cards, board: boards }).from(meetingTopicCards).innerJoin(cards, trashAnd(activeRows.cards, eq(cards.id, meetingTopicCards.cardId))).innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, cards.boardId))).where(eq(meetingTopicCards.topicId, topicId));
-  const result: { id: number; title: string; boardName: string }[] = [];
-  for (const row of rows) if (await canAccessBoard(user, row.board)) result.push({ id: row.card.id, title: row.card.title, boardName: row.board.name });
-  return result;
+  return (await filterAsync(rows, (row) => canAccessBoard(user, row.board))).map((row) => ({ id: row.card.id, title: row.card.title, boardName: row.board.name }));
 }
 export async function visibleMeetingBoards(user: User, meetingId: number) {
   await requireMeeting(user, meetingId);
   const rows = await db.select({ board: boards }).from(meetingBoards).innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, meetingBoards.boardId))).where(eq(meetingBoards.meetingId, meetingId));
-  const result = [];
-  for (const { board } of rows) if (await canAccessBoard(user, board)) result.push(board);
-  return result;
+  return filterAsync(rows.map((row) => row.board), (board) => canAccessBoard(user, board));
 }
 const DOCUMENT_MIME = ["application/pdf", "image/png", "image/jpeg"];
 export async function addMeetingDocument(user: User, topicId: number, file: File, disclose: boolean) {

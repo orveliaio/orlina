@@ -17,10 +17,20 @@ export async function isResourceOwner(kind:OwnershipKind,resource:{id:number;own
   const t=memberships[kind];const [row]=await db.select({id:t.userId}).from(t).where(and(eq(t.boardId,resource.id),eq(t.userId,userId))).limit(1);return !!row;
 }
 export async function additionalOwnedIds(kind:OwnershipKind,userId:number){const t=memberships[kind];return db.select({id:t.boardId}).from(t).where(eq(t.userId,userId));}
-export async function resourceOwners(kind:OwnershipKind,id:number){
-  const t=resources[kind],m=memberships[kind];const [r]=await db.select({ownerId:t.ownerId}).from(t).where(and(eq(t.id,id),isNull(t.deletedAt)));if(!r)return [];
-  const extra=await db.select({id:m.userId}).from(m).where(eq(m.boardId,id));
-  return db.select({id:users.id,username:users.username,name:users.name,isActive:users.isActive}).from(users).where(inArray(users.id,[r.ownerId,...extra.map(x=>x.id)])).orderBy(byText(users.username));
+export type ResourceOwner={id:number;username:string;name:string|null;isActive:boolean};
+export async function resourceOwners(kind:OwnershipKind,id:number){return (await resourceOwnersOf(kind,[id])).get(id)!;}
+/** Eigentümer vieler Bereiche mit drei Abfragen (Listen); jeder angefragte Bereich hat einen Eintrag. */
+export async function resourceOwnersOf(kind:OwnershipKind,ids:number[]):Promise<Map<number,ResourceOwner[]>>{
+  const result=new Map<number,ResourceOwner[]>(ids.map(id=>[id,[]]));if(!ids.length)return result;
+  const t=resources[kind],m=memberships[kind];
+  const [rows,extra]=await Promise.all([
+    db.select({id:t.id,ownerId:t.ownerId}).from(t).where(and(inArray(t.id,ids),isNull(t.deletedAt))),
+    db.select({id:m.boardId,userId:m.userId}).from(m).where(inArray(m.boardId,ids)),
+  ]);
+  if(!rows.length)return result;
+  const people=await db.select({id:users.id,username:users.username,name:users.name,isActive:users.isActive}).from(users).where(inArray(users.id,[...new Set([...rows.map(row=>row.ownerId),...extra.map(row=>row.userId)])])).orderBy(byText(users.username));
+  for(const row of rows){const owners=new Set([row.ownerId,...extra.filter(entry=>entry.id===row.id).map(entry=>entry.userId)]);result.set(row.id,people.filter(person=>owners.has(person.id)));}
+  return result;
 }
 /** Lock the resource to serialize appointments, departures and last-owner checks. */
 export async function changeOwnership(actor:User,kind:OwnershipKind,id:number,targetId:number,operation:"add"|"remove",confirmation:string){

@@ -3,7 +3,7 @@
 
 // Datenmodell des Antragsassistenten (docs/ANTRAGSPORTAL_PLAN.md). Client-tauglich:
 // dieselben Prüfungen laufen im Browser als Hinweis und auf dem Server verbindlich.
-import { validDate, validIban } from "@/lib/cashbook/validation";
+import { validDate, validIban } from "@/lib/cashbook/checks";
 import { formatCents, MAX_AMOUNT_CENTS } from "@/lib/money";
 import { limitLineBreaks, sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 

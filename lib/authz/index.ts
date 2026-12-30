@@ -199,54 +199,38 @@ export async function getBoardMemberUsers(
 ): Promise<
   { id: number; username: string; name: string | null; avatarPath: string | null }[]
 > {
-  const adminRows = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.role, "admin"), eq(users.isActive, true)));
-
   // System-Board (Leihvorgänge): Mitglieder = Mitglieder des Inventars.
-  let directRows: { id: number | null }[];
-  let groupMemberRows: { id: number }[];
-  if (board.inventoryBoardId != null) {
-    const invId = board.inventoryBoardId;
-    directRows = await db
-      .select({ id: inventoryBoardAccess.userId })
-      .from(inventoryBoardAccess)
-      .where(
-        trashAnd(activeRows.inventoryBoardAccess, and(
-          eq(inventoryBoardAccess.boardId, invId),
-          isNotNull(inventoryBoardAccess.userId),
-        )),
-      );
-    groupMemberRows = await db
-      .select({ id: userGroups.userId })
-      .from(userGroups)
-      .innerJoin(
-        inventoryBoardAccess,
-        trashAnd(activeRows.inventoryBoardAccess, eq(inventoryBoardAccess.groupId, userGroups.groupId)),
-      )
-      .where(trashAnd(activeRows.userGroups, eq(inventoryBoardAccess.boardId, invId)));
-  } else {
-    directRows = await db
-      .select({ id: boardAccess.userId })
-      .from(boardAccess)
-      .where(
-        trashAnd(activeRows.boardAccess, and(eq(boardAccess.boardId, board.id), isNotNull(boardAccess.userId))),
-      );
-    groupMemberRows = await db
-      .select({ id: userGroups.userId })
-      .from(userGroups)
-      .innerJoin(boardAccess, trashAnd(activeRows.boardAccess, eq(boardAccess.groupId, userGroups.groupId)))
-      .where(trashAnd(activeRows.userGroups, eq(boardAccess.boardId, board.id)));
-  }
+  const invId = board.inventoryBoardId;
+  const [adminRows, owners, directRows, groupMemberRows] = await Promise.all([
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, "admin"), eq(users.isActive, true))),
+    invId != null ? resourceOwners("inventory", invId) : resourceOwners("board", board.id),
+    invId != null
+      ? db
+          .select({ id: inventoryBoardAccess.userId })
+          .from(inventoryBoardAccess)
+          .where(trashAnd(activeRows.inventoryBoardAccess, and(eq(inventoryBoardAccess.boardId, invId), isNotNull(inventoryBoardAccess.userId))))
+      : db
+          .select({ id: boardAccess.userId })
+          .from(boardAccess)
+          .where(trashAnd(activeRows.boardAccess, and(eq(boardAccess.boardId, board.id), isNotNull(boardAccess.userId)))),
+    invId != null
+      ? db
+          .select({ id: userGroups.userId })
+          .from(userGroups)
+          .innerJoin(inventoryBoardAccess, trashAnd(activeRows.inventoryBoardAccess, eq(inventoryBoardAccess.groupId, userGroups.groupId)))
+          .where(trashAnd(activeRows.userGroups, eq(inventoryBoardAccess.boardId, invId)))
+      : db
+          .select({ id: userGroups.userId })
+          .from(userGroups)
+          .innerJoin(boardAccess, trashAnd(activeRows.boardAccess, eq(boardAccess.groupId, userGroups.groupId)))
+          .where(trashAnd(activeRows.userGroups, eq(boardAccess.boardId, board.id))),
+  ]);
 
   const ids = Array.from(
-    new Set<number>([
-      ...((await resourceOwners(board.inventoryBoardId!=null?"inventory":"board",board.inventoryBoardId??board.id)).map(o=>o.id)),
-      ...adminRows.map((r) => r.id),
-      ...directRows.map((r) => r.id as number),
-      ...groupMemberRows.map((r) => r.id),
-    ]),
+    new Set<number>([...owners, ...adminRows, ...directRows, ...groupMemberRows].map((r) => r.id as number)),
   );
   if (!ids.length) return [];
   return db

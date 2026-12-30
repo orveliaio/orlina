@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
-import { MAX_BUDGET_POSITIONS } from "./card-budget";
+import { MAX_BUDGET_POSITIONS } from "./budget-positions";
 import { formatCents, MAX_AMOUNT_CENTS, parseEuroToCents } from "./money";
 import { sanitizeSingleLine } from "./text";
 

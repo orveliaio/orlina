@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { AMOUNT_KEYS, BUDGET_FIELDS, budgetTotals, editableBudgetPosition, type BudgetPosition } from "@/lib/card-budget";
+import { AMOUNT_KEYS, BUDGET_FIELDS, budgetTotals, editableBudgetPosition } from "@/lib/budget-positions";
+import type { BudgetPosition } from "@/lib/card-budget";
 import { centsToInput, formatCents, parseEuroToCents } from "@/lib/money";
 import { saveBudgetPositionsAction } from "@/app/intern/card/[id]/actions";
 

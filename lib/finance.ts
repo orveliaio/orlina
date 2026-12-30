@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
+import { filterAsync } from "@/lib/filter-async";
 import { asResourceViewer } from "@/lib/system-user";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -53,8 +54,9 @@ export async function resolveSourceBoards(fb: FinanceBoard): Promise<{
 
   const accessible: { id: number; name: string; expiredStatusId: number | null; excludedStatusIds: number[] }[] = [];
   const inaccessible: { id: number; name: string }[] = [];
+  const readable = new Set(ownerUser ? await filterAsync(rows, (r) => canAccessBoard(asResourceViewer(ownerUser), r.board)) : []);
   for (const r of rows) {
-    if (ownerUser && (await canAccessBoard(asResourceViewer(ownerUser), r.board))) {
+    if (readable.has(r)) {
       accessible.push({
         id: r.board.id, name: r.board.name, expiredStatusId: r.expiredStatusId,
         excludedStatusIds: [r.expiredStatusId, r.board.expiredStatusId, r.board.rejectedStatusId, r.board.withdrawnStatusId].filter((statusId) => statusId != null),

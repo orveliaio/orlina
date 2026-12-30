@@ -16,7 +16,8 @@ import { AutoTextarea } from "@/components/AutoTextarea";
 import { UserTypeahead } from "./UserTypeahead";
 import { UserMultiTypeahead } from "./UserMultiTypeahead";
 import { BudgetPositionsEditor } from "./BudgetPositionsEditor";
-import { BUDGET_FIELDS, type BudgetPosition } from "@/lib/card-budget";
+import { BUDGET_FIELDS } from "@/lib/budget-positions";
+import type { BudgetPosition } from "@/lib/card-budget";
 import { centsToInput } from "@/lib/money";
 import { PORTAL_SUBMISSION_FIELD_KEYS } from "@/lib/application-portal/field-keys";
 import {

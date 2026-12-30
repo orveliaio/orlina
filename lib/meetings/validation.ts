@@ -3,9 +3,6 @@
 import { z } from "zod";
 import { sanitizeSingleLine, sanitizeMultiLine } from "@/lib/text";
 
-export const meetingStates = { planning: "In Planung", invited: "Eingeladen", held: "Durchgeführt", closed: "Abgeschlossen (Protokoll veröffentlicht)" };
-export const topicStates = { proposed: "Vorgeschlagen", scheduled: "Eingeplant", treated: "Behandelt", deferred: "Vertagt", withdrawn: "Zurückgezogen" };
-export const topicKinds = { information: "Information", discussion: "Beratung", decision: "Entscheidung" };
 const line = (max: number) => z.preprocess(sanitizeSingleLine, z.string().max(max));
 const text = z.preprocess(sanitizeMultiLine, z.string().max(10000));
 export const meetingInput = z.object({ title: line(200).pipe(z.string().min(1)), areaId: z.coerce.number().int().positive(), location: line(500), chair: line(200), state: z.enum(["planning", "invited", "held", "closed"]), startsAt: z.string(), submissionDeadline: z.string() });
@@ -31,3 +28,4 @@ export function parseBerlinDate(raw: string): Date | null {
   if (berlinInputDate(date) !== raw) throw new Error("Dieser Zeitpunkt existiert in Europe/Berlin nicht.");
   return date;
 }
+export * from "./labels";

@@ -6,7 +6,7 @@
  * Beleg angezeigt und beim Buchen auf Wunsch übernommen. Browser-tauglich (keine
  * Server-Importe); die Werte stammen immer aus der XML-Datei.
  */
-import { validIban } from "@/lib/cashbook/validation";
+import { validIban } from "@/lib/cashbook/checks";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { findGroup, valueOf, valuesOf, type ParsedInvoice } from "./parse";
 import { cutText } from "./xml";
@@ -95,15 +95,9 @@ export function summarizeInvoice(invoice: ParsedInvoice, embedded: boolean): Inv
   return summary;
 }
 
-/** Vergleichsschlüssel für „dieselbe Rechnung wurde schon hochgeladen“: Rechnungssteller + Rechnungsnummer. */
-export function invoiceKey(summary: InvoiceSummary): string | null {
-  const normalized = (value: string) => value.normalize("NFKC").toLocaleLowerCase("de-DE").replace(/[^\p{L}\p{N}]+/gu, "");
-  const seller = normalized(summary.sellerTaxId || summary.seller), number = normalized(summary.number);
-  return seller && number ? `${seller}|${number}`.slice(0, 300) : null;
-}
-
 /** Gespeicherte Kurzfassung (JSONB) wieder einlesen; unbekannte Stände werden ignoriert. */
 export function asInvoiceSummary(value: unknown): InvoiceSummary | null {
   const summary = value as InvoiceSummary | null;
   return summary && typeof summary === "object" && summary.version === 1 && Array.isArray(summary.accounts) && Array.isArray(summary.warnings) ? summary : null;
 }
+export { invoiceKey } from "./key";

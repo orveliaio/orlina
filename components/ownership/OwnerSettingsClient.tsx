@@ -10,7 +10,8 @@ import {Select} from "@/components/Select";
 import {changeOwnerAction} from "@/app/intern/ownership-actions";
 import type {OwnershipKind} from "@/lib/board-ownership";
 type Person={id:number;username:string;name:string|null};
-export function OwnerSettingsClient({kind,id,owners,candidates,currentUserId,admin}:{kind:OwnershipKind;id:number;owners:(Person&{isActive:boolean})[];candidates:Person[];currentUserId:number;admin:boolean}){
+export function OwnerSettingsClient({kind,id,owners,people,currentUserId,admin}:{kind:OwnershipKind;id:number;owners:(Person&{isActive:boolean})[];people:Person[];currentUserId:number;admin:boolean}){
+  const candidates=people.filter(person=>!owners.some(owner=>owner.id===person.id));
   const router=useRouter(),[selection,setSelection]=useState(""),[operation,setOperation]=useState<{type:"add"|"remove";person:Person}|null>(null),[typed,setTyped]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState(""),[pending,start]=useTransition();
   const word=operation?.type==="add"?"ERNENNEN":"ENTZIEHEN";
   function open(type:"add"|"remove",person:Person){setTyped("");setError("");setNotice("");setOperation({type,person});}

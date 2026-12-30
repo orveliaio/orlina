@@ -73,9 +73,9 @@ export default async function BoardStatsPage({
   const { id } = await params;
   const boardId = Number(id);
   const { board } = await requireBoardAccess(boardId);
-  const visible = await getVisibleFieldKeys(board.id);
-
-  const rows = (await db
+  const [visible, cardRows, statuses, priorities] = await Promise.all([
+    getVisibleFieldKeys(board.id),
+    db
     .select({
       id: cards.id,
       statusId: cards.statusId,
@@ -89,15 +89,15 @@ export default async function BoardStatsPage({
       doneSince: cards.doneSince,
     })
     .from(cards)
-    .where(trashAnd(trashActiveRows.cards, eq(cards.boardId, boardId)))).map(row => maskHiddenCardFields(row, visible));
-
-  const statuses = await db
+    .where(trashAnd(trashActiveRows.cards, eq(cards.boardId, boardId))),
+    db
     .select({ id: boardStatuses.id, name: boardStatuses.name })
     .from(boardStatuses)
     .where(trashAnd(trashActiveRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
-    .orderBy(asc(boardStatuses.position));
-
-  const priorities = await getPriorities();
+    .orderBy(asc(boardStatuses.position)),
+    getPriorities(),
+  ]);
+  const rows = cardRows.map(row => maskHiddenCardFields(row, visible));
 
   // Zugewiesene je Karte (n:m) — eine Karte zählt bei JEDEM Zugewiesenen mit.
   const assigneeMap = visible.has("assignee") ? await getAssigneeIdsForCards(rows.map((r) => r.id)) : new Map<number, number[]>();

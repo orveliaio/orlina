@@ -8,7 +8,7 @@ import { callAction } from "@/components/callAction";
 import { formatBookingNumber } from "@/lib/cashbook/booking-number";
 import { buildCardNumber } from "@/lib/numbering-format";
 import { purposeFields, type CashbookConfig, type CashbookPayment } from "@/lib/cashbook-types";
-import { renderPurpose } from "@/lib/cashbook/validation";
+import { renderPurpose } from "@/lib/cashbook/checks";
 import { configCashbookAction, grantCashbookAction, type CashbookActionState } from "@/app/intern/kassenbuch/actions";
 import { useServerDraft } from "./useServerDraft";
 const digits = (value: string) => Number(value.replace(/\D/g, ""));

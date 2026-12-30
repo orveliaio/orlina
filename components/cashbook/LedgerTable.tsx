@@ -13,7 +13,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import {ExportControls} from "@/components/export/ExportControls";
 import {cashbookExportColumns} from "@/lib/cashbook/export";
-import {exportColumns} from "@/lib/export-selection";
+import {exportColumns} from "@/lib/export-columns";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/Select";
 import { hasOpenCashbookFlag, type CashbookEntryKind, type CashbookPayment } from "@/lib/cashbook-types";

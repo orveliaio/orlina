@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
+import { filterAsync } from "@/lib/filter-async";
 import { PageHeader } from "@/components/ui/PageHeader";
 import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
@@ -20,8 +21,8 @@ export default async function MeetingSettingsPage({params}:{params:Promise<{id:s
   const meeting=await requireMeeting(user,id,"write").catch(()=>null);if(!meeting)notFound();
   const owner=canManageMeeting(user,meeting);
   const manager=await canConfigureAreaSettings(user,await requireArea(user,meeting.areaId));
-  const linked=await visibleMeetingBoards(user,id);const candidates=[];
-  for(const board of await getAccessibleBoards(user)) if(await manageSourceBoard(user,board))candidates.push({value:String(board.id),label:board.name});
+  const [linked,sources]=await Promise.all([visibleMeetingBoards(user,id),getAccessibleBoards(user).then(rows=>filterAsync(rows,board=>manageSourceBoard(user,board)))]);
+  const candidates=sources.map(board=>({value:String(board.id),label:board.name}));
   return <div className="mx-auto max-w-5xl">
     <PageHeader breadcrumbs={[{label:"Sitzungsbereiche",href:"/intern/sitzungen"},{label:meeting.committee||"Bereich",href:`/intern/sitzungen/bereich/${meeting.areaId}`},{label:meeting.title,href:`/intern/sitzungen/${id}`},{label:"Einstellungen"}]} title="Sitzungs-Einstellungen" meta={<span className="min-w-0 [overflow-wrap:anywhere]">{meeting.title}</span>}/>
     <div className="space-y-6">

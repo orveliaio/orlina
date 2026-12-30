@@ -5,7 +5,7 @@ import { actionErrorText } from "@/components/callAction";
 import {useEffect,useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {Select} from "@/components/Select";
-import {topicStates} from "@/lib/meetings/validation";
+import {topicStates} from "@/lib/meetings/labels";
 import {setTopicStatusAction} from "@/app/intern/sitzungen/actions";
 export function TopicStatusControl({id,title,state,revision,section="public",isMiscellaneous=false,className="w-full max-w-56"}:{className?:string;id:number;title:string;state:keyof typeof topicStates;revision:number;section?:"opening"|"public"|"non_public";isMiscellaneous?:boolean}){
  const current=state==="scheduled"?`scheduled:${section}`:state;

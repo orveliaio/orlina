@@ -6,11 +6,13 @@
 // with planned amounts on the account for this year or payments in this year's
 // cashbook of the account. Payments count by cashbook year; planned amounts by
 // the card's plan year (linked meeting, otherwise creation year).
+import { filterAsync } from "@/lib/filter-async";
 import { noForecastStatusIds } from "@/lib/application-board-roles";
 import { asResourceViewer } from "@/lib/system-user";
 import { activeRows } from "@/lib/trash-visibility";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { gather } from "@/lib/db/gather";
 import { accounts, boards, cards, cardBudgetPlans, cardBudgetPositions, cashbookEntries, users, type FinanceBoard } from "@/lib/db/schema";
 import { canAccessBoard } from "@/lib/authz";
 import { cashbookPermission } from "@/lib/cashbook/access";
@@ -40,15 +42,21 @@ type Reader = Pick<typeof db, "select">;
 
 export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader = db): Promise<AccountFinanceProjection> {
   const accountId = fb.accountId!, year = fb.year!;
-  const [account] = await reader.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId));
+  const containing = sql`${cardBudgetPlans.allocations} @> jsonb_build_array(jsonb_build_object('accountId', ${accountId}::integer))`;
+  const [[account], [ownerRow], books, planned, positioned, single] = await gather(reader, [
+    () => reader.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId)),
+    () => reader.select().from(users).where(eq(users.id, fb.ownerId)),
+    () => accountCashbooks(accountId, reader),
+    // Candidates: plans, budget positions or legacy single values on the account (booked cards follow below).
+    () => reader.select({ cardId: cardBudgetPlans.cardId }).from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, containing)),
+    () => reader.select({ cardId: cardBudgetPositions.cardId }).from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, eq(cardBudgetPositions.accountId, accountId))),
+    () => reader.select({ cardId: cards.id }).from(cards).where(and(activeRows.cards, eq(cards.budgetMode, "single"), eq(cards.accountId, accountId))),
+  ]);
   // System-owned overviews (fiscal years) read all sources; others use the owner's own rights.
-  const [ownerRow] = await reader.select().from(users).where(eq(users.id, fb.ownerId));
   const owner = ownerRow ? asResourceViewer(ownerRow) : undefined;
 
   // Payments: every readable cashbook of the account; totals only from this year's book.
-  const books = await accountCashbooks(accountId, reader);
-  const readable = [];
-  for (const book of books) if (ownerRow?.isSystem || (owner && ["manage", "read", "write"].includes(await cashbookPermission(owner, book) ?? ""))) readable.push(book);
+  const readable = await filterAsync(books, async book => ownerRow?.isSystem || (!!owner && ["manage", "read", "write"].includes(await cashbookPermission(owner, book) ?? "")));
   const yearBook = books.find(book => book.year === year) ?? null;
   const readableYearBook = yearBook && readable.some(book => book.id === yearBook.id) ? yearBook : null;
   const entries = readable.length
@@ -71,20 +79,16 @@ export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader 
     }
   }
 
-  // Candidates: plans, budget positions or legacy single values on the account, plus booked cards.
-  const containing = sql`${cardBudgetPlans.allocations} @> jsonb_build_array(jsonb_build_object('accountId', ${accountId}::integer))`;
-  const planned = await reader.select({ cardId: cardBudgetPlans.cardId }).from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, containing));
-  const positioned = await reader.select({ cardId: cardBudgetPositions.cardId }).from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, eq(cardBudgetPositions.accountId, accountId)));
-  const single = await reader.select({ cardId: cards.id }).from(cards).where(and(activeRows.cards, eq(cards.budgetMode, "single"), eq(cards.accountId, accountId)));
   const ids = [...new Set([...planned, ...positioned, ...single].map(row => row.cardId).concat([...paidYear.keys()]))];
   const cardList = ids.length ? await reader.select().from(cards).where(and(activeRows.cards, inArray(cards.id, ids))) : [];
   const cardIds = cardList.map(card => card.id);
-  const plans = cardIds.length ? await reader.select().from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, inArray(cardBudgetPlans.cardId, cardIds))) : [];
-  const positions = cardIds.length ? await reader.select().from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.cardId, cardIds))) : [];
-  const boardRows = cardList.length ? await reader.select().from(boards).where(and(activeRows.boards, inArray(boards.id, [...new Set(cardList.map(card => card.boardId))]))) : [];
-  const readableBoards = new Set<number>();
-  for (const board of boardRows) if (ownerRow?.isSystem || (owner && await canAccessBoard(owner, board))) readableBoards.add(board.id);
-  const years = await cardPlanYears(cardIds, reader);
+  const [plans, positions, boardRows, years] = cardIds.length ? await gather(reader, [
+    () => reader.select().from(cardBudgetPlans).where(and(activeRows.cardBudgetPlans, inArray(cardBudgetPlans.cardId, cardIds))),
+    () => reader.select().from(cardBudgetPositions).where(and(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.cardId, cardIds))),
+    () => reader.select().from(boards).where(and(activeRows.boards, inArray(boards.id, [...new Set(cardList.map(card => card.boardId))]))),
+    () => cardPlanYears(cardIds, reader),
+  ]) : [[], [], [], new Map<number, number>()];
+  const readableBoards = new Set((await filterAsync(boardRows, async board => ownerRow?.isSystem || (!!owner && await canAccessBoard(owner, board)))).map(board => board.id));
 
   const cardById = new Map(cardList.map(row => [row.id, row])), boardById = new Map(boardRows.map(row => [row.id, row])), planByCard = new Map(plans.map(row => [row.cardId, row]));
   const positionsByCard = new Map<number, typeof positions>();

@@ -12,7 +12,7 @@ import { postedCardBookings } from "@/lib/cashbook/projection";
 import { formatCents } from "@/lib/money";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
 import {
@@ -166,14 +166,12 @@ export default async function AntragDetailPage({
   ]);
   card = budget.card;
   const canEdit = canMove && !card.lockedAt;
-  const officeMoveRules = canEdit || card.archivedAt != null ? null : await getOfficeMoveRules(user, board);
 
   const visible = visibleRows.map((r) => r.fieldKey);
   const visibleSet = new Set(visible);
   if (board.attachmentFields == null || board.attachmentFields.includes("receipts")) visibleSet.add("receipts");
   // Einplanung: nur freigegebene Konten des Boards (plus bereits gespeicherte), Katalog des Haushaltsjahres.
   const boardAccountIds = boardAccountRows.map((row) => row.accountId);
-  const allowedAccountIds = boardAccountIds.length ? boardAccountIds : await yearAccountIds(board);
   const visibleAtts = atts.filter((attachment) =>
     isCardAttachmentVisible(attachment, visibleSet),
   );
@@ -181,7 +179,18 @@ export default async function AntragDetailPage({
     const a = visibleAtts.find((x) => x.kind === k);
     return a ? { id: a.id, filename: a.filename, mime: a.mime, folderId: a.folderId } : null;
   };
-  const invoiceDuplicates = await cardInvoiceDuplicates(user, card.id, visibleAtts);
+  const currentCard = card, creatorId = card.creatorUserId, locationId = card.locationId;
+  const [officeMoveRules, allowedAccountIds, invoiceDuplicates, [creatorRow], [location], review, budgetCatalogs, davonLabels] = await Promise.all([
+    canEdit || currentCard.archivedAt != null ? null : getOfficeMoveRules(user, board),
+    boardAccountIds.length ? boardAccountIds : yearAccountIds(board),
+    cardInvoiceDuplicates(user, currentCard.id, visibleAtts),
+    creatorId ? db.select({ username: users.username, name: users.name, avatarPath: users.avatarPath }).from(users).where(eq(users.id, creatorId)) : [],
+    locationId ? db.select().from(locations).where(trashAnd(activeRows.locations, eq(locations.id, locationId))).limit(1) : [],
+    board.isApplicationBoard ? loadReview(user, currentCard) : null,
+    // Portal-Anträge planen Haushaltstitel je Position; Kataloge nur bei Schreibzugriff.
+    board.isApplicationBoard && canMove ? getAccountBudgetCatalogs(planYear) : {},
+    board.isApplicationBoard ? resolveDavonLabels((budgetPlan?.allocations ?? []).map((row) => row.davonId)) : {},
+  ]);
   const invoiceProps = (a: (typeof visibleAtts)[number]) => ({ invoice: asInvoiceSummary(a.invoice), hasOriginal: a.originalPath != null, duplicates: invoiceDuplicates.get(a.id) ?? [] });
   const otherVisible = visibleAtts
     .filter((a) => a.kind === "other" && a.uploadPurpose !== "receipt")
@@ -196,47 +205,8 @@ export default async function AntragDetailPage({
   // Hat der eingeloggte Nutzer ein Signatur-Zertifikat? (für den Signieren-Button)
   const hasCert = !!user.certP12Enc;
 
-  // Zugewiesene (mehrere) separat aus card_assignees laden.
-  // Ersteller-Name
-  const userIds = [card.creatorUserId].filter((x): x is number => !!x);
-  const userMap = new Map<
-    number,
-    { username: string; name: string | null; avatarPath: string | null }
-  >();
-  if (userIds.length) {
-    const rows = await db
-      .select({
-        id: users.id,
-        username: users.username,
-        name: users.name,
-        avatarPath: users.avatarPath,
-      })
-      .from(users)
-      .where(inArray(users.id, userIds));
-    rows.forEach((u) =>
-      userMap.set(u.id, {
-        username: u.username,
-        name: u.name,
-        avatarPath: u.avatarPath,
-      }),
-    );
-  }
-  const creator = card.creatorUserId
-    ? {
-        id: card.creatorUserId,
-        username: userMap.get(card.creatorUserId)?.username ?? "?",
-        name: userMap.get(card.creatorUserId)?.name ?? null,
-        avatarPath: userMap.get(card.creatorUserId)?.avatarPath ?? null,
-      }
-    : null;
-  const location = card.locationId
-    ? (
-        await db
-          .select()
-          .from(locations)
-          .where(trashAnd(activeRows.locations, eq(locations.id, card.locationId)))
-          .limit(1)
-      )[0]
+  const creator = creatorId
+    ? { id: creatorId, username: creatorRow?.username ?? "?", name: creatorRow?.name ?? null, avatarPath: creatorRow?.avatarPath ?? null }
     : null;
 
   // Öffentliche Status-Links (cards.token) werden intern bewusst nirgends
@@ -246,18 +216,14 @@ export default async function AntragDetailPage({
   const replacedBookings = new Set(bookings.flatMap(entry => entry.correctsId ? [entry.correctsId] : []));
   const planAccounts = allowedAccountIds !== null ? accounts.filter((a) => allowedAccountIds.includes(a.id) || budgetPlan?.allocations.some((row) => row.accountId === a.id)) : accounts;
 
-  const review = board.isApplicationBoard ? await loadReview(user, card) : null;
   const portalPdfIds = new Set(review?.versions.map((entry) => entry.pdf?.id).filter((id): id is number => id != null) ?? []);
   const amendmentUnseen = !!card.amendedAt && (!card.amendmentSeenAt || card.amendmentSeenAt < card.amendedAt);
   const currentStatus = statuses.find(s => s.id === card.statusId);
   const pendingLock = board.isApplicationBoard && !card.lockedAt && !!currentStatus?.isLockColumn;
   const hasReceipts = board.attachmentFields == null || board.attachmentFields.includes("receipts");
-  // Portal-Anträge planen Haushaltstitel je Position; Kataloge nur bei Schreibzugriff.
-  const budgetCatalogs = board.isApplicationBoard && canMove ? await getAccountBudgetCatalogs(planYear) : {};
-  const receiptLinks = review ? await receiptItemMap(card.id) : new Map<number, number[]>();
+  const [receiptLinks, itemTitles] = review ? await Promise.all([receiptItemMap(card.id), itemPlanTitles(card.id)]) : [new Map<number, number[]>(), null];
   const receiptItemOptions = review ? review.items.map((item, index) => ({ id: item.id, number: index + 1, annex: item.annex, label: item.label, productName: item.productName })) : [];
-  const itemTitleLabels = review ? Object.fromEntries([...(await itemPlanTitles(card.id))].map(([itemId, title]) => [itemId, title.label])) : {};
-  const davonLabels = board.isApplicationBoard ? await resolveDavonLabels((budgetPlan?.allocations ?? []).map((row) => row.davonId)) : {};
+  const itemTitleLabels = itemTitles ? Object.fromEntries([...itemTitles].map(([itemId, title]) => [itemId, title.label])) : {};
   const editorProps = {
     readOnly: !canEdit,
     submissionLocked: !!review,

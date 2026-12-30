@@ -15,10 +15,14 @@ type Reader = Pick<typeof db, "select">;
 /** Codes/names of one side of the plan (expenses by default; incomes for cashbook income bookings). Only codes/names (and davon sub-entries when a title has multiple), never plan amounts or finance access grants. */
 export async function getFinanceBudgetTitles(financeBoardId: number | null, reader: Reader = db, lock = false, kind: "expense" | "income" = "expense"): Promise<BudgetTitleOption[]> {
   if (financeBoardId == null) return [];
-  const query = reader.select({ id: financePlanItems.id, parentId: financePlanItems.parentId, code: financePlanItems.haushaltstitel, title: financePlanItems.title }).from(financePlanItems)
-    .where(trashAnd(activeRows.financePlanItems, and(eq(financePlanItems.financeBoardId, financeBoardId), eq(financePlanItems.kind, kind)))).orderBy(asc(financePlanItems.position), asc(financePlanItems.id));
+  const query = titleRows([financeBoardId], reader, kind);
+  return titleOptions(await (lock ? query.for("share") : query));
+}
+const titleRows = (financeBoardIds: number[], reader: Reader, kind: "expense" | "income") => reader.select({ financeBoardId: financePlanItems.financeBoardId, id: financePlanItems.id, parentId: financePlanItems.parentId, code: financePlanItems.haushaltstitel, title: financePlanItems.title }).from(financePlanItems)
+    .where(trashAnd(activeRows.financePlanItems, and(inArray(financePlanItems.financeBoardId, financeBoardIds), eq(financePlanItems.kind, kind)))).orderBy(asc(financePlanItems.position), asc(financePlanItems.id));
+function titleOptions(source: { id: number; parentId: number | null; code: string; title: string }[]): BudgetTitleOption[] {
   // Bestand kann Leerzeichen um die Titelnummer tragen; Buchungen und Einplanungen speichern sie ohne.
-  const rows = (await (lock ? query.for("share") : query)).map(row => ({ ...row, code: row.code.trim() }));
+  const rows = source.map(row => ({ ...row, code: row.code.trim() }));
   const topCodeById = new Map<number, string>();
   const titles = new Map<string, Set<string>>();
   const davonByCode = new Map<string, BudgetDavonOption[]>();
@@ -57,7 +61,8 @@ export async function getAccountBudgetCatalogs(year: number): Promise<AccountBud
   const ofYear = new Map(yearBoards.map((board) => [board.accountId, board.id]));
   const financeIdOf = (row: (typeof rows)[number]) => ofYear.get(row.id) ?? row.financeBoardId;
   const financeIds = [...new Set(rows.flatMap((row) => financeIdOf(row) ?? []))];
-  const catalogs = new Map(await Promise.all(financeIds.map(async (id) => [id, await getFinanceBudgetTitles(id)] as const)));
+  const items = financeIds.length ? await titleRows(financeIds, db, "expense") : [];
+  const catalogs = new Map(financeIds.map((id) => [id, titleOptions(items.filter((item) => item.financeBoardId === id))]));
   return Object.fromEntries(rows.map((row) => [String(row.id), catalogs.get(financeIdOf(row) ?? -1) ?? []]));
 }
 

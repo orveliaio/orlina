@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
+import { filterAsync } from "@/lib/filter-async";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -110,6 +111,7 @@ export async function personalTopics(user: User,view:"active"|"past"="active") {
   const own=await db.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(isNull(meetingTopics.meetingId), eq(meetingTopics.createdBy, user.id), view==="past"?or(eq(meetingTopics.state,"treated"),sql`${meetingTopics.resolvedAt} is not null`):and(sql`${meetingTopics.state} <> 'treated'`,isNull(meetingTopics.resolvedAt))))).orderBy(desc(meetingTopics.id));
   if(view==="past")return own;
   const untracked=await db.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, and(eq(meetingTopics.createdBy,user.id),sql`${meetingTopics.meetingId} is not null`,isNull(meetingTopics.originTopicId),eq(meetingTopics.isFinanceItem,false),eq(meetingTopics.state,"withdrawn"))));
-  for(const row of untracked){try{await requireTopic(user,row.id);own.push(row);}catch{/* No source content without current session access. */}}
+  // No source content without current session access.
+  own.push(...await filterAsync(untracked,row=>requireTopic(user,row.id).then(()=>true,()=>false)));
   return own.sort((a,b)=>b.id-a.id);
 }

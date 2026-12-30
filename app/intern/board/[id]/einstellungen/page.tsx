@@ -69,6 +69,19 @@ import {
   setDefaultAccountAction,
 } from "./actions";
 
+async function loadTriggerAssignments(boardId: number) {
+  const triggerConfigs = await getTriggerAssignmentConfigs(boardId);
+  const userIds = [...new Set([...triggerConfigs.values()].flatMap((c) => c.userIds))];
+  const triggerUsers = userIds.length
+    ? await db
+        .select({ id: users.id, username: users.username, name: users.name, avatarPath: users.avatarPath })
+        .from(users)
+        .where(inArray(users.id, userIds))
+        .orderBy(byText(users.username))
+    : [];
+  return { triggerConfigs, triggerUsers };
+}
+
 export default async function BoardSettingsPage({
   params,
 }: {
@@ -80,7 +93,6 @@ export default async function BoardSettingsPage({
   // Vor den Inhalten gelesen: Eine Änderung dazwischen fällt beim Speichern auf, statt überschrieben zu werden.
   const revisions = await boardSettingsRevisions(boardId);
   const fullManagement = await canManageBoard(user, board);
-  const managementPeople = fullManagement ? await getBoardManagementPeople(boardId) : null;
 
   // System-Board (Leihvorgänge): keine normalen Board-Einstellungen — die
   // Verwaltung (inkl. Freigaben) läuft über das verknüpfte Inventar.
@@ -88,25 +100,57 @@ export default async function BoardSettingsPage({
     redirect(`/intern/inventar/${board.inventoryBoardId}/einstellungen`);
   }
 
-  const statuses = await db
-    .select()
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
-    .orderBy(asc(boardStatuses.position));
+  const [
+    managementPeople, statuses, people, [officeRole], officeStatuses, accounts, yearAccounts, fieldRows, requiredFields,
+    [numberingRow], access, allUsers, allGroups, [archiveCfg], [instructionForm], { triggerConfigs, triggerUsers },
+  ] = await Promise.all([
+    fullManagement ? getBoardManagementPeople(boardId) : null,
+    db
+      .select()
+      .from(boardStatuses)
+      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
+      .orderBy(asc(boardStatuses.position)),
+    getBoardMemberUsers(board),
+    db.select().from(boardOfficeRoles).where(eq(boardOfficeRoles.boardId, boardId)),
+    db.select().from(boardOfficeStatuses).where(eq(boardOfficeStatuses.boardId, boardId)),
+    getAccounts(),
+    // Antragsboards eines Haushaltsjahres wählen nur Konten dieses Jahres.
+    yearAccountIds(board),
+    db
+      .select()
+      .from(boardCardFields)
+      .where(eq(boardCardFields.boardId, boardId))
+      .orderBy(asc(boardCardFields.position)),
+    getLocationRequiredFieldKeys(boardId),
+    db.select().from(boardNumbering).where(eq(boardNumbering.boardId, boardId)).limit(1),
+    db
+      .select({
+        id: boardAccess.id,
+        accessLevel: boardAccess.accessLevel,
+        userId: boardAccess.userId,
+        groupId: boardAccess.groupId,
+        userName: users.username,
+        avatarPath: users.avatarPath,
+        groupName: groups.name,
+      })
+      .from(boardAccess)
+      .leftJoin(users, eq(users.id, boardAccess.userId))
+      .leftJoin(groups, trashAnd(activeRows.groups, eq(groups.id, boardAccess.groupId)))
+      .where(trashAnd(activeRows.boardAccess, eq(boardAccess.boardId, boardId))),
+    db
+      .select({ id: users.id, username: users.username })
+      .from(users)
+      .where(eq(users.isActive, true))
+      .orderBy(byText(users.username)),
+    db
+      .select({ id: groups.id, name: groups.name })
+      .from(groups).where(activeRows.groups)
+      .orderBy(byText(groups.name)),
+    db.select().from(boardArchive).where(eq(boardArchive.boardId, boardId)).limit(1),
+    fullManagement ? db.select().from(boardInstructionForms).where(eq(boardInstructionForms.boardId, boardId)).limit(1) : [],
+    loadTriggerAssignments(boardId),
+  ]);
   const roleIssues = applicationRoleIssues(board, statuses, { settings: true });
-  const people = await getBoardMemberUsers(board);
-  const [officeRole] = await db.select().from(boardOfficeRoles).where(eq(boardOfficeRoles.boardId, boardId));
-  const officeStatuses = await db.select().from(boardOfficeStatuses).where(eq(boardOfficeStatuses.boardId, boardId));
-  const accounts = await getAccounts();
-  // Antragsboards eines Haushaltsjahres wählen nur Konten dieses Jahres.
-  const yearAccounts = await yearAccountIds(board);
-
-  const fieldRows = await db
-    .select()
-    .from(boardCardFields)
-    .where(eq(boardCardFields.boardId, boardId))
-    .orderBy(asc(boardCardFields.position));
-  const requiredFields = await getLocationRequiredFieldKeys(boardId);
   const visibility: Record<string, boolean> = {};
   for (const f of fieldRows) visibility[f.fieldKey] = f.visible;
   // Editierbare Felder in gespeicherter Reihenfolge; fehlende (z.B. neu
@@ -119,11 +163,6 @@ export default async function BoardSettingsPage({
     ...EDITABLE_FIELD_KEYS.filter((k) => !stored.includes(k)),
   ].filter(key => board.legacyFinanceFields || !LEGACY_FINANCE_FIELD_KEYS.includes(key as (typeof EDITABLE_FIELD_KEYS)[number]));
 
-  const [numberingRow] = await db
-    .select()
-    .from(boardNumbering)
-    .where(eq(boardNumbering.boardId, boardId))
-    .limit(1);
   const numbering = {
     enabled: numberingRow?.enabled ?? false,
     prefix: numberingRow?.prefix ?? "",
@@ -134,56 +173,10 @@ export default async function BoardSettingsPage({
     next: numberingRow?.next ?? 1,
   };
 
-  const access = await db
-    .select({
-      id: boardAccess.id,
-      accessLevel: boardAccess.accessLevel,
-      userId: boardAccess.userId,
-      groupId: boardAccess.groupId,
-      userName: users.username,
-      avatarPath: users.avatarPath,
-      groupName: groups.name,
-    })
-    .from(boardAccess)
-    .leftJoin(users, eq(users.id, boardAccess.userId))
-    .leftJoin(groups, trashAnd(activeRows.groups, eq(groups.id, boardAccess.groupId)))
-    .where(trashAnd(activeRows.boardAccess, eq(boardAccess.boardId, boardId)));
-
-  const allUsers = await db
-    .select({ id: users.id, username: users.username })
-    .from(users)
-    .where(eq(users.isActive, true))
-    .orderBy(byText(users.username));
-  const allGroups = await db
-    .select({ id: groups.id, name: groups.name })
-    .from(groups).where(activeRows.groups)
-    .orderBy(byText(groups.name));
-
   const archiveTriggerIds = statuses
     .filter((s) => s.isArchiveTrigger)
     .map((s) => s.id);
 
-  const [archiveCfg] = await db
-    .select()
-    .from(boardArchive)
-    .where(eq(boardArchive.boardId, boardId))
-    .limit(1);
-
-  const [instructionForm] = fullManagement ? await db
-    .select()
-    .from(boardInstructionForms)
-    .where(eq(boardInstructionForms.boardId, boardId))
-    .limit(1) : [];
-
-  const triggerConfigs = await getTriggerAssignmentConfigs(boardId);
-  const triggerUserIds = [...new Set([...triggerConfigs.values()].flatMap((c) => c.userIds))];
-  const triggerUsers = triggerUserIds.length
-    ? await db
-        .select({ id: users.id, username: users.username, name: users.name, avatarPath: users.avatarPath })
-        .from(users)
-        .where(inArray(users.id, triggerUserIds))
-        .orderBy(byText(users.username))
-    : [];
   const assignmentForm = (trigger: TriggerKind, when: string) => {
     const cfg = triggerConfigs.get(trigger);
     return (

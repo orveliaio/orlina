@@ -79,11 +79,13 @@ export async function boardAttachmentTrash(user: User, boardId: number) {
     .from(trashEntries).leftJoin(users, eq(users.id, trashEntries.deletedBy))
     .where(and(eq(trashEntries.kind, "attachment"), inArray(trashEntries.state, ["trashed", "purging"]), sql`${trashEntries.context}->>'boardId'=${String(boardId)}`))
     .orderBy(desc(trashEntries.deletedAt), desc(trashEntries.id));
+  const shown = rows.map((row) => ({ ...row, context: attachmentTrashContext(row.entry.context) })).filter(({ context }) => isCardAttachmentVisible(context.attachment, visible));
+  const cardIds = [...new Set(shown.map(({ context }) => context.cardId))];
+  const cardRows = cardIds.length ? await db.select({ id: cards.id, title: cards.title, number: cards.number, lockedAt: cards.lockedAt }).from(cards).where(and(activeRows.cards, inArray(cards.id, cardIds), eq(cards.boardId, boardId))) : [];
+  const cardById = new Map(cardRows.map((card) => [card.id, card]));
   const result = [];
-  for (const { entry, name, username } of rows) {
-    const context = attachmentTrashContext(entry.context);
-    if (!isCardAttachmentVisible(context.attachment, visible)) continue;
-    const [card] = await db.select({ id: cards.id, title: cards.title, number: cards.number, lockedAt: cards.lockedAt }).from(cards).where(and(activeRows.cards, eq(cards.id, context.cardId), eq(cards.boardId, boardId)));
+  for (const { entry, name, username, context } of shown) {
+    const card = cardById.get(context.cardId);
     // Deliberately return display metadata only, never paths or unfiltered JSON.
     result.push({ id: entry.id, filename: entry.label, deletedAt: entry.deletedAt, expiresAt: entry.expiresAt,
       state: entry.state, lastError: entry.lastError, deletedBy: name || username || "Nicht mehr verfügbar",

@@ -12,7 +12,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { reorderTopicsAction } from "@/app/intern/sitzungen/actions";
 import { agendaMinutes, agendaTopics, agendaSections, agendaSectionLabels, type AgendaSettings, type AgendaSection } from "@/lib/meetings/agenda";
-import { topicKinds,topicStates } from "@/lib/meetings/validation";
+import { topicKinds,topicStates } from "@/lib/meetings/labels";
 type AgendaItem = { isFinanceItem?:boolean;motion?:string; isMiscellaneous?:boolean; section?:AgendaSection; transferred?:boolean; isFinanceTopic?:boolean; documentCount?:number; parentId: number|null; position:number;state:string;id: number; title: string; durationMinutes: number; kind: keyof typeof topicKinds; confidential: boolean; presenter: string };
 type Fold = { count: number; collapsed: boolean; toggle: () => void };
 const COLLAPSED_STYLE = "agenda-collapsed";

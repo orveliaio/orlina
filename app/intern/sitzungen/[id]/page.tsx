@@ -32,17 +32,19 @@ import { inArray, count } from "drizzle-orm";
 export default async function MeetingPage({params}:{params:Promise<{id:string}>}) {
   const user=await requireUser();const id=parseApiId((await params).id);if(!id)notFound();
   const meeting=await requireMeeting(user,id).catch(()=>null);if(!meeting)notFound();
-  const topics=await visibleTopics(user,id);const writer=await meetingAccessLevel(user,meeting)==="write";const manager=canManageMeeting(user,meeting);
-  const exportArea=manager?await requireArea(user,meeting.areaId,"manage"):null;
-  const defaultsArea=exportArea??(writer?await requireArea(user,meeting.areaId):null);
+  const manager=canManageMeeting(user,meeting);
+  const [topics,accessLevel,protocol,exportArea]=await Promise.all([visibleTopics(user,id),meetingAccessLevel(user,meeting),currentResultProtocol(id),manager?requireArea(user,meeting.areaId,"manage"):null]);
+  const writer=accessLevel==="write",topicIds=topics.map(t=>t.id);
+  const [defaultsArea,documentCounts,destinations,targetMeetings]=await Promise.all([
+    exportArea??(writer?requireArea(user,meeting.areaId):null),
+    topics.length?db.select({topicId:meetingDocuments.topicId,total:count()}).from(meetingDocuments).where(trashAnd(activeRows.meetingDocuments, inArray(meetingDocuments.topicId,topicIds))).groupBy(meetingDocuments.topicId):[],
+    topicDestinations(user,topicIds),
+    writer?openMeetings(user).then(rows=>rows.filter(target=>target.id!==id&&target.accessLevel==="write")):[],
+  ]);
   const editable=writer&&meeting.state!=="closed";
   const canPropose=meeting.state!=="closed"&&(writer||!meeting.submissionDeadline||meeting.submissionDeadline.getTime()>=Date.now());
   const agenda=agendaTopics(topics,meeting);const agendaIds=new Set(agenda.map(topic=>topic.id));const others=topics.filter(topic=>["deferred","withdrawn"].includes(topic.state)||!agendaIds.has(topic.id));
-  const documentCounts=topics.length?await db.select({topicId:meetingDocuments.topicId,total:count()}).from(meetingDocuments).where(trashAnd(activeRows.meetingDocuments, inArray(meetingDocuments.topicId,topics.map(t=>t.id)))).groupBy(meetingDocuments.topicId):[];
   const parentOptions=topics.filter(topic=>!topic.transferred&&topic.parentId==null&&["scheduled","treated"].includes(topic.state)).map(topic=>({value:String(topic.id),label:`Unter-TOP von: ${topic.title}`}));
-  const protocol=await currentResultProtocol(id);
-  const destinations=await topicDestinations(user,topics.map(t=>t.id));
-  const targetMeetings=writer?(await openMeetings(user)).filter(target=>target.id!==id&&target.accessLevel==="write"):[];
   const actions:Record<number,React.ReactNode>={};const trails:Record<number,React.ReactNode>={};
   for(const topic of topics){
     const status=writer&&!topic.transferred&&editable?<TopicStatusControl className="min-w-0 flex-1 sm:w-60 sm:flex-none" id={topic.id} title={topic.title} state={topic.state} section={topic.section} isMiscellaneous={topic.isMiscellaneous} revision={meeting.revision}/>:null;

@@ -36,11 +36,19 @@ import { Select } from "@/components/Select";
 import { createTopicAction, saveTopicAction, linkCardAction, documentAction, addLinkAction, confirmedDeleteTopicAction, confirmedRemoveDocumentAction, markFinanceTopicAction, planFinanceCardAction } from "../../actions";
 export default async function TopicPage({params}:{params:Promise<{id:string}>}) {
   const user=await requireUser();const id=parseApiId((await params).id);if(!id)notFound();
-  const context=await requireTopic(user,id).catch(()=>null);if(!context)notFound();const {meeting}=context;const [topic]=await projectFinanceTopics(user,[context.topic]);
+  const context=await requireTopic(user,id).catch(()=>null);if(!context)notFound();const {meeting}=context;
+  const [[topic],accessLevel,sessionTopics,links,docs,trail,openTargets]=await Promise.all([
+    projectFinanceTopics(user,[context.topic]),
+    meeting?meetingAccessLevel(user,meeting):"write",
+    meeting?visibleTopics(user,meeting.id):[],
+    visibleTopicLinks(user,id),
+    topicDocuments(user,id),
+    meeting?topicDestinations(user,[id]).then(rows=>rows[id]??[]):personalTopicHistory(user,id),
+    context.topic.isMiscellaneous||context.topic.transferred?[]:openMeetings(user),
+  ]);
   const manager=meeting?canManageMeeting(user,meeting):true;
-  const canTransfer=!meeting || await meetingAccessLevel(user,meeting)==="write";
+  const canTransfer=!meeting || accessLevel==="write";
   const editable=canTransfer && !topic.transferred && (!meeting || meeting.state!=="closed");
-  const sessionTopics=meeting?await visibleTopics(user,meeting.id):[];
   const financialRoot=sessionTopics.find(t=>t.isFinanceTopic&&!t.transferred);
   const numbered=agendaTopics(sessionTopics,meeting??{});
   const number=numbered.find(t=>t.id===id)?.number;
@@ -48,12 +56,10 @@ export default async function TopicPage({params}:{params:Promise<{id:string}>}) 
   const children=numbered.filter(t=>t.parentId===id);
   const parent=topic.parentId==null?null:sessionTopics.find(row=>row.id===topic.parentId);
   const parentOptions=meeting?sessionTopics.filter(row=>row.id===topic.parentId||row.id!==id&&!row.transferred&&row.parentId==null&&["scheduled","treated"].includes(row.state)).map(row=>({value:String(row.id),label:`Unter-TOP von: ${row.title}`})):undefined;
-  const links=await visibleTopicLinks(user,id);const docs=await topicDocuments(user,id);
   const copyOptions=[];const cardOptions=[];const targets=[];
   if(canTransfer&&!topic.isMiscellaneous&&!topic.transferred) {
-    for(const m of await openMeetings(user))if(m.id!==meeting?.id&&(!meeting||m.accessLevel==="write")&&(!topic.confidential||canManageMeeting(user,m)))targets.push({value:String(m.id),label:m.title});
+    for(const m of openTargets)if(m.id!==meeting?.id&&(!meeting||m.accessLevel==="write")&&(!topic.confidential||canManageMeeting(user,m)))targets.push({value:String(m.id),label:m.title});
   }
-  const trail=meeting?(await topicDestinations(user,[id]))[id]??[]:await personalTopicHistory(user,id);
   if(editable) {
     for(const link of links) {
       const [source]=await db.select({boardId:cards.boardId}).from(cards).where(trashAnd(activeRows.cards, eq(cards.id,link.id)));

@@ -3,8 +3,9 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {Select} from "@/components/Select";
-import {newDefaultTopic,type DefaultTopic,type DefaultTopicChild} from "@/lib/meetings/presets";
-import {topicKinds} from "@/lib/meetings/validation";
+import {newDefaultTopic} from "@/lib/meetings/new-default-topic";
+import type {DefaultTopic,DefaultTopicChild} from "@/lib/meetings/presets";
+import {topicKinds} from "@/lib/meetings/labels";
 import {agendaSectionLabels} from "@/lib/meetings/agenda";
 
 type KeyedChild = DefaultTopicChild & { _key: number };

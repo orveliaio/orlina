@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import {z} from "zod";
+import {newDefaultTopic} from "./new-default-topic";
 import {sanitizeSingleLine,sanitizeMultiLine} from "@/lib/text";
 const line=(max:number)=>z.preprocess(sanitizeSingleLine,z.string().max(max));
 const text=z.preprocess(sanitizeMultiLine,z.string().max(10000));
@@ -8,7 +9,6 @@ const fields={title:line(200).pipe(z.string().min(1)),description:text.default("
 export const defaultTopicsInput=z.array(z.object({...fields,section:z.enum(["opening","public","non_public"]).default("opening"),children:z.array(z.object(fields)).max(100).default([])})).max(100).refine(roots=>roots.reduce((sum,root)=>sum+1+root.children.length,0)<=200,"Höchstens 200 Standard-TOPs einschließlich Unter-TOPs.");
 export type DefaultTopicChild=z.infer<typeof defaultTopicsInput>[number]["children"][number];
 export type DefaultTopic=z.infer<typeof defaultTopicsInput>[number];
-export const newDefaultTopic=(title="Neuer TOP"):DefaultTopic=>({title,description:"",motion:"",presenter:"",kind:"discussion",durationMinutes:5,confidential:false,section:"opening",children:[]});
 /** Faithful editable boilerplate from the supplied StuRa template; placeholders are intentional. */
 export const regularitiesDefaults:DefaultTopic[]=[{
  ...newDefaultTopic("Begrüßung und Regularien"),
@@ -20,3 +20,4 @@ export const regularitiesDefaults:DefaultTopic[]=[{
   {...newDefaultTopic("Beschlusskontrolle"),description:"Beschlüsse werden kontrolliert.\n[Ergebnis je Beschluss eintragen, ohne Namen]"},
  ].map(({section:_section,children:_children,...child})=>child),
 }];
+export {newDefaultTopic};

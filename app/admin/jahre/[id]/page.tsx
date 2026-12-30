@@ -32,25 +32,31 @@ export default async function AdminYearPage({ params }: { params: Promise<{ id: 
   const year = id == null ? null : await fiscalYearOverview(id);
   if (!year) notFound();
   const archived = !!year.archivedAt;
-  const allAccounts = await getAccounts();
   const memberIds = year.accounts.map((a) => a.accountId);
+  const unlessArchived = <T,>(load: () => Promise<T[]>) => archived ? [] : load();
   // Entfernen nur, solange wirklich nichts am Konto hängt.
-  const removable = new Set<number>();
-  if (!archived) for (const row of year.accounts) if (!(await yearAccountRemovalBlockers(year.id, row.accountId)).length) removable.add(row.accountId);
-  const removableBoards = new Set<number>();
-  if (!archived) for (const row of year.boards) if (!(await yearBoardRemovalBlockers(year.id, row.id)).length) removableBoards.add(row.id);
-
-  const freeCashbooks = archived ? [] : await db.select({ id: cashbooks.id, name: cashbooks.name }).from(cashbooks)
-    .where(and(activeRows.cashbooks, isNull(cashbooks.accountId), eq(cashbooks.year, year.year), isNull(cashbooks.closedAt))).orderBy(asc(byText(cashbooks.name)));
-  const freeFinances = archived ? [] : await db.select({ id: financeBoards.id, name: financeBoards.name }).from(financeBoards)
-    .where(and(activeRows.financeBoards, isNull(financeBoards.accountId), isNull(financeBoards.closedAt))).orderBy(asc(byText(financeBoards.name)));
-  const financeTemplateRows = await db.select({ id: financeTemplates.id, name: financeTemplates.name }).from(financeTemplates).where(activeRows.financeTemplates).orderBy(asc(byText(financeTemplates.name)));
-  const freeBoards = archived ? [] : await db.select({ id: boards.id, name: boards.name }).from(boards)
-    .where(and(activeRows.boards, eq(boards.isApplicationBoard, true), isNull(boards.fiscalYearId), isNull(boards.inventoryBoardId), isNull(boards.closedAt))).orderBy(asc(byText(boards.name)));
-  const hasConvertibleBoards = !archived && (await listConvertibleBoards()).length > 0;
+  const removableIds = async (ids: number[], blockers: (yearId: number, id: number) => Promise<unknown[]>) => {
+    const found = await Promise.all(ids.map((entry) => blockers(year.id, entry)));
+    return ids.filter((_, index) => !found[index].length);
+  };
+  const [allAccounts, removableAccountIds, removableBoardIds, freeCashbooks, freeFinances, financeTemplateRows, freeBoards, convertibleBoards, otherYears] = await Promise.all([
+    getAccounts(),
+    unlessArchived(() => removableIds(memberIds, yearAccountRemovalBlockers)),
+    unlessArchived(() => removableIds(year.boards.map((row) => row.id), yearBoardRemovalBlockers)),
+    unlessArchived(async () => db.select({ id: cashbooks.id, name: cashbooks.name }).from(cashbooks)
+      .where(and(activeRows.cashbooks, isNull(cashbooks.accountId), eq(cashbooks.year, year.year), isNull(cashbooks.closedAt))).orderBy(asc(byText(cashbooks.name)))),
+    unlessArchived(async () => db.select({ id: financeBoards.id, name: financeBoards.name }).from(financeBoards)
+      .where(and(activeRows.financeBoards, isNull(financeBoards.accountId), isNull(financeBoards.closedAt))).orderBy(asc(byText(financeBoards.name)))),
+    db.select({ id: financeTemplates.id, name: financeTemplates.name }).from(financeTemplates).where(activeRows.financeTemplates).orderBy(asc(byText(financeTemplates.name))),
+    unlessArchived(async () => db.select({ id: boards.id, name: boards.name }).from(boards)
+      .where(and(activeRows.boards, eq(boards.isApplicationBoard, true), isNull(boards.fiscalYearId), isNull(boards.inventoryBoardId), isNull(boards.closedAt))).orderBy(asc(byText(boards.name)))),
+    unlessArchived(() => listConvertibleBoards()),
+    db.select().from(fiscalYears).where(and(isNull(fiscalYears.archivedAt))),
+  ]);
+  const removable = new Set(removableAccountIds), removableBoards = new Set(removableBoardIds);
+  const hasConvertibleBoards = convertibleBoards.length > 0;
 
   // Carry-over targets: application boards of other open years.
-  const otherYears = await db.select().from(fiscalYears).where(and(isNull(fiscalYears.archivedAt)));
   const targetBoards = archived ? [] : await db.select({ id: boards.id, name: boards.name, fiscalYearId: boards.fiscalYearId }).from(boards)
     .where(and(activeRows.boards, eq(boards.isApplicationBoard, true), isNull(boards.closedAt), inArray(boards.fiscalYearId, otherYears.filter((y) => y.id !== year.id).map((y) => y.id).concat([-1])))).orderBy(asc(byText(boards.name)));
   const targetStatuses = targetBoards.length ? await db.select({ id: boardStatuses.id, name: boardStatuses.name, boardId: boardStatuses.boardId }).from(boardStatuses)

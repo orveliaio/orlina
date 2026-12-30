@@ -10,6 +10,7 @@ import { byText } from "@/lib/db/sort";
 import { financeBoards, users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
+import { resourceOwnersOf } from "@/lib/board-ownership";
 import { OwnerSettings } from "@/components/ownership/OwnerSettings";
 import { FilterableList } from "@/components/FilterableList";
 import {
@@ -34,6 +35,7 @@ export default async function AdminFinanceBoardsPage() {
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
   const [isArchived, yearBound] = await Promise.all([archivedAccountYears(), yearBoundResources()]);
   const rows = allRows.filter((row) => !isArchived(row)).map((row) => ({ ...row, yearBound: yearBound(row) }));
+  const owners = await resourceOwnersOf("finance", rows.map((row) => row.id));
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -70,7 +72,7 @@ export default async function AdminFinanceBoardsPage() {
                     </span>
                   </div>
                   {b.closedAt ? <p className="w-full border-t border-slate-100 pt-4 text-sm text-muted">Für das Haushaltsjahr gesperrt, keine Änderungen oder Löschung möglich.</p> : <div className="w-full space-y-4 border-t border-slate-100 pt-4">
-                    <OwnerSettings kind="finance" id={b.id}/>
+                    <OwnerSettings kind="finance" id={b.id} owners={owners.get(b.id)}/>
                     {b.yearBound ? <p className="text-sm text-muted">Gehört zu einem Haushaltsjahr; löschen nur in der Jahre-Übersicht über „Konto aus dem Jahr entfernen“, solange sie leer ist.</p> : 
                     <DeleteConfirm
                       action={deleteFinanceBoardAdminAction.bind(null, b.id)}

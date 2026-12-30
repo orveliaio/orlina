@@ -5,6 +5,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { gather } from "@/lib/db/gather";
 import { byText } from "@/lib/db/sort";
 import {
   accounts,
@@ -103,11 +104,14 @@ export function buildIncomeView(incomeTops: PlanItem[], childrenOf: (id: number)
 
 /** Lädt alle Daten der vier Finanz-Views (für Anzeige und Export). */
 export async function loadFinanceData(fb: FinanceBoard, reader: Pick<typeof db, "select"> = db): Promise<FinanceData> {
-  const items = await reader
-    .select()
-    .from(financePlanItems)
-    .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, fb.id)))
-    .orderBy(asc(financePlanItems.position));
+  const [items, projection] = await gather(reader, [
+    () => reader
+      .select()
+      .from(financePlanItems)
+      .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, fb.id)))
+      .orderBy(asc(financePlanItems.position)),
+    async () => fb.legacySources ? null : accountFinanceProjection(fb, reader),
+  ]);
   const childrenOf = (pid: number) => items.filter((i) => i.parentId === pid);
   // Haushaltstitel mit wirksamem Ansatz (Summe der davon-Beträge, sonst eingetragen).
   const tops = items
@@ -115,8 +119,7 @@ export async function loadFinanceData(fb: FinanceBoard, reader: Pick<typeof db, 
     .map((top) => ({ ...top, plannedAmount: effectivePlannedAmount(top, childrenOf(top.id)) }));
   const incomeTops = tops.filter((i) => i.kind === "income");
   const expenseTops = tops.filter((i) => i.kind === "expense");
-  if (!fb.legacySources) {
-    const projection = await accountFinanceProjection(fb, reader);
+  if (projection) {
     return {
       accountModel: { accountName: projection.accountName, year: fb.year!, cashbook: projection.cashbook },
       cashbookUnreadable: projection.cashbookUnreadable,

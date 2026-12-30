@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Orvelia
 
 /** Vorschlag aus E-Rechnungen für eine Kassenbuchzahlung (browser-tauglich, füllt nur Eingabefelder). */
-import { validIban } from "@/lib/cashbook/validation";
+import { validIban } from "@/lib/cashbook/checks";
 import { formatCents, MAX_AMOUNT_CENTS } from "@/lib/money";
-import { invoiceKey, type InvoiceSummary } from "./summary";
+import { invoiceKey } from "./key";
+import type { InvoiceSummary } from "./summary";
 
 export type InvoicePayment = {
   /** Überweisung an den Rechnungssteller; null mit Begründung in `reason`, wenn das nicht möglich ist. */

@@ -15,10 +15,12 @@ import { restoreCardAction,purgeCardAction,restoreFileAction, purgeFileAction } 
 export default async function BoardTrashPage({ params }: { params: Promise<{ id: string }> }) {
   const boardId = Number((await params).id);
   const { user, board } = await requireBoardAccess(boardId);
-  const writable = await canEditBoard(user, board);
-  const rows = await boardAttachmentTrash(user, boardId);
-  const cardRows=await boardCardTrash(user,boardId);
-  const deletedCardLogs=await deletedCardsFileAuditView(boardId,await getVisibleFieldKeys(boardId));
+  const [writable, rows, cardRows, deletedCardLogs] = await Promise.all([
+    canEditBoard(user, board),
+    boardAttachmentTrash(user, boardId),
+    boardCardTrash(user, boardId),
+    getVisibleFieldKeys(boardId).then((visible) => deletedCardsFileAuditView(boardId, visible)),
+  ]);
   return <div className="mx-auto max-w-5xl space-y-5">
     <div className="space-y-2"><BackLink href={`/intern/board/${boardId}`}>{board.name}</BackLink>
       <h1 className="text-2xl font-bold text-primary">Papierkorb <span className="text-slate-500">({rows.length+cardRows.length})</span></h1>

@@ -58,43 +58,54 @@ export default async function FinanceSettingsPage({
   const fbId = Number(id);
   const { user, fb } = await requireFinanceManage(fbId);
 
-  const accounts = await getAccounts();
-  const sourceAccounts = await db.select().from(financeBoardSources).where(eq(financeBoardSources.financeBoardId,fbId));
-  // Betroffene Konten (n:m) dieses Finanzboards.
-  const selectedAccounts = await db
+  const chosenAccounts = (table: typeof financeBoardAccounts | typeof financeBoardExpenseAccounts) => db
     .select({ id: accountsTable.id, name: accountsTable.name })
-    .from(financeBoardAccounts)
-    .innerJoin(accountsTable, eq(accountsTable.id, financeBoardAccounts.accountId))
-    .where(eq(financeBoardAccounts.financeBoardId, fbId))
+    .from(table)
+    .innerJoin(accountsTable, eq(accountsTable.id, table.accountId))
+    .where(eq(table.financeBoardId, fbId))
     .orderBy(byText(accountsTable.name));
+  const [accounts, sourceAccounts, selectedAccounts, expenseAccounts, allGroups, activeUsers, { accessible, inaccessible }, userBoards, access, items] = await Promise.all([
+    getAccounts(),
+    db.select().from(financeBoardSources).where(eq(financeBoardSources.financeBoardId,fbId)),
+    // Betroffene Konten (n:m) dieses Finanzboards.
+    chosenAccounts(financeBoardAccounts),
+    // Optionaler Konten-Override für die Ausgaben-Berechnung (Teilmenge der oberen).
+    chosenAccounts(financeBoardExpenseAccounts),
+    db.select().from(groups).where(activeRows.groups).orderBy(byText(groups.name)),
+    db
+      .select({ id: users.id, username: users.username })
+      .from(users)
+      .where(eq(users.isActive, true))
+      .orderBy(byText(users.username)),
+    // Quell-Boards: Owner-Live-Zugriff bestimmt, was rot markiert wird.
+    resolveSourceBoards(fb),
+    getAccessibleBoards(user),
+    db
+      .select({
+        id: financeBoardAccess.id,
+        accessLevel: financeBoardAccess.accessLevel,
+        userId: financeBoardAccess.userId,
+        username: users.username,
+        avatarPath: users.avatarPath,
+        groupName: groups.name,
+      })
+      .from(financeBoardAccess)
+      .leftJoin(users, eq(users.id, financeBoardAccess.userId))
+      .leftJoin(groups, trashAnd(activeRows.groups, eq(groups.id, financeBoardAccess.groupId)))
+      .where(trashAnd(activeRows.financeBoardAccess, eq(financeBoardAccess.financeBoardId, fbId))),
+    db
+      .select()
+      .from(financePlanItems)
+      .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, fbId)))
+      .orderBy(asc(financePlanItems.position)),
+  ]);
   const selectedAccountIds = new Set(selectedAccounts.map((a) => a.id));
   const availableAccounts = accounts.filter((a) => !selectedAccountIds.has(a.id));
-
-  // Optionaler Konten-Override für die Ausgaben-Berechnung (Teilmenge der oberen).
-  const expenseAccounts = await db
-    .select({ id: accountsTable.id, name: accountsTable.name })
-    .from(financeBoardExpenseAccounts)
-    .innerJoin(
-      accountsTable,
-      eq(accountsTable.id, financeBoardExpenseAccounts.accountId),
-    )
-    .where(eq(financeBoardExpenseAccounts.financeBoardId, fbId))
-    .orderBy(byText(accountsTable.name));
   const expenseAccountIds = new Set(expenseAccounts.map((a) => a.id));
   // Auswählbar sind nur betroffene Konten, die noch nicht im Override stehen.
   const availableExpenseAccounts = selectedAccounts.filter(
     (a) => !expenseAccountIds.has(a.id),
   );
-
-  const allGroups = await db.select().from(groups).where(activeRows.groups).orderBy(byText(groups.name));
-  const activeUsers = await db
-    .select({ id: users.id, username: users.username })
-    .from(users)
-    .where(eq(users.isActive, true))
-    .orderBy(byText(users.username));
-
-  // Quell-Boards: Owner-Live-Zugriff bestimmt, was rot markiert wird.
-  const { accessible, inaccessible } = await resolveSourceBoards(fb);
   const sourceStatuses = accessible.length
     ? await db.select({ id: boardStatuses.id, name: boardStatuses.name, boardId: boardStatuses.boardId })
         .from(boardStatuses)
@@ -106,29 +117,9 @@ export default async function FinanceSettingsPage({
     ...inaccessible.map((s) => ({ ...s, ok: false, expiredStatusId: null })),
   ];
   const sourceIds = new Set(sourceList.map((s) => s.id));
-  const accessibleBoards = (await getAccessibleBoards(user)).filter(
+  const accessibleBoards = userBoards.filter(
     (b) => !sourceIds.has(b.id) && (!fb.cashbookId || b.isApplicationBoard),
   );
-
-  const access = await db
-    .select({
-      id: financeBoardAccess.id,
-      accessLevel: financeBoardAccess.accessLevel,
-      userId: financeBoardAccess.userId,
-      username: users.username,
-      avatarPath: users.avatarPath,
-      groupName: groups.name,
-    })
-    .from(financeBoardAccess)
-    .leftJoin(users, eq(users.id, financeBoardAccess.userId))
-    .leftJoin(groups, trashAnd(activeRows.groups, eq(groups.id, financeBoardAccess.groupId)))
-    .where(trashAnd(activeRows.financeBoardAccess, eq(financeBoardAccess.financeBoardId, fbId)));
-
-  const items = await db
-    .select()
-    .from(financePlanItems)
-    .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, fbId)))
-    .orderBy(asc(financePlanItems.position));
 
   return (
     <div className="mx-auto max-w-settings">

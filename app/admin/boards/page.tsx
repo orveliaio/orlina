@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
 import { cards, boards, users } from "@/lib/db/schema";
 import { DeleteConfirm } from "@/components/DeleteConfirm";
+import { resourceOwnersOf } from "@/lib/board-ownership";
 import { OwnerSettings } from "@/components/ownership/OwnerSettings";
 import { FilterableList } from "@/components/FilterableList";
 import { deleteBoardAdminConfirmedAction } from "./actions";
@@ -37,6 +38,14 @@ export default async function AdminBoardsPage() {
     .orderBy(byText(boards.name));
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
   const rows = allRows.filter((b) => b.fiscalYearId == null || !archived.has(b.fiscalYearId));
+  const [boardOwners, inventoryOwners] = await Promise.all([
+    resourceOwnersOf("board", rows.filter((b) => b.inventoryBoardId == null).map((b) => b.id)),
+    resourceOwnersOf("inventory", rows.flatMap((b) => b.inventoryBoardId ?? [])),
+  ]);
+  // Leih-System-Boards haben die Eigentümer ihres Inventars.
+  const ownersOf = (b: (typeof rows)[number]) => b.inventoryBoardId != null
+    ? { kind: "inventory" as const, id: b.inventoryBoardId, owners: inventoryOwners.get(b.inventoryBoardId) }
+    : { kind: "board" as const, id: b.id, owners: boardOwners.get(b.id) };
 
   return (
     <div className="space-y-3">
@@ -70,7 +79,7 @@ export default async function AdminBoardsPage() {
                     </span>
                   </div>
                   {b.closedAt ? <p className="w-full border-t border-slate-100 pt-4 text-sm text-muted">Für das Haushaltsjahr gesperrt, keine Änderungen oder Löschung möglich.</p> : b.fiscalYearId != null ? <p className="w-full border-t border-slate-100 pt-4 text-sm text-muted">Gehört zu einem Haushaltsjahr und damit dem System; löschbar nur mit dem ganzen, noch leeren Jahr.</p> : <div className="w-full space-y-4 border-t border-slate-100 pt-4">
-                    <OwnerSettings kind="board" id={b.id}/>
+                    <OwnerSettings {...ownersOf(b)}/>
                     <DeleteConfirm
                       action={deleteBoardAdminConfirmedAction.bind(null, b.id)}
                       confirmName={b.name}
