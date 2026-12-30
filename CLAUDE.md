@@ -2444,3 +2444,12 @@ Befunde und Stand: `docs/AUDIT_2026-12-29_ZWEITE_PRUEFUNG.md`. Diese Regeln gelt
 - **Änderung über den Status-Link** gibt es nur, wenn ein aktiver Standort auf das Board der Karte leitet (`amendmentGate`), „Zurückziehen und neuen Antrag anlegen“ nur, wenn das Portal überhaupt Anträge annimmt.
 - **Leihboard aus dem Papierkorb:** Vorgänge laufen ohne Board weiter. Beim Wiederherstellen rücken die Karten in die Spalte des aktuellen Vorgangsstands (`alignLoanCards` in `lib/trash.ts`), weil danach wieder die Spalte über den Bestand entscheidet.
 - **Nachladen beim Verlassen einer Seite:** Safari bricht laufende Anfragen ab, sobald ein Seitenwechsel beginnt; Next.js lüde ersatzweise die alte Seite neu und verwürfe den Wechsel. `AppLiveRefresh` gibt RSC-Antworten deshalb erst vollständig weiter und wiederholt solche Abbrüche (`lib/page-leave.ts`). Wer `loading.tsx` oder `Suspense`-Streaming einführt, muss das anpassen.
+
+## Technische Leitplanken zur Geschwindigkeit
+
+Jede Änderung in der App lädt alle offenen Tabs neu; die Kosten eines Seitenaufbaus zählen deshalb mehrfach.
+
+- **Übersichtslisten** (`getAccessibleBoards`, `accessibleCashbooks` usw.) prüfen Rechte gesammelt, nie je Eintrag. Sie müssen dasselbe ergeben wie die Einzelprüfung (`canAccessBoard`, `cashbookPermission` usw.): Eine neue Rechteregel gehört in beide Wege. Für viele Einträge gibt es `archivedAccountYears`, `yearBoundResources` und `getVisibleFieldKeysForBoards`. Prüfung: `tests/access-lists-db.test.ts`.
+- **Listen, die Seitenrahmen und Seite beide brauchen**, werden mit `oncePerRender` (`lib/render-cache.ts`) angelegt. Das gilt nur innerhalb eines Seitenaufbaus; Server Actions und Route Handler fragen immer neu ab, Rechte bleiben live. Nie über Anfragen hinweg zwischenspeichern.
+- **Seiten** laden nach der Zugriffsprüfung alles voneinander Unabhängige in einem `Promise.all`.
+- **Beträge** formatiert `formatAmount`/`formatCents` (`lib/money.ts`) mit einem gemeinsamen Formatierer; `toLocaleString` mit Optionen legt je Aufruf einen neuen an.

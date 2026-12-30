@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
-import { isYearBound } from "@/lib/fiscal-years";
-import { isAccountYearArchived } from "@/lib/archive-access";
+import { archivedAccountYears, yearBoundResources } from "@/lib/archive-access";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
 import { cashbooks } from "@/lib/db/schema";
@@ -15,10 +14,12 @@ import { accessibleCashbooks } from "@/lib/cashbook/access";
 
 export default async function AdminCashbooksPage() {
   const user = await requireAdmin();
-  const readable = await accessibleCashbooks(user);
-  const books = [];
+  const [readable, isArchived, yearBound, rows] = await Promise.all([
+    accessibleCashbooks(user), archivedAccountYears(), yearBoundResources(),
+    db.select().from(cashbooks).where(activeRows.cashbooks).orderBy(byText(cashbooks.name)),
+  ]);
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
-  for (const book of await db.select().from(cashbooks).where(activeRows.cashbooks).orderBy(byText(cashbooks.name))) if (!(await isAccountYearArchived(book.accountId, book.year))) books.push({ ...book, yearBound: await isYearBound(book.accountId, book.year) });
+  const books = rows.filter((book) => !isArchived(book)).map((book) => ({ ...book, yearBound: yearBound(book) }));
 
   return (
     <div className="max-w-6xl space-y-6">

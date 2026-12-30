@@ -5,7 +5,9 @@ import { and as trashAnd } from "drizzle-orm";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
-import { meetings, meetingAreas, meetingAreaAccess, meetingAreaManagers, meetingTopics, userGroups, users, type User } from "@/lib/db/schema";
+import { oncePerRender } from "@/lib/render-cache";
+import { getUserGroupIds } from "@/lib/authz";
+import { meetings, meetingAreas, meetingAreaAccess, meetingAreaManagers, meetingTopics, users, type User } from "@/lib/db/schema";
 import { projectFinanceTopics } from "./finance-projection";
 export class MeetingError extends Error {}
 export function canManageMeeting(user: User, meeting: typeof meetings.$inferSelect): boolean {
@@ -14,8 +16,8 @@ export function canManageMeeting(user: User, meeting: typeof meetings.$inferSele
 export async function areaAccessLevel(user: User, area: typeof meetingAreas.$inferSelect): Promise<"read" | "write" | null> {
   if (!user.isActive || area.deletedAt) return null;
   if (user.role === "admin" || area.ownerId === user.id) return "write";
-  const groups = await db.select({id:userGroups.groupId}).from(userGroups).where(trashAnd(activeRows.userGroups, eq(userGroups.userId,user.id)));
-  const grants = await db.select({level:meetingAreaAccess.accessLevel}).from(meetingAreaAccess).where(and(eq(meetingAreaAccess.areaId,area.id),or(eq(meetingAreaAccess.userId,user.id),groups.length?inArray(meetingAreaAccess.groupId,groups.map(g=>g.id)):undefined)));
+  const groups = await getUserGroupIds(user.id);
+  const grants = await db.select({level:meetingAreaAccess.accessLevel}).from(meetingAreaAccess).where(and(eq(meetingAreaAccess.areaId,area.id),or(eq(meetingAreaAccess.userId,user.id),groups.length?inArray(meetingAreaAccess.groupId,groups):undefined)));
   return grants.some(g=>g.level==="write")?"write":grants.length?"read":null;
 }
 export function canManageArea(user: User, area: typeof meetingAreas.$inferSelect): boolean {
@@ -56,21 +58,28 @@ export async function lockAreaSettings(tx: Parameters<Parameters<typeof db.trans
   if (!area || !actor || !await canConfigureAreaSettings(actor, area)) throw new MeetingError("Kein Zugriff auf die Bereichseinstellungen.");
   return area;
 }
-export async function accessibleAreas(user: User) {
+export const accessibleAreas = oncePerRender(async (user: User) => {
   if(!user.isActive)return [];
   return db.select().from(meetingAreas).where(and(activeRows.meetingAreas,user.role==="admin"?undefined:or(eq(meetingAreas.ownerId,user.id),sql`exists(select 1 from meeting_area_access a where a.area_id=${meetingAreas.id} and (a.user_id=${user.id} or a.group_id in(select ug.group_id from user_groups ug join groups g on g.id=ug.group_id and g.deleted_at is null where ug.user_id=${user.id})))`))).orderBy(asc(byText(meetingAreas.name)));
-}
-export async function accessibleMeetings(user: User) {
+});
+export const accessibleMeetings = oncePerRender(async (user: User) => {
   const areas=await accessibleAreas(user);
   if(!areas.length)return [];
   const rows=await db.select().from(meetings).where(trashAnd(activeRows.meetings, inArray(meetings.areaId,areas.map(a=>a.id)))).orderBy(desc(meetings.startsAt),desc(meetings.id));
   return rows.map(meeting=>{const area=areas.find(a=>a.id===meeting.areaId)!;return {...meeting,ownerId:area.ownerId,committee:area.name,publicNumbering:area.publicNumbering,nonPublicNumbering:area.nonPublicNumbering,firstSection:area.firstSection};});
-}
-/** Nicht abgeschlossene Sitzungen samt eigener Zugriffsstufe; die Stufe hängt nur am Bereich und wird je Bereich einmal ermittelt. */
+});
+/** Nicht abgeschlossene Sitzungen samt eigener Zugriffsstufe; die Stufe hängt nur am Bereich, Regeln wie areaAccessLevel. */
 export async function openMeetings(user: User, rows?: Awaited<ReturnType<typeof accessibleMeetings>>) {
   const open=(rows??await accessibleMeetings(user)).filter(meeting=>meeting.state!=="closed");
-  const levels=new Map<number,"read"|"write"|null>();
-  for(const meeting of open)if(!levels.has(meeting.areaId))levels.set(meeting.areaId,await meetingAccessLevel(user,meeting));
+  if(!open.length)return [];
+  const groupIds=user.role==="admin"?[]:await getUserGroupIds(user.id);
+  const [areas,grants]=await Promise.all([accessibleAreas(user),user.role==="admin"?[]:db.select({areaId:meetingAreaAccess.areaId,level:meetingAreaAccess.accessLevel}).from(meetingAreaAccess).where(or(eq(meetingAreaAccess.userId,user.id),groupIds.length?inArray(meetingAreaAccess.groupId,groupIds):undefined))]);
+  const levels=new Map<number,"read"|"write">();
+  for(const area of areas){
+    const own=grants.filter(grant=>grant.areaId===area.id);
+    if(user.role==="admin"||area.ownerId===user.id||own.some(grant=>grant.level==="write"))levels.set(area.id,"write");
+    else if(own.length)levels.set(area.id,"read");
+  }
   return open.map(meeting=>({...meeting,accessLevel:levels.get(meeting.areaId)??null}));
 }
 export async function requireTopic(user: User, id: number, edit = false) {

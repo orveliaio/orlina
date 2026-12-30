@@ -3,14 +3,16 @@
 
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { isResourceOwner, additionalOwnedIds } from "@/lib/board-ownership";
+import { isResourceOwner } from "@/lib/board-ownership";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
+import { oncePerRender } from "@/lib/render-cache";
 import {
   inventoryBoardAccess,
   inventoryBoardManagers,
+  inventoryBoardOwners,
   inventoryBoardFields,
   inventoryBoards,
   inventoryNumbering,
@@ -82,38 +84,20 @@ export async function requireInventorySettingsAccess(boardId: number): Promise<{
 }
 
 /** Alle Inventar-Boards, die ein Nutzer sehen darf (Admin: alle). */
-export async function getAccessibleInventoryBoards(
-  user: User,
-): Promise<InventoryBoard[]> {
+export const getAccessibleInventoryBoards = oncePerRender(async (user: User): Promise<InventoryBoard[]> => {
   if (!user.isActive) return [];
-  if (user.role === "admin") {
-    return db.select().from(inventoryBoards).where(activeRows.inventoryBoards).orderBy(byText(inventoryBoards.name));
-  }
-  const groupIds = await getUserGroupIds(user.id);
-  const ownerRows = await db
-    .select({ id: inventoryBoards.id })
-    .from(inventoryBoards)
-    .where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.ownerId, user.id)));
-  const userRows = await db
-    .select({ id: inventoryBoardAccess.boardId })
-    .from(inventoryBoardAccess)
-    .where(trashAnd(activeRows.inventoryBoardAccess, eq(inventoryBoardAccess.userId, user.id)));
-  const groupRows = groupIds.length
-    ? await db
-        .select({ id: inventoryBoardAccess.boardId })
-        .from(inventoryBoardAccess)
-        .where(trashAnd(activeRows.inventoryBoardAccess, inArray(inventoryBoardAccess.groupId, groupIds)))
-    : [];
-  const ids = Array.from(
-    new Set([...ownerRows, ...await additionalOwnedIds("inventory",user.id), ...userRows, ...groupRows].map((r) => r.id)),
-  );
-  if (!ids.length) return [];
+  const groupIds = user.role === "admin" ? [] : await getUserGroupIds(user.id);
   return db
     .select()
     .from(inventoryBoards)
-    .where(trashAnd(activeRows.inventoryBoards, inArray(inventoryBoards.id, ids)))
+    .where(and(activeRows.inventoryBoards, user.role === "admin" ? undefined : or(
+      eq(inventoryBoards.ownerId, user.id),
+      inArray(inventoryBoards.id, db.select({ id: inventoryBoardOwners.boardId }).from(inventoryBoardOwners).where(eq(inventoryBoardOwners.userId, user.id))),
+      inArray(inventoryBoards.id, db.select({ id: inventoryBoardAccess.boardId }).from(inventoryBoardAccess)
+        .where(or(eq(inventoryBoardAccess.userId, user.id), groupIds.length ? inArray(inventoryBoardAccess.groupId, groupIds) : undefined))),
+    )))
     .orderBy(byText(inventoryBoards.name));
-}
+});
 
 export async function getInventoryBoardById(
   boardId: number,

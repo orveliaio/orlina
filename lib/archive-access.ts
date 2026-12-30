@@ -36,6 +36,24 @@ export async function isAccountYearArchived(accountId: number | null | undefined
   return rows.length > 0;
 }
 
+const accountYearKey = (accountId: number, year: number) => `${accountId}:${year}`;
+
+type AccountYearCheck = (resource: { accountId: number | null; year: number | null }) => boolean;
+
+/** Prüft viele Kassenbücher oder Finanzübersichten mit einer Abfrage (Listen); Regel wie isAccountYearArchived. */
+export const archivedAccountYears = (reader: Reader = db) => accountYearCheck(true, reader);
+
+/** Ebenso für die Zugehörigkeit zu irgendeinem Haushaltsjahr; Regel wie isYearBound. */
+export const yearBoundResources = (reader: Reader = db) => accountYearCheck(false, reader);
+
+async function accountYearCheck(archivedOnly: boolean, reader: Reader): Promise<AccountYearCheck> {
+  const rows = await reader.select({ accountId: fiscalYearAccounts.accountId, year: fiscalYears.year }).from(fiscalYears)
+    .innerJoin(fiscalYearAccounts, eq(fiscalYearAccounts.fiscalYearId, fiscalYears.id))
+    .where(archivedOnly ? isNotNull(fiscalYears.archivedAt) : undefined);
+  const keys = new Set(rows.map((row) => accountYearKey(row.accountId, row.year)));
+  return ({ accountId, year }) => accountId != null && year != null && keys.has(accountYearKey(accountId, year));
+}
+
 /** Ids of all archived fiscal years. */
 export async function archivedFiscalYearIds(reader: Reader = db): Promise<Set<number>> {
   return new Set((await reader.select({ id: fiscalYears.id }).from(fiscalYears).where(isNotNull(fiscalYears.archivedAt))).map(row => row.id));

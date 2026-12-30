@@ -86,14 +86,19 @@ export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader 
   for (const board of boardRows) if (ownerRow?.isSystem || (owner && await canAccessBoard(owner, board))) readableBoards.add(board.id);
   const years = await cardPlanYears(cardIds, reader);
 
+  const cardById = new Map(cardList.map(row => [row.id, row])), boardById = new Map(boardRows.map(row => [row.id, row])), planByCard = new Map(plans.map(row => [row.cardId, row]));
+  const positionsByCard = new Map<number, typeof positions>();
+  for (const row of positions) { const list = positionsByCard.get(row.cardId); if (list) list.push(row); else positionsByCard.set(row.cardId, [row]); }
+  // Wie bisher zählt je Antrag die erste Buchung.
+  const entryByCard = new Map([...entries].reverse().map(entry => [entry.data.cardId, entry]));
   const cardRows: AntragRow[] = [];
   for (const id of new Set([...cardIds, ...paidYear.keys()])) {
-    const card = cardList.find(row => row.id === id), board = card ? boardRows.find(row => row.id === card.boardId) : undefined;
+    const card = cardById.get(id), board = card ? boardById.get(card.boardId) : undefined;
     if (card && (!board || board.inventoryBoardId != null)) continue;
     const visible = !!card && readableBoards.has(card.boardId);
-    const plan = plans.find(row => row.cardId === id);
+    const plan = planByCard.get(id);
     const budgetRows: Row[] = !visible ? [] : plan ? plan.allocations
-      : card!.budgetMode === "positions" ? positions.filter(row => row.cardId === id).map(row => ({ amount: row.approvedAmount ?? 0, budgetTitle: row.budgetTitle ?? "", accountId: row.accountId }))
+      : card!.budgetMode === "positions" ? (positionsByCard.get(id) ?? []).map(row => ({ amount: row.approvedAmount ?? 0, budgetTitle: row.budgetTitle ?? "", accountId: row.accountId }))
       : [{ amount: card!.approvedAmount ?? 0, budgetTitle: card!.budgetTitle ?? "", accountId: card!.accountId }];
     const onAccount = budgetRows.filter(row => row.accountId === accountId && row.budgetTitle);
     const plannedInYear = visible && onAccount.length > 0 && years.get(id) === year;
@@ -115,7 +120,7 @@ export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader 
       // Wie die Live-Ausgaben: Abgeschlossene, verfallene, abgelehnte und zurückgezogene Anträge erhalten nichts mehr;
       // zählt die Einplanung zu einem anderen Haushaltsjahr, steht der offene Betrag dort.
       outstanding: open ? Math.max(0, (planned.get(title) ?? 0) - (paid.get(title) ?? 0)) : 0 }));
-    const sourceEntry = entries.find(entry => entry.data.cardId === id);
+    const sourceEntry = entryByCard.get(id);
     const number = visible ? card!.number : sourceEntry?.data.number ?? String(id);
     cardRows.push({
       id, number, title: visible ? card!.title : `Antrag ${number}`, applicant: visible ? card!.applicant : "",

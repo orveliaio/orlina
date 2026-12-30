@@ -7,6 +7,7 @@
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
+import { oncePerRender } from "@/lib/render-cache";
 import { groups, roadmapAccess, roadmapOwners, roadmaps, userGroups, users, type Roadmap, type User } from "@/lib/db/schema";
 import type { RoadmapPerson } from "./model";
 
@@ -42,7 +43,7 @@ async function levels(user: User, plans: Roadmap[], executor: Executor): Promise
 }
 
 /** Alle sichtbaren Vorhaben mit der eigenen Zugriffsstufe (alphabetisch). */
-export async function accessibleRoadmaps(user: User): Promise<(Roadmap & { level: RoadmapLevel })[]> {
+export const accessibleRoadmaps = oncePerRender(async (user: User): Promise<(Roadmap & { level: RoadmapLevel })[]> => {
   if (!user.isActive) return [];
   const rows = await db.select().from(roadmaps).where(isNull(roadmaps.deletedAt)).orderBy(asc(byText(roadmaps.name)), asc(roadmaps.id));
   const map = await levels(user, rows, db);
@@ -50,7 +51,7 @@ export async function accessibleRoadmaps(user: User): Promise<(Roadmap & { level
     const level = map.get(row.id);
     return level ? [{ ...row, level }] : [];
   });
-}
+});
 
 /** Wirft, wenn die Person das Vorhaben nicht im verlangten Umfang nutzen darf. */
 export async function requireRoadmap(user: User, id: number, required: RoadmapLevel = "read", executor: Executor = db): Promise<{ roadmap: Roadmap; level: RoadmapLevel }> {

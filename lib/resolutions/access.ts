@@ -7,6 +7,7 @@
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
+import { oncePerRender } from "@/lib/render-cache";
 import { resolutionRegisterAccess, resolutionRegisters, resolutionSettings, type ResolutionRegister, type User } from "@/lib/db/schema";
 import { getUserGroupIds } from "@/lib/authz";
 
@@ -30,7 +31,7 @@ async function grantLevels(user: User, registerIds?: number[], reader: Reader = 
 }
 
 /** Unterregister, die die Person sehen darf, mit ihrer Zugriffsstufe (Admin: alle, schreibend). */
-export async function accessibleRegisters(user: User): Promise<(ResolutionRegister & { level: RegisterLevel })[]> {
+export const accessibleRegisters = oncePerRender(async (user: User): Promise<(ResolutionRegister & { level: RegisterLevel })[]> => {
   if (!user.isActive) return [];
   const registers = await db.select().from(resolutionRegisters).where(isNull(resolutionRegisters.deletedAt)).orderBy(asc(resolutionRegisters.position), asc(byText(resolutionRegisters.name)));
   if (user.role === "admin") return registers.map((register) => ({ ...register, level: "write" as const }));
@@ -39,7 +40,7 @@ export async function accessibleRegisters(user: User): Promise<(ResolutionRegist
     const level = levels.get(register.id);
     return level ? [{ ...register, level }] : [];
   });
-}
+});
 
 export async function registerLevel(user: User, register: ResolutionRegister, reader: Reader = db): Promise<RegisterLevel | null> {
   if (!user.isActive || register.deletedAt) return null;

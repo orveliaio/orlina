@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
-import { isSystemOwned } from "@/lib/system-user";
+import { isSystemOwned, systemUserId } from "@/lib/system-user";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { oncePerRender } from "@/lib/render-cache";
 import { cashbooks, cashbookAccess, cashbookEntries, userGroups, users, type User } from "@/lib/db/schema";
 import { getUserGroupIds } from "@/lib/authz";
-import { isAccountYearArchived, isArchiveReader } from "@/lib/archive-access";
+import { archivedAccountYears, isAccountYearArchived, isArchiveReader } from "@/lib/archive-access";
 export type Cashbook = typeof cashbooks.$inferSelect;
 export async function cashbookPermission(user: User, book: Cashbook): Promise<"manage" | "write" | "read" | "office" | null> {
     if (!user.isActive || book.deletedAt)
@@ -15,25 +16,33 @@ export async function cashbookPermission(user: User, book: Cashbook): Promise<"m
     // Archivierte Haushaltsjahre: nur lesend über die Archiv-Freigabe; gesperrt = nur lesend.
     if (await isAccountYearArchived(book.accountId, book.year))
         return await isArchiveReader(user) ? "read" : null;
-    const permission = await grantedCashbookPermission(user, book);
-    if (book.closedAt)
-        return permission && permission !== "office" ? "read" : null;
-    return permission;
+    return closedLevel(book, await grantedCashbookPermission(user, book));
 }
+type CashbookGrant = Pick<typeof cashbookAccess.$inferSelect, "cashbookId" | "accessLevel">;
 async function grantedCashbookPermission(user: User, book: Cashbook): Promise<"manage" | "write" | "read" | "office" | null> {
-    // System-owned cashbooks (fiscal years) are managed by admins; the system owner itself reads its sources.
-    if (book.ownerId === user.id || (user.role === "admin" && await isSystemOwned(book)))
+    const systemOwned = await isSystemOwned(book);
+    return cashbookLevel(user, book, systemOwned, ownsCashbook(user, book, systemOwned) ? [] : await cashbookGrants(user, book.id));
+}
+/** System-owned cashbooks (fiscal years) are managed by admins; the system owner itself reads its sources. */
+const ownsCashbook = (user: User, book: Cashbook, systemOwned: boolean) => book.ownerId === user.id || user.role === "admin" && systemOwned;
+/** Direkte und Gruppenfreigaben der Person, für ein Kassenbuch oder alle. */
+async function cashbookGrants(user: User, bookId?: number): Promise<CashbookGrant[]> {
+    const groupIds = await getUserGroupIds(user.id);
+    return db.select({ cashbookId: cashbookAccess.cashbookId, accessLevel: cashbookAccess.accessLevel }).from(cashbookAccess).where(trashAnd(activeRows.cashbookAccess, bookId == null ? undefined : eq(cashbookAccess.cashbookId, bookId), or(eq(cashbookAccess.userId, user.id), groupIds.length ? inArray(cashbookAccess.groupId, groupIds) : undefined)));
+}
+function cashbookLevel(user: User, book: Cashbook, systemOwned: boolean, grants: CashbookGrant[]): "manage" | "write" | "read" | "office" | null {
+    if (ownsCashbook(user, book, systemOwned))
         return "manage";
-    const groupIds = await getUserGroupIds(user.id), grants = await db.select().from(cashbookAccess).where(trashAnd(activeRows.cashbookAccess, eq(cashbookAccess.cashbookId, book.id)));
-    const matching = grants.filter(g => g.userId === user.id || g.groupId != null && groupIds.includes(g.groupId));
-    if (matching.some(g => g.accessLevel === "write"))
+    if (grants.some(g => g.accessLevel === "write"))
         return "write";
-    if (matching.length)
+    if (grants.length)
         return "read";
     if (book.config.officeId === user.id)
         return "office";
     return null;
 }
+/** Gesperrte Kassenbücher sind nur noch lesbar; für die Bürokraft gibt es dort nichts mehr zu tun. */
+const closedLevel = (book: Cashbook, level: ReturnType<typeof cashbookLevel>) => !book.closedAt ? level : level && level !== "office" ? "read" : null;
 export async function requireCashbook(user: User, id: number, level: "read" | "write" | "manage" = "read") {
     if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647)
         throw new Error("Kassenbuch nicht verfügbar.");
@@ -48,13 +57,16 @@ export async function requireCashbook(user: User, id: number, level: "read" | "w
         throw new Error("Sie haben nicht die nötigen Rechte für dieses Kassenbuch.");
     return { book, permission };
 }
-export async function accessibleCashbooks(user: User) { const result = []; for (const book of await db.select().from(cashbooks).where(activeRows.cashbooks)) {
-    if (await isAccountYearArchived(book.accountId, book.year))
-        continue;
-    const permission = await cashbookPermission(user, book);
-    if (permission)
-        result.push({ ...book, permission });
-} return result; }
+/** Zugängliche Kassenbücher ohne archivierte Haushaltsjahre; Rechte wie cashbookPermission, aber mit wenigen Abfragen für alle Bücher. */
+export const accessibleCashbooks = oncePerRender(async (user: User) => {
+    if (!user.isActive)
+        return [];
+    const [books, isArchived, grants, systemId] = await Promise.all([db.select().from(cashbooks).where(activeRows.cashbooks), archivedAccountYears(), cashbookGrants(user), systemUserId()]);
+    return books.flatMap(book => {
+        const permission = isArchived(book) ? null : closedLevel(book, cashbookLevel(user, book, book.ownerId === systemId, grants.filter(g => g.cashbookId === book.id)));
+        return permission ? [{ ...book, permission }] : [];
+    });
+});
 export async function cashbookWriters(book: Cashbook) {
     const grants = await db.select().from(cashbookAccess).where(trashAnd(activeRows.cashbookAccess, and(eq(cashbookAccess.cashbookId, book.id), eq(cashbookAccess.accessLevel, "write"))));
     const groupIds = grants.flatMap(g => g.groupId ? [g.groupId] : []);

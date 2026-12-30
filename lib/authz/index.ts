@@ -3,20 +3,23 @@
 
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { isResourceOwner, additionalOwnedIds, resourceOwners } from "@/lib/board-ownership";
-import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { isResourceOwner, resourceOwners } from "@/lib/board-ownership";
+import { and, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
+import { oncePerRender } from "@/lib/render-cache";
 import {
   boardAccess,
   boardManagers,
   boardOfficeRoles,
   boardOfficeStatuses,
+  boardOwners,
   boardStatuses,
   type Card,
   boards,
   inventoryBoardAccess,
+  inventoryBoardOwners,
   inventoryBoards,
   userGroups,
   users,
@@ -26,13 +29,18 @@ import {
 import { requireUser } from "@/lib/auth";
 import { archivedFiscalYearIds, isArchiveReader, isFiscalYearArchived } from "@/lib/archive-access";
 
-/** Gruppen-IDs eines Nutzers. */
-export async function getUserGroupIds(userId: number, reader: Pick<typeof db, "select"> = db): Promise<number[]> {
+const loadUserGroupIds = async (userId: number, reader: Pick<typeof db, "select">): Promise<number[]> => {
   const rows = await reader
     .select({ groupId: userGroups.groupId })
     .from(userGroups)
     .where(trashAnd(activeRows.userGroups, eq(userGroups.userId, userId)));
   return rows.map((r) => r.groupId);
+};
+const userGroupIdsOnce = oncePerRender((userId: number) => loadUserGroupIds(userId, db));
+
+/** Gruppen-IDs eines Nutzers. */
+export async function getUserGroupIds(userId: number, reader: Pick<typeof db, "select"> = db): Promise<number[]> {
+  return reader === db ? userGroupIdsOnce(userId) : loadUserGroupIds(userId, reader);
 }
 
 /**
@@ -137,72 +145,36 @@ export async function requireBoardSettingsAccess(boardId: number): Promise<{ use
 }
 
 /** Alle Boards, die ein Nutzer sehen darf (Admin: alle) — ohne archivierte Haushaltsjahre (diese stehen im Archiv). */
-export async function getAccessibleBoards(user: User): Promise<Board[]> {
-  const archived = await archivedFiscalYearIds();
-  return (await accessibleBoardsIncludingArchived(user)).filter((board) => board.fiscalYearId == null || !archived.has(board.fiscalYearId));
-}
+export const getAccessibleBoards = oncePerRender(async (user: User): Promise<Board[]> => {
+  const [archived, list] = await Promise.all([archivedFiscalYearIds(), accessibleBoardsIncludingArchived(user)]);
+  return list.filter((board) => board.fiscalYearId == null || !archived.has(board.fiscalYearId));
+});
 
 async function accessibleBoardsIncludingArchived(user: User): Promise<Board[]> {
   if (!user.isActive) return [];
-  if (user.role === "admin") {
-    return db.select().from(boards).where(activeRows.boards).orderBy(byText(boards.name));
-  }
+  const list = (where?: SQL) => db.select().from(boards).where(trashAnd(activeRows.boards, where)).orderBy(byText(boards.name));
+  if (user.role === "admin") return list();
 
   const groupIds = await getUserGroupIds(user.id);
-  const ownerRows = await db
-    .select({ id: boards.id })
-    .from(boards)
-    .where(trashAnd(activeRows.boards, eq(boards.ownerId, user.id)));
-  const userRows = await db
-    .select({ id: boardAccess.boardId })
-    .from(boardAccess)
-    .where(trashAnd(activeRows.boardAccess, eq(boardAccess.userId, user.id)));
-  const groupRows = groupIds.length
-    ? await db
-        .select({ id: boardAccess.boardId })
-        .from(boardAccess)
-        .where(trashAnd(activeRows.boardAccess, inArray(boardAccess.groupId, groupIds)))
-    : [];
-
-  // System-Boards (Leihvorgänge): über die zugänglichen Inventare einbeziehen,
-  // damit Freigaben identisch zum Inventar wirken.
-  const invOwner = await db
-    .select({ id: inventoryBoards.id })
-    .from(inventoryBoards)
-    .where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.ownerId, user.id)));
-  const invUser = await db
-    .select({ id: inventoryBoardAccess.boardId })
-    .from(inventoryBoardAccess)
-    .where(trashAnd(activeRows.inventoryBoardAccess, eq(inventoryBoardAccess.userId, user.id)));
-  const invGroup = groupIds.length
-    ? await db
-        .select({ id: inventoryBoardAccess.boardId })
-        .from(inventoryBoardAccess)
-        .where(trashAnd(activeRows.inventoryBoardAccess, inArray(inventoryBoardAccess.groupId, groupIds)))
-    : [];
-  const invIds = Array.from(
-    new Set([...invOwner, ...await additionalOwnedIds("inventory",user.id), ...invUser, ...invGroup].map((r) => r.id)),
-  );
-  const sysRows = invIds.length
-    ? await db
-        .select({ id: boards.id })
-        .from(boards)
-        .where(trashAnd(activeRows.boards, inArray(boards.inventoryBoardId, invIds)))
-    : [];
-
-  const ids = Array.from(
-    new Set(
-      [...ownerRows, ...await additionalOwnedIds("board",user.id), ...userRows, ...groupRows, ...sysRows].map((r) => r.id),
-    ),
-  );
-  if (!ids.length) return [];
-  return db
-    .select()
-    .from(boards)
-    // System boards inherit inventory rights exclusively. Ignore stale normal
-    // grants/owners even when they contributed an ID to the candidate set.
-    .where(trashAnd(activeRows.boards, and(inArray(boards.id, ids), or(isNull(boards.inventoryBoardId), invIds.length ? inArray(boards.inventoryBoardId, invIds) : undefined))))
-    .orderBy(byText(boards.name));
+  // System-Boards (Leihvorgänge) erben ausschließlich die Rechte des Inventars; alte normale
+  // Freigaben oder Eigentümer an ihnen zählen nicht.
+  return list(or(
+    and(isNull(boards.inventoryBoardId), or(
+      eq(boards.ownerId, user.id),
+      inArray(boards.id, db.select({ id: boardOwners.boardId }).from(boardOwners).where(eq(boardOwners.userId, user.id))),
+      inArray(boards.id, db.select({ id: boardAccess.boardId }).from(boardAccess)
+        .where(or(eq(boardAccess.userId, user.id), groupIds.length ? inArray(boardAccess.groupId, groupIds) : undefined))),
+    )),
+    inArray(boards.inventoryBoardId, db.select({ id: inventoryBoards.id }).from(inventoryBoards).where(and(
+      activeRows.inventoryBoards,
+      or(
+        eq(inventoryBoards.ownerId, user.id),
+        inArray(inventoryBoards.id, db.select({ id: inventoryBoardOwners.boardId }).from(inventoryBoardOwners).where(eq(inventoryBoardOwners.userId, user.id))),
+        inArray(inventoryBoards.id, db.select({ id: inventoryBoardAccess.boardId }).from(inventoryBoardAccess)
+          .where(or(eq(inventoryBoardAccess.userId, user.id), groupIds.length ? inArray(inventoryBoardAccess.groupId, groupIds) : undefined))),
+      ),
+    ))),
+  ));
 }
 
 export async function getBoardById(boardId: number): Promise<Board | undefined> {

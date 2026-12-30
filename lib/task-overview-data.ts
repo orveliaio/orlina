@@ -11,7 +11,7 @@ import { closedStatusIds } from "@/lib/application-board-roles";
 import { getAccounts } from "@/lib/accounts";
 import { getPriorities } from "@/lib/priorities";
 import { budgetDisplayForCards } from "@/lib/card-budget-db";
-import { getVisibleFieldKeys } from "@/lib/board-fields";
+import { getVisibleFieldKeysForBoards } from "@/lib/board-fields";
 import { maskHiddenCardFields } from "@/lib/card-field-projection";
 
 export type TaskCardRow = {
@@ -50,12 +50,12 @@ export async function loadTaskOverviewData(
   const boards = await getAccessibleBoards(user);
   const boardIds = boards.map((b) => b.id);
 
-  const accounts = await getAccounts();
-  const accountName = new Map(accounts.map((a) => [a.id, a.name]));
-  const priorities = await getPriorities();
-
-  const statusRows = boardIds.length
-    ? await db
+  const [accounts, priorities, visible, statusRows] = await Promise.all([
+    getAccounts(),
+    getPriorities(),
+    getVisibleFieldKeysForBoards(boardIds),
+    boardIds.length
+    ? db
         .select({
           id: boardStatuses.id,
           boardId: boardStatuses.boardId,
@@ -65,7 +65,9 @@ export async function loadTaskOverviewData(
         .from(boardStatuses)
         .where(trashAnd(activeRows.boardStatuses, inArray(boardStatuses.boardId, boardIds)))
         .orderBy(asc(boardStatuses.position))
-    : [];
+    : [],
+  ]);
+  const accountName = new Map(accounts.map((a) => [a.id, a.name]));
   const statusesByBoard: Record<number, { id: number; name: string }[]> = {};
   const statusPos = new Map<number, number>();
   const statusName = new Map<number, string>();
@@ -75,7 +77,6 @@ export async function loadTaskOverviewData(
     statusName.set(s.id, s.name);
   }
 
-  const visible = new Map(await Promise.all(boardIds.map(async id => [id, await getVisibleFieldKeys(id)] as const)));
   const assigneeBoardIds = boardIds.filter((id) => visible.get(id)?.has("assignee"));
 
   const raw = assigneeBoardIds.length

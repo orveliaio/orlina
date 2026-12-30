@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 
-import { isYearBound } from "@/lib/fiscal-years";
-import { isAccountYearArchived } from "@/lib/archive-access";
+import { archivedAccountYears, yearBoundResources } from "@/lib/archive-access";
 import { activeRows } from "@/lib/trash-visibility";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
@@ -33,8 +32,8 @@ export default async function AdminFinanceBoardsPage() {
     .leftJoin(users, eq(users.id, financeBoards.ownerId)).where(activeRows.financeBoards)
     .orderBy(byText(financeBoards.name));
   // Archivierte Haushaltsjahre stehen ausschließlich im Archiv.
-  const rows = [];
-  for (const row of allRows) if (!(await isAccountYearArchived(row.accountId, row.year))) rows.push({ ...row, yearBound: await isYearBound(row.accountId, row.year) });
+  const [isArchived, yearBound] = await Promise.all([archivedAccountYears(), yearBoundResources()]);
+  const rows = allRows.filter((row) => !isArchived(row)).map((row) => ({ ...row, yearBound: yearBound(row) }));
 
   return (
     <div className="max-w-6xl space-y-6">

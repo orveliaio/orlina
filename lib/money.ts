@@ -49,15 +49,18 @@ export function parseEuroToCents(input: string): number | null {
   return cents;
 }
 
+// Ein gemeinsamer Formatierer: toLocaleString mit Optionen legt je Aufruf einen neuen an (rund 50-mal langsamer).
+const AMOUNT = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Zahl → "1.234,56". */
+export function formatAmount(value: number): string {
+  return AMOUNT.format(value);
+}
+
 /** Cent → Anzeige "1.234,56 €". */
 export function formatCents(cents: number | null | undefined): string {
   if (cents == null) return "";
-  return (
-    (cents / 100).toLocaleString("de-DE", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }) + " €"
-  );
+  return `${formatAmount(cents / 100)} €`;
 }
 
 /** Cent → Eingabe-String "1234,56" (zum Editieren). */

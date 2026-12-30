@@ -5,6 +5,7 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { withPdfFallback } from "@/lib/pdf-render/chromium";
 import { chunkPdf, stampRunningElements, uniquifyFontSubsets } from "@/lib/pdf-render/compose";
 import { PDF_COLORS, esc, formatDateTimeDe, htmlDocument, pdfRgb } from "@/lib/pdf-render/document";
+import { formatAmount } from "@/lib/money";
 import { buildXlsx } from "@/lib/xlsx";
 
 export type Cell = string | number | null;
@@ -85,13 +86,6 @@ function pdfSafe(s: string): string {
   );
 }
 
-function money(v: number): string {
-  return v.toLocaleString("de-DE", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
 function wrap(text: string, font: import("pdf-lib").PDFFont, size: number, width: number): string[] {
   const words = pdfSafe(text).split(/\s+/).filter(Boolean), lines:string[]=[];
   let line="";
@@ -115,7 +109,7 @@ export async function tablesToPdf(docTitle: string, tables: Table[]): Promise<Ui
 /** Display value of a cell (money, dates, IBAN groups), shared by both renderers. */
 function cellLabel(value: Cell | undefined, column: Column): string {
   if (value == null) return "";
-  if (column.money && typeof value === "number") return money(value);
+  if (column.money && typeof value === "number") return formatAmount(value);
   if (value && column.date) {
     const date = new Date(String(value));
     if (!Number.isNaN(date.getTime())) return column.date === "datetime"
@@ -280,7 +274,7 @@ async function legacyTablesToPdf(docTitle: string, tables: Table[]): Promise<Uin
     const leading = size + 4, headerSize = 8.5;
     const rowLabel = (value: Cell | undefined, column: Column) => {
       if (value == null) return "";
-      if (column.money && typeof value === "number") return money(value);
+      if (column.money && typeof value === "number") return formatAmount(value);
       if (value && column.date) {
         const date = new Date(String(value));
         if (!Number.isNaN(date.getTime())) return column.date === "datetime"

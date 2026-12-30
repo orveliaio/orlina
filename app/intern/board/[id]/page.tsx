@@ -36,38 +36,9 @@ import { NewCardButton } from "@/components/kanban/NewCardButton";
 import { maskHiddenCardFields } from "@/lib/card-field-projection";
 import { budgetDisplayForCards } from "@/lib/card-budget-db";
 
-export default async function BoardPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const boardId = Number(id);
-  const { user, board } = await requireBoardAccess(boardId);
-  const canEdit = await canEditBoard(user, board);
-  const [archivedCard] = effectiveDoneStatusId(board) == null
-    ? await db.select({ id: cards.id }).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId, boardId), isNotNull(cards.archivedAt)))).limit(1)
-    : [];
-  const showArchive = effectiveDoneStatusId(board) != null || !!archivedCard;
-  const officeMoveRules = canEdit ? null : await getOfficeMoveRules(user, board);
-  const inventory = board.inventoryBoardId != null ? await getInventoryBoardById(board.inventoryBoardId) : null;
-  const manage = board.inventoryBoardId != null
-    ? !!inventory && await canConfigureInventorySettings(user, inventory)
-    : await canConfigureBoardSettings(user, board);
-
-  const statuses = await db
-    .select()
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
-    .orderBy(asc(boardStatuses.position));
-
-  const priorities = await getPriorities();
-  const accounts = await getAccounts();
-  const priorityLabel = new Map(priorities.map((p) => [p.id, p.label]));
-  const accountLabel = new Map(accounts.map((a) => [a.id, a.name]));
-  const statusLabel = new Map(statuses.map((s) => [s.id, s.name]));
-
-  const cardRows = await db
+/** Nicht archivierte Karten des Boards in Spaltenreihenfolge. */
+function loadBoardCards(boardId: number) {
+  return db
     .select({
       id: cards.id,
       statusId: cards.statusId,
@@ -98,18 +69,59 @@ export default async function BoardPage({
     .from(cards)
     .where(trashAnd(activeRows.cards, and(eq(cards.boardId, boardId), isNull(cards.archivedAt))))
     .orderBy(asc(cards.position), asc(cards.id));
+}
+
+export default async function BoardPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const boardId = Number(id);
+  const { user, board } = await requireBoardAccess(boardId);
+  const loadManage = async () => {
+    if (board.inventoryBoardId == null) return canConfigureBoardSettings(user, board);
+    const inventory = await getInventoryBoardById(board.inventoryBoardId);
+    return !!inventory && canConfigureInventorySettings(user, inventory);
+  };
+  // Voneinander unabhängige Abfragen gleichzeitig, statt ihre Wartezeiten aufzuaddieren.
+  const [canEdit, [archivedCard], manage, statuses, priorities, accounts, cardRows, fieldRows, members, boardArchived] = await Promise.all([
+    canEditBoard(user, board),
+    effectiveDoneStatusId(board) == null
+      ? db.select({ id: cards.id }).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId, boardId), isNotNull(cards.archivedAt)))).limit(1)
+      : [],
+    loadManage(),
+    db
+      .select()
+      .from(boardStatuses)
+      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
+      .orderBy(asc(boardStatuses.position)),
+    getPriorities(),
+    getAccounts(),
+    loadBoardCards(boardId),
+    db
+      .select({ k: boardCardFields.fieldKey })
+      .from(boardCardFields)
+      .where(
+        and(eq(boardCardFields.boardId, boardId), eq(boardCardFields.visible, true)),
+      )
+      .orderBy(asc(boardCardFields.position)),
+    getBoardMemberUsers(board),
+    isFiscalYearArchived(board.fiscalYearId),
+  ]);
+  const showArchive = effectiveDoneStatusId(board) != null || !!archivedCard;
+  const priorityLabel = new Map(priorities.map((p) => [p.id, p.label]));
+  const accountLabel = new Map(accounts.map((a) => [a.id, a.name]));
+  const statusLabel = new Map(statuses.map((s) => [s.id, s.name]));
 
   // Zugewiesene (mehrere) je Karte in EINER Query nachladen.
-  const assigneeMap = await getAssigneesForCards(cardRows.map((r) => r.id));
-  const budgetDisplay = await budgetDisplayForCards(cardRows.map((r) => r.id));
-
-  const fieldRows = await db
-    .select({ k: boardCardFields.fieldKey })
-    .from(boardCardFields)
-    .where(
-      and(eq(boardCardFields.boardId, boardId), eq(boardCardFields.visible, true)),
-    )
-    .orderBy(asc(boardCardFields.position));
+  const cardIds = cardRows.map((r) => r.id);
+  const [assigneeMap, budgetDisplay, booked, officeMoveRules] = await Promise.all([
+    getAssigneesForCards(cardIds),
+    budgetDisplayForCards(cardIds),
+    board.isApplicationBoard ? bookedCardIds(cardIds) : [],
+    canEdit ? null : getOfficeMoveRules(user, board),
+  ]);
   const visible = fieldRows.map((r) => r.k);
   const visibleSet = new Set(visible);
 
@@ -175,10 +187,7 @@ export default async function BoardPage({
     };
   });
 
-  const members = await getBoardMemberUsers(board);
-
   const headerLink = "btn-secondary px-3 lg:px-4";
-  const boardArchived = await isFiscalYearArchived(board.fiscalYearId);
   return (
     <div>
       {(board.closedAt || boardArchived) && <div className="mb-4"><ClosedNotice closedAt={board.closedAt} archived={boardArchived} what="Dieses Antragsboard" /></div>}
@@ -260,7 +269,7 @@ export default async function BoardPage({
           canEdit={canEdit}
           finalStatusIds={[board.expiredStatusId, board.rejectedStatusId, board.withdrawnStatusId].filter((id): id is number => id != null)}
           closedStatusIds={closedStatusIds(board)}
-          bookedCardIds={board.isApplicationBoard ? [...(await bookedCardIds(kanbanCards.map((c) => c.id)))] : []}
+          bookedCardIds={[...booked]}
           preferenceKey={`orlina:board:${boardId}:user:${user.id}`}
           viewCookie={{ boardId, userId: user.id, initial: readBoardView((await cookies()).get(BOARD_VIEW_COOKIE)?.value, boardId, user.id) }}
           cards={kanbanCards}

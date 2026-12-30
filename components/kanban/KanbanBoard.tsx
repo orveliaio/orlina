@@ -4,7 +4,7 @@
 "use client";
 
 import { officeCanMove, type OfficeMoveRules } from "@/lib/board-move-policy";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -148,9 +148,9 @@ export function KanbanBoard({
     rememberView(next);
     try { if (preferenceKey) localStorage.setItem(`${preferenceKey}:view`, next); } catch { /* Optional preference. */ }
   }
-  const priorityMap: PriorityMap = Object.fromEntries(
+  const priorityMap = useMemo<PriorityMap>(() => Object.fromEntries(
     priorities.map((p) => [p.id, { label: p.label, color: p.color }]),
-  );
+  ), [priorities]);
 
   const [cardById, setCardById] = useState<Map<number, KanbanCard>>(
     () => new Map(cards.map((c) => [c.id, c])),
@@ -234,7 +234,7 @@ export function KanbanBoard({
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates, keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
   );
-  const visibleSet = new Set(visible);
+  const visibleSet = useMemo(() => new Set(visible), [visible]);
   const today = todayInBerlin();
 
   const showPriorityFilter = visibleSet.has("priority");
@@ -718,7 +718,8 @@ function SortableCard({
   );
 }
 
-function CardView({
+/** Beim Ziehen und Suchen zeichnet das Board alle Karten neu; ihr Inhalt bleibt dabei unverändert. */
+const CardView = memo(function CardView({
   card,
   closed = false,
   visibleSet,
@@ -829,4 +830,4 @@ function CardView({
       )}
     </div>
   );
-}
+});

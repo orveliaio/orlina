@@ -97,49 +97,86 @@ export default async function AntragDetailPage({
   const board = await getBoardById(card.boardId);
   if (!board || !(await canAccessBoard(user, board))) notFound();
   if (linkedLoan) redirect(`/intern/inventar/loan/${linkedLoan.id}`);
-  const linkedSession = board.isApplicationBoard ? await cardMeetingInfo(user,card.id) : null;
-  const canMove = await canEditBoard(user, board);
+  // Der Zugriff ist geprüft: Alles voneinander Unabhängige gleichzeitig laden, statt die Wartezeiten aufzuaddieren.
+  const [
+    linkedSession, canMove, budget, [instructionForm], statuses, visibleRows, priorities, accounts, boardAccountRows, planYear,
+    atts, folders, assignees, feedback, manage, bookings, [budgetPlan], comments, activity, boardArchived,
+  ] = await Promise.all([
+    board.isApplicationBoard ? cardMeetingInfo(user, cardId) : null,
+    canEditBoard(user, board),
+    loadBudgetSnapshot(cardId),
+    db
+      .select()
+      .from(boardInstructionForms)
+      .where(eq(boardInstructionForms.boardId, board.id))
+      .limit(1),
+    db
+      .select()
+      .from(boardStatuses)
+      .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, board.id)))
+      .orderBy(asc(boardStatuses.position)),
+    db
+      .select()
+      .from(boardCardFields)
+      .where(and(eq(boardCardFields.boardId, board.id), eq(boardCardFields.visible, true)))
+      .orderBy(asc(boardCardFields.position)),
+    getPriorities(),
+    getAccounts(),
+    db.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(trashAnd(activeRows.boardAccounts, eq(boardAccounts.boardId, board.id))),
+    cardPlanYear(cardId),
+    db
+      .select()
+      .from(attachments)
+      .where(trashAnd(activeRows.attachments, eq(attachments.cardId, cardId))),
+    db.select({ id: attachmentFolders.id, name: attachmentFolders.name })
+      .from(attachmentFolders).where(trashAnd(activeRows.attachmentFolders, eq(attachmentFolders.cardId, card.id))).orderBy(asc(byText(attachmentFolders.name))),
+    getCardAssignees(cardId),
+    getFeedbackByCardId(cardId),
+    canManageBoard(user, board),
+    postedCardBookings(cardId),
+    board.isApplicationBoard ? db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, cardId))) : [],
+    db
+      .select({
+        id: cardComments.id,
+        body: cardComments.body,
+        createdAt: cardComments.createdAt,
+        userId: cardComments.userId,
+        username: users.username,
+        avatarPath: users.avatarPath,
+      })
+      .from(cardComments)
+      .leftJoin(users, eq(users.id, cardComments.userId))
+      .where(eq(cardComments.cardId, card.id))
+      .orderBy(asc(cardComments.createdAt)),
+    db
+      .select({
+        id: cardActivity.id,
+        type: cardActivity.type,
+        detail: cardActivity.detail,
+        createdAt: cardActivity.createdAt,
+        userId: cardActivity.userId,
+        username: users.username,
+        avatarPath: users.avatarPath,
+      })
+      .from(cardActivity)
+      .leftJoin(users, eq(users.id, cardActivity.userId))
+      .where(trashAnd(activeRows.cardActivity, eq(cardActivity.cardId, card.id)))
+      .orderBy(desc(cardActivity.createdAt), desc(cardActivity.id)),
+    isFiscalYearArchived(board.fiscalYearId),
+  ]);
+  card = budget.card;
   const canEdit = canMove && !card.lockedAt;
   const officeMoveRules = canEdit || card.archivedAt != null ? null : await getOfficeMoveRules(user, board);
-  const budget = await loadBudgetSnapshot(card.id);
-  card = budget.card;
 
-  const [instructionForm] = await db
-    .select()
-    .from(boardInstructionForms)
-    .where(eq(boardInstructionForms.boardId, board.id))
-    .limit(1);
-
-  const statuses = await db
-    .select()
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, board.id)))
-    .orderBy(asc(boardStatuses.position));
-
-  const visibleRows = await db
-    .select()
-    .from(boardCardFields)
-    .where(and(eq(boardCardFields.boardId, board.id), eq(boardCardFields.visible, true)))
-    .orderBy(asc(boardCardFields.position));
   const visible = visibleRows.map((r) => r.fieldKey);
   const visibleSet = new Set(visible);
   if (board.attachmentFields == null || board.attachmentFields.includes("receipts")) visibleSet.add("receipts");
-  const priorities = await getPriorities();
-  const accounts = await getAccounts();
   // Einplanung: nur freigegebene Konten des Boards (plus bereits gespeicherte), Katalog des Haushaltsjahres.
-  const boardAccountIds = (await db.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(trashAnd(activeRows.boardAccounts, eq(boardAccounts.boardId, board.id)))).map((row) => row.accountId);
+  const boardAccountIds = boardAccountRows.map((row) => row.accountId);
   const allowedAccountIds = boardAccountIds.length ? boardAccountIds : await yearAccountIds(board);
-  const planYear = await cardPlanYear(card.id);
-
-  const atts = await db
-    .select()
-    .from(attachments)
-    .where(trashAnd(activeRows.attachments, eq(attachments.cardId, card.id)));
   const visibleAtts = atts.filter((attachment) =>
     isCardAttachmentVisible(attachment, visibleSet),
   );
-  const folders = await db.select({ id: attachmentFolders.id, name: attachmentFolders.name })
-    .from(attachmentFolders).where(trashAnd(activeRows.attachmentFolders, eq(attachmentFolders.cardId, card.id))).orderBy(asc(byText(attachmentFolders.name)));
   const slot = (k: AttachmentKind) => {
     const a = visibleAtts.find((x) => x.kind === k);
     return a ? { id: a.id, filename: a.filename, mime: a.mime, folderId: a.folderId } : null;
@@ -160,7 +197,6 @@ export default async function AntragDetailPage({
   const hasCert = !!user.certP12Enc;
 
   // Zugewiesene (mehrere) separat aus card_assignees laden.
-  const assignees = await getCardAssignees(card.id);
   // Ersteller-Name
   const userIds = [card.creatorUserId].filter((x): x is number => !!x);
   const userMap = new Map<
@@ -206,49 +242,15 @@ export default async function AntragDetailPage({
   // Öffentliche Status-Links (cards.token) werden intern bewusst nirgends
   // angezeigt oder an Client-Komponenten übergeben: Sonst könnte das Gremium
   // im Namen der antragstellenden Person handeln.
-  const feedback = await getFeedbackByCardId(card.id);
-  const manage = (await canManageBoard(user, board));
-  const bookings = await postedCardBookings(card.id);
   // Durch eine Korrektur ersetzte Stände bleiben sichtbar, gelten aber nicht mehr.
   const replacedBookings = new Set(bookings.flatMap(entry => entry.correctsId ? [entry.correctsId] : []));
-  const [budgetPlan] = board.isApplicationBoard ? await db.select().from(cardBudgetPlans).where(trashAnd(activeRows.cardBudgetPlans, eq(cardBudgetPlans.cardId, card.id))) : [];
   const planAccounts = allowedAccountIds !== null ? accounts.filter((a) => allowedAccountIds.includes(a.id) || budgetPlan?.allocations.some((row) => row.accountId === a.id)) : accounts;
-
-  const comments = await db
-    .select({
-      id: cardComments.id,
-      body: cardComments.body,
-      createdAt: cardComments.createdAt,
-      userId: cardComments.userId,
-      username: users.username,
-      avatarPath: users.avatarPath,
-    })
-    .from(cardComments)
-    .leftJoin(users, eq(users.id, cardComments.userId))
-    .where(eq(cardComments.cardId, card.id))
-    .orderBy(asc(cardComments.createdAt));
-
-  const activity = await db
-    .select({
-      id: cardActivity.id,
-      type: cardActivity.type,
-      detail: cardActivity.detail,
-      createdAt: cardActivity.createdAt,
-      userId: cardActivity.userId,
-      username: users.username,
-      avatarPath: users.avatarPath,
-    })
-    .from(cardActivity)
-    .leftJoin(users, eq(users.id, cardActivity.userId))
-    .where(trashAnd(activeRows.cardActivity, eq(cardActivity.cardId, card.id)))
-    .orderBy(desc(cardActivity.createdAt), desc(cardActivity.id));
 
   const review = board.isApplicationBoard ? await loadReview(user, card) : null;
   const portalPdfIds = new Set(review?.versions.map((entry) => entry.pdf?.id).filter((id): id is number => id != null) ?? []);
   const amendmentUnseen = !!card.amendedAt && (!card.amendmentSeenAt || card.amendmentSeenAt < card.amendedAt);
   const currentStatus = statuses.find(s => s.id === card.statusId);
   const pendingLock = board.isApplicationBoard && !card.lockedAt && !!currentStatus?.isLockColumn;
-  const boardArchived = await isFiscalYearArchived(board.fiscalYearId);
   const hasReceipts = board.attachmentFields == null || board.attachmentFields.includes("receipts");
   // Portal-Anträge planen Haushaltstitel je Position; Kataloge nur bei Schreibzugriff.
   const budgetCatalogs = board.isApplicationBoard && canMove ? await getAccountBudgetCatalogs(planYear) : {};

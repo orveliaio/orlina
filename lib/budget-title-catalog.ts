@@ -50,15 +50,15 @@ export async function getFinanceBudgetTitles(financeBoardId: number | null, read
 }
 /** Catalog per account for a plan year: the account's finance overview of that year, else its former catalog setting. */
 export async function getAccountBudgetCatalogs(year: number): Promise<AccountBudgetCatalogs> {
-  const rows = await db.select({ id: accounts.id, financeBoardId: accounts.financeBoardId }).from(accounts).where(activeRows.accounts);
-  const catalogs = new Map<number, BudgetTitleOption[]>();
-  const result: AccountBudgetCatalogs = {};
-  for (const row of rows) {
-    const financeId = await accountCatalogFinanceBoardId(row, year);
-    if (financeId != null && !catalogs.has(financeId)) catalogs.set(financeId, await getFinanceBudgetTitles(financeId));
-    result[String(row.id)] = financeId == null ? [] : catalogs.get(financeId)!;
-  }
-  return result;
+  const [rows, yearBoards] = await Promise.all([
+    db.select({ id: accounts.id, financeBoardId: accounts.financeBoardId }).from(accounts).where(activeRows.accounts),
+    db.select({ id: financeBoards.id, accountId: financeBoards.accountId }).from(financeBoards).where(trashAnd(activeRows.financeBoards, eq(financeBoards.year, year))),
+  ]);
+  const ofYear = new Map(yearBoards.map((board) => [board.accountId, board.id]));
+  const financeIdOf = (row: (typeof rows)[number]) => ofYear.get(row.id) ?? row.financeBoardId;
+  const financeIds = [...new Set(rows.flatMap((row) => financeIdOf(row) ?? []))];
+  const catalogs = new Map(await Promise.all(financeIds.map(async (id) => [id, await getFinanceBudgetTitles(id)] as const)));
+  return Object.fromEntries(rows.map((row) => [String(row.id), catalogs.get(financeIdOf(row) ?? -1) ?? []]));
 }
 
 /** Called inside the writer transaction; retain existing pairs without rewriting history. */

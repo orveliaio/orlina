@@ -41,21 +41,31 @@ import type { TaskPrefs } from "./aufgaben/actions";
 
 export default async function InternHome() {
   const user = await requireUser();
-  const boardOwnerships=new Set((await additionalOwnedIds("board",user.id)).map(r=>r.id));
-  const financeOwnerships=new Set((await additionalOwnedIds("finance",user.id)).map(r=>r.id));
-  const inventoryOwnerships=new Set((await additionalOwnedIds("inventory",user.id)).map(r=>r.id));
-
-
-  const [prefRow] = await db
-    .select({ config: userTaskPrefs.config })
-    .from(userTaskPrefs)
-    .where(eq(userTaskPrefs.userId, user.id))
-    .limit(1);
+  // Voneinander unabhängige Abschnitte gleichzeitig laden, statt ihre Wartezeiten aufzuaddieren.
+  const ownerships = async (kind: "board" | "finance" | "inventory") => new Set((await additionalOwnedIds(kind, user.id)).map((r) => r.id));
+  const [
+    boardOwnerships, financeOwnerships, inventoryOwnerships, [prefRow], taskData, myGoals,
+    boards, financeBoards, inventoryBoards, meetingAreas, meetingRows, registerTiles, cashbookTiles, roadmapTiles,
+  ] = await Promise.all([
+    ownerships("board"),
+    ownerships("finance"),
+    ownerships("inventory"),
+    db.select({ config: userTaskPrefs.config }).from(userTaskPrefs).where(eq(userTaskPrefs.userId, user.id)).limit(1),
+    loadTaskOverviewData(user),
+    loadMyGoals(user),
+    getAccessibleBoards(user).then((rows) => sortByUserBoardOrder(user.id, rows)),
+    getAccessibleFinanceBoards(user).then((rows) => sortByUserFinanceBoardOrder(user.id, rows)),
+    getAccessibleInventoryBoards(user).then((rows) => sortByUserInventoryBoardOrder(user.id, rows)),
+    accessibleAreas(user).then((rows) => sortByPersonalOrder("meeting_area", user.id, rows)),
+    accessibleMeetings(user),
+    loadRegisterTiles(user),
+    loadCashbookTiles(user),
+    loadRoadmapTiles(user),
+  ]);
   const prefs = (prefRow?.config as TaskPrefs) ?? {};
   const home = normalizeHomePref(prefs.home);
 
   // --- Meine Aufgaben ---
-  const [taskData, myGoals] = await Promise.all([loadTaskOverviewData(user), loadMyGoals(user)]);
   const tasksNode = (
     <TaskOverview
       cards={taskData.cards}
@@ -65,12 +75,6 @@ export default async function InternHome() {
       prefs={prefs}
       goals={myGoals}
     />
-  );
-
-  // --- Boards ---
-  const boards = await sortByUserBoardOrder(
-    user.id,
-    await getAccessibleBoards(user),
   );
 
   // --- Nextcloud-Archiv-Dauerfehler (> 24 h) auf zugänglichen Boards ---
@@ -97,6 +101,7 @@ export default async function InternHome() {
           )),
         )
     : [];
+  // --- Boards ---
   const boardsNode = (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -130,10 +135,6 @@ export default async function InternHome() {
   );
 
   // --- Finanzübersichten ---
-  const financeBoards = await sortByUserFinanceBoardOrder(
-    user.id,
-    await getAccessibleFinanceBoards(user),
-  );
   const financesNode = (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -159,10 +160,6 @@ export default async function InternHome() {
   );
 
   // --- Inventare ---
-  const inventoryBoards = await sortByUserInventoryBoardOrder(
-    user.id,
-    await getAccessibleInventoryBoards(user),
-  );
   const inventoriesNode = (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -195,13 +192,6 @@ export default async function InternHome() {
       </div>
     </div>
   );
-  const [meetingAreas, meetingRows, registerTiles, cashbookTiles, roadmapTiles] = await Promise.all([
-    accessibleAreas(user).then((rows) => sortByPersonalOrder("meeting_area", user.id, rows)),
-    accessibleMeetings(user),
-    loadRegisterTiles(user),
-    loadCashbookTiles(user),
-    loadRoadmapTiles(user),
-  ]);
   const today = todayInBerlin();
   // Vergangene Vorhaben stehen nur auf der Übersichtsseite.
   const currentRoadmaps = roadmapTiles.filter((tile) => tile.endsOn == null || tile.endsOn >= today);

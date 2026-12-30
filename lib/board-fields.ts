@@ -3,7 +3,7 @@
 
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boardCardFields, boards } from "@/lib/db/schema";
 
@@ -16,16 +16,23 @@ import { boardCardFields, boards } from "@/lib/db/schema";
 export async function getVisibleFieldKeys(
   boardId: number,
 ): Promise<Set<string>> {
-  const rows = await db
-    .select({ fieldKey: boardCardFields.fieldKey })
-    .from(boardCardFields)
-    .where(
-      and(eq(boardCardFields.boardId, boardId), eq(boardCardFields.visible, true)),
-    );
-  const visible = new Set(rows.map((r) => r.fieldKey));
-  const [board] = await db.select({attachmentFields:boards.attachmentFields}).from(boards).where(trashAnd(activeRows.boards, eq(boards.id,boardId)));
-  if (board && (board.attachmentFields == null || board.attachmentFields.includes("receipts"))) visible.add("receipts");
-  return visible;
+  return (await getVisibleFieldKeysForBoards([boardId])).get(boardId)!;
+}
+
+/** Wie getVisibleFieldKeys, mit zwei Abfragen für beliebig viele Boards; jedes angefragte Board hat einen Eintrag. */
+export async function getVisibleFieldKeysForBoards(boardIds: number[]): Promise<Map<number, Set<string>>> {
+  const result = new Map(boardIds.map((id) => [id, new Set<string>()]));
+  if (!boardIds.length) return result;
+  const [rows, boardRows] = await Promise.all([
+    db
+      .select({ boardId: boardCardFields.boardId, fieldKey: boardCardFields.fieldKey })
+      .from(boardCardFields)
+      .where(and(inArray(boardCardFields.boardId, boardIds), eq(boardCardFields.visible, true))),
+    db.select({ id: boards.id, attachmentFields: boards.attachmentFields }).from(boards).where(trashAnd(activeRows.boards, inArray(boards.id, boardIds))),
+  ]);
+  for (const row of rows) result.get(row.boardId)!.add(row.fieldKey);
+  for (const board of boardRows) if (board.attachmentFields == null || board.attachmentFields.includes("receipts")) result.get(board.id)!.add("receipts");
+  return result;
 }
 
 /**

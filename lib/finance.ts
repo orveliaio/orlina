@@ -4,14 +4,16 @@
 import { asResourceViewer } from "@/lib/system-user";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { isResourceOwner, additionalOwnedIds } from "@/lib/board-ownership";
+import { isResourceOwner } from "@/lib/board-ownership";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { byText } from "@/lib/db/sort";
+import { oncePerRender } from "@/lib/render-cache";
 import {
   boards,
   financeBoardAccess,
+  financeBoardOwners,
   financeBoards,
   financeBoardSources,
   users,
@@ -19,7 +21,7 @@ import {
   type User,
 } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
-import { isAccountYearArchived, isArchiveReader } from "@/lib/archive-access";
+import { archivedAccountYears, isAccountYearArchived, isArchiveReader } from "@/lib/archive-access";
 import { canAccessBoard, getUserGroupIds } from "@/lib/authz";
 import { parseDbId } from "@/lib/ids";
 
@@ -115,44 +117,25 @@ export async function canManageFinanceBoard(user: User, fb: FinanceBoard): Promi
 }
 
 /** Zugängliche Finanzübersichten ohne archivierte Haushaltsjahre (diese stehen im Archiv). */
-export async function getAccessibleFinanceBoards(
-  user: User,
-): Promise<FinanceBoard[]> {
-  const result: FinanceBoard[] = [];
-  for (const fb of await accessibleFinanceBoardsIncludingArchived(user)) if (!(await isAccountYearArchived(fb.accountId, fb.year))) result.push(fb);
-  return result;
-}
+export const getAccessibleFinanceBoards = oncePerRender(async (user: User): Promise<FinanceBoard[]> => {
+  if (!user.isActive) return [];
+  const [isArchived, list] = await Promise.all([archivedAccountYears(), accessibleFinanceBoardsIncludingArchived(user)]);
+  return list.filter((fb) => !isArchived(fb));
+});
 
 async function accessibleFinanceBoardsIncludingArchived(
   user: User,
 ): Promise<FinanceBoard[]> {
-  if (!user.isActive) return [];
-  if (user.role === "admin") {
-    return db.select().from(financeBoards).where(activeRows.financeBoards).orderBy(byText(financeBoards.name));
-  }
-  const groupIds = await getUserGroupIds(user.id);
-  const ownerRows = await db
-    .select({ id: financeBoards.id })
-    .from(financeBoards)
-    .where(trashAnd(activeRows.financeBoards, eq(financeBoards.ownerId, user.id)));
-  const userRows = await db
-    .select({ id: financeBoardAccess.financeBoardId })
-    .from(financeBoardAccess)
-    .where(trashAnd(activeRows.financeBoardAccess, eq(financeBoardAccess.userId, user.id)));
-  const groupRows = groupIds.length
-    ? await db
-        .select({ id: financeBoardAccess.financeBoardId })
-        .from(financeBoardAccess)
-        .where(trashAnd(activeRows.financeBoardAccess, inArray(financeBoardAccess.groupId, groupIds)))
-    : [];
-  const ids = Array.from(
-    new Set([...ownerRows, ...await additionalOwnedIds("finance",user.id), ...userRows, ...groupRows].map((r) => r.id)),
-  );
-  if (!ids.length) return [];
+  const groupIds = user.role === "admin" ? [] : await getUserGroupIds(user.id);
   return db
     .select()
     .from(financeBoards)
-    .where(trashAnd(activeRows.financeBoards, inArray(financeBoards.id, ids)))
+    .where(and(activeRows.financeBoards, user.role === "admin" ? undefined : or(
+      eq(financeBoards.ownerId, user.id),
+      inArray(financeBoards.id, db.select({ id: financeBoardOwners.boardId }).from(financeBoardOwners).where(eq(financeBoardOwners.userId, user.id))),
+      inArray(financeBoards.id, db.select({ id: financeBoardAccess.financeBoardId }).from(financeBoardAccess)
+        .where(or(eq(financeBoardAccess.userId, user.id), groupIds.length ? inArray(financeBoardAccess.groupId, groupIds) : undefined))),
+    )))
     .orderBy(byText(financeBoards.name));
 }
 
