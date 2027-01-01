@@ -68,7 +68,7 @@ export default async function CashbookEntryPage({ params }: {
         db.select({ id: users.id, name: users.name, username: users.username }).from(users).then(rows => Object.fromEntries(rows.map(u => [String(u.id), u.name || u.username]))),
         db.select({ event: cashbookActivity, name: users.name, username: users.username }).from(cashbookActivity).innerJoin(users, eq(users.id, cashbookActivity.userId)).where(trashAnd(activeRows.cashbookActivity, eq(cashbookActivity.entryId, entry.id))).orderBy(desc(cashbookActivity.createdAt), desc(cashbookActivity.id)),
         getCashbookBudgetTitles(book, isIncome ? "income" : "expense"),
-        cashbookInvoiceDuplicates(entry),
+        cashbookInvoiceDuplicates(entry, { officeOnly: permission === "office" }),
         listWorkingFiles(entry.id),
         writable ? cashbookWriters(book) : [],
         canDraft ? cashbookCandidates(user, book) : [],
@@ -162,7 +162,7 @@ export default async function CashbookEntryPage({ params }: {
                                 </div>}
                             </section>
                             <EntryDocuments files={entry.files.map(f => ({ id: f.id, filename: f.filename, mime: f.mime, obsolete: f.obsolete, kind: f.kind, originalOf: f.originalOf, invoice: asInvoiceSummary(f.invoice), duplicates: invoiceDuplicates.get(f.id) }))} notice={entry.documentState.error ? <p role="alert" className="rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">Unterlagen werden erneut vorbereitet: {entry.documentState.error}</p> : null}/>
-                            <WorkingFiles entryId={entry.id} canAdd={canAddWorkingFiles(permission, !!book.closedAt)} files={workingFiles.map(f => ({ id: f.id, filename: f.filename, size: f.size, url: f.url, uploadedAt: f.uploadedAt.toISOString(), uploader: f.uploadedBy != null ? people[String(f.uploadedBy)] ?? null : null, canRemove: canRemoveWorkingFile(permission, !!book.closedAt, user.id, f.uploadedBy) }))} />
+                            <WorkingFiles entryId={entry.id} canAdd={canAddWorkingFiles(permission, !!book.closedAt, !isIncome && entry.state === "posted" && book.config.officeId === user.id)} files={workingFiles.map(f => ({ id: f.id, filename: f.filename, size: f.size, url: f.url, uploadedAt: f.uploadedAt.toISOString(), uploader: f.uploadedBy != null ? people[String(f.uploadedBy)] ?? null : null, canRemove: canRemoveWorkingFile(permission, !!book.closedAt, user.id, f.uploadedBy, !isIncome && entry.state === "posted" && book.config.officeId === user.id) }))} />
                             <section className="card p-5">
                                 <h2 className="mb-4 text-base font-semibold text-primary">Aktivitätsverlauf</h2>
                                 <ol className="relative space-y-5 border-l border-subtle pl-5">{activities.map(({ event, name, username }) => <li key={event.id} className="relative">

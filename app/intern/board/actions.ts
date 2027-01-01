@@ -3,7 +3,7 @@
 
 "use server";
 
-import { CardMoveError, moveCard } from "@/lib/card-move";
+import { CardMoveError, lockColumnOrder, lockOpenBoard, moveCard } from "@/lib/card-move";
 import { LoanCapacityError } from "@/lib/inventory-loans";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
@@ -88,27 +88,26 @@ export async function createBlankCardAction(
   }
   // Leihkarten entstehen nur mit einem Vorgang; ohne ihn ließe sich die Karte nicht mehr löschen.
   if (board.inventoryBoardId != null) return { error: "Leihvorgang-Karten bitte über das Inventar verwalten." };
-  const [firstStatus] = await db
-    .select({ id: boardStatuses.id })
-    .from(boardStatuses)
-    .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
-    .orderBy(asc(boardStatuses.position))
-    .limit(1);
-  if (!firstStatus) return { error: "Board hat keine Spalten." };
-
-  const [maxRow] = await db
-    .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
-    .from(cards)
-    .where(trashAnd(activeRows.cards, and(eq(cards.boardId, boardId), eq(cards.statusId, firstStatus.id))));
-
-  const position = (maxRow?.m ?? -1) + 1;
-  // Karte + Aktivitätseintrag atomar anlegen; Token-Kollision wird durch
+  // Karte + Aktivitätseintrag atomar unter Spalten- und Board-Sperre anlegen; Token-Kollision wird durch
   // erneutes Würfeln abgefangen, sonst freundliche Fehlermeldung.
   let newId: number | undefined;
   try {
     for (let attempt = 0; ; attempt++) {
       try {
         newId = await db.transaction(async (tx) => {
+          await lockColumnOrder(tx, boardId);
+          await lockOpenBoard(tx, board);
+          const [firstStatus] = await tx
+            .select({ id: boardStatuses.id })
+            .from(boardStatuses)
+            .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
+            .orderBy(asc(boardStatuses.position))
+            .limit(1);
+          if (!firstStatus) throw new CardMoveError("Board hat keine Spalten.");
+          const [maxRow] = await tx
+            .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
+            .from(cards)
+            .where(trashAnd(activeRows.cards, and(eq(cards.boardId, boardId), eq(cards.statusId, firstStatus.id))));
           const [c] = await tx
             .insert(cards)
             .values({
@@ -119,7 +118,7 @@ export async function createBlankCardAction(
               token: generateToken(),
               creatorUserId: user.id,
               accountId: board.defaultAccountId ?? null,
-              position,
+              position: (maxRow?.m ?? -1) + 1,
               doneSince: doneSinceForStatus(effectiveDoneStatusId(board), firstStatus.id, null),
             })
             .returning({ id: cards.id });
@@ -137,7 +136,8 @@ export async function createBlankCardAction(
         throw e;
       }
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof CardMoveError) return { error: e.message };
     return { error: "Karte konnte nicht angelegt werden. Bitte erneut versuchen." };
   }
   revalidatePath(`/intern/board/${boardId}`);

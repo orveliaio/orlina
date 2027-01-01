@@ -27,6 +27,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { LOAN_CONTRACT_PROVIDED_COLUMN, LOAN_CONTRACT_SIGNED_COLUMN } from "@/lib/boards";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
 import { parseDbId } from "@/lib/ids";
+import { berlinYear, cardPlanYears, cardPlannedAccountIds, closedAccountYears } from "@/lib/finance-accounts";
 
 export const trashKinds = {
  attachment:{table:"attachments",label:"Datei"},card:{table:"cards",label:"Karte"},
@@ -37,7 +38,7 @@ export const trashKinds = {
  resolution_register:{table:"resolution_registers",label:"Beschlussregister"},resolution:{table:"resolutions",label:"Beschluss"},
 } as const;
 export type TrashKind = keyof typeof trashKinds;
-type ResourceRow = {id:number;roadmap_id?:number;register_id?:number;number?:string;legacy_sources?:boolean;account_id?:number|null;year?:number|null;board_id?:number;locked_at?:Date|null;owner_id?:number;name?:string;title?:string;label?:string;is_application_board?:boolean;inventory_board_id?:number|null;revision?:number;is_finance_topic?:boolean;is_finance_item?:boolean;confidential?:boolean;area_id?:number;parent_id?:number|null;meeting_id?:number|null;origin_topic_id?:number|null;state?:string;transferred?:boolean;loan_board_id?:number|null;loan_active_status_id?:number|null;loan_returned_status_id?:number|null;target_board_id?:number|null;target_status_id?:number|null;module?:string|null;enabled?:boolean};
+type ResourceRow = {id:number;roadmap_id?:number;register_id?:number;number?:string;legacy_sources?:boolean;account_id?:number|null;year?:number|null;board_id?:number;locked_at?:Date|null;owner_id?:number;name?:string;title?:string;label?:string;is_application_board?:boolean;inventory_board_id?:number|null;revision?:number;is_finance_topic?:boolean;is_finance_item?:boolean;confidential?:boolean;area_id?:number;parent_id?:number|null;meeting_id?:number|null;origin_topic_id?:number|null;state?:string;transferred?:boolean;loan_board_id?:number|null;loan_active_status_id?:number|null;loan_returned_status_id?:number|null;target_board_id?:number|null;target_status_id?:number|null;module?:string|null;enabled?:boolean;starts_at?:Date|null};
 type TrashContext = {releasedTopics?:number[];boards?:number[];tracking?:{inventoryId:number;activeStatusId:number|null;returnedStatusId:number|null;links:{id:number;card_id:number}[]};children?:{id:number;parent_id:number;confidential:boolean;snapshot:Record<string,unknown>}[];purgeScope?:Record<string,number[]>};
 type TrashRow = {id:number;kind:TrashKind;entity_id:number;deleted_at:Date;expires_at:Date;state:string;context:TrashContext;cleanup_paths:string[]};
 
@@ -78,6 +79,43 @@ async function authorize(client:PoolClient,user:User,kind:TrashKind,row:Resource
  else if(user.role!=="admin")throw new TrashError("Nur Administrationskonten dürfen diese Aktion ausführen.");
 }
 async function routingBlocker(client:PoolClient,boardIds:number[]){if(!boardIds.length)return;for(const table of ["locations","feedback_areas"]){const row=(await client.query(`select name from ${table} where target_board_id=any($1) and deleted_at is null limit 1`,[boardIds])).rows[0];if(row)throw new TrashError(`Ein Standort oder Feedback-Bereich („${row.name}“) verwendet dieses Board. Bitte zuerst das Routing umstellen.`);}}
+/** Sperrt nachträgliche Änderungen an abgeschlossenen Finanzübersichten über Karten- oder Sitzungspapierkorb. */
+async function assertNoClosedCardFinance(client:PoolClient,cardIds:number[],action:"trash"|"restore"){
+ if(!cardIds.length)return;
+ const reader=drizzle(client);
+ const years=await cardPlanYears(cardIds,reader);
+ const planned=await cardPlannedAccountIds(cardIds,reader);
+ const pairs:{accountId:number;year:number}[]=[];
+ for(const [cardId,accs] of planned){
+  const year=years.get(cardId);
+  if(year==null)continue;
+  for(const accountId of accs)pairs.push({accountId,year});
+ }
+ const blocked=await closedAccountYears(pairs,reader);
+ if(blocked!=null)throw new TrashError(action==="trash"?`Kann nicht gelöscht werden, weil mindestens eine Karte in eine bereits gesperrte Finanzübersicht (${blocked}) einfließt.`:`Kann nicht wiederhergestellt werden, weil mindestens eine Karte in eine bereits gesperrte Finanzübersicht (${blocked}) einfließen würde.`);
+}
+/** Prüft verknüpfte Karten (Boards ohne Haushaltsjahr), deren Planungsjahr sich durch Sitzungslöschung/-wiederherstellung ändert. */
+async function assertNoClosedMeetingCardShift(client:PoolClient,meetingIds:number[],action:"trash"|"restore"){
+ if(!meetingIds.length)return;
+ const rows=(await client.query<{id:number;created_at:Date;starts_at:Date|null}>(
+  "select c.id, c.created_at, m.starts_at from card_meeting_links l join cards c on c.id=l.card_id and c.deleted_at is null join boards b on b.id=c.board_id and b.deleted_at is null and b.fiscal_year_id is null join meetings m on m.id=l.meeting_id where l.meeting_id=any($1) order by c.id for update of c",
+  [meetingIds],
+ )).rows;
+ if(!rows.length)return;
+ const reader=drizzle(client);
+ const planned=await cardPlannedAccountIds(rows.map(r=>r.id),reader);
+ const pairs:{accountId:number;year:number}[]=[];
+ for(const row of rows){
+  const accs=planned.get(row.id);
+  if(!accs?.length)continue;
+  const withMeeting=berlinYear(row.starts_at??row.created_at);
+  const withoutMeeting=berlinYear(row.created_at);
+  if(withMeeting===withoutMeeting)continue;
+  for(const accountId of accs)pairs.push({accountId,year:withMeeting},{accountId,year:withoutMeeting});
+ }
+ const blocked=await closedAccountYears(pairs,reader);
+ if(blocked!=null)throw new TrashError(action==="trash"?`Kann nicht gelöscht werden, weil verknüpfte Anträge sonst das Haushaltsjahr einer bereits gesperrten Finanzübersicht (${blocked}) verlassen oder verändern würden.`:`Kann nicht wiederhergestellt werden, weil verknüpfte Anträge sonst das Haushaltsjahr einer bereits gesperrten Finanzübersicht (${blocked}) verändern würden.`);
+}
 /** Live-Zugriffsstufe auf ein Unterregister des Beschlussregisters (lib/resolutions/access.ts). */
 async function resolutionLevel(client:PoolClient,user:User,registerId:number,lock=true):Promise<"read"|"write"|null>{
  if(!(await client.query(`select 1 from resolution_registers where id=$1 and deleted_at is null${lock?" for share":""}`,[registerId])).rowCount)return null;
@@ -151,9 +189,13 @@ export async function moveToTrash(user:User,kind:TrashKind,id:number,confirmatio
   const context:TrashContext & {boardId?:number}={};
   if(kind==="resolution")await client.query("insert into resolution_activity(resolution_id,user_id,type,detail) values($1,$2,'trashed','Beschluss in den Papierkorb verschoben.')",[id,user.id]);
   if(kind==="roadmap_goal")await client.query("insert into roadmap_activity(roadmap_id,goal_id,goal_title,user_id,type,detail) values($1,$2,$3,$4,'goal_trashed','Ziel in den Papierkorb verschoben.')",[row.roadmap_id,id,row.title,user.id]);
-  if(kind==="card"){if(cardBoard!==row.board_id)throw new TrashError("Die Karte wurde zwischenzeitlich verschoben. Bitte neu laden.");context.boardId=row.board_id;await client.query("insert into card_activity(card_id,user_id,type,detail) values($1,$2,'card_trashed','Karte in den Board-Papierkorb verschoben.')",[id,user.id]);}
+  if(kind==="card"){if(cardBoard!==row.board_id)throw new TrashError("Die Karte wurde zwischenzeitlich verschoben. Bitte neu laden.");await assertNoClosedCardFinance(client,[id],"trash");context.boardId=row.board_id;await client.query("insert into card_activity(card_id,user_id,type,detail) values($1,$2,'card_trashed','Karte in den Board-Papierkorb verschoben.')",[id,user.id]);}
   if(kind==="board"){
    await routingBlocker(client,[id]);
+   if(row.inventory_board_id==null){
+    const activeCards=(await client.query<{id:number}>("select id from cards where board_id=$1 and deleted_at is null order by id for update",[id])).rows.map(r=>r.id);
+    await assertNoClosedCardFinance(client,activeCards,"trash");
+   }
    if(row.inventory_board_id!=null){
     if(!tracking||tracking.id!==row.inventory_board_id||tracking.loan_board_id!==id)throw new TrashError("Bitte das Leihvorgang-Board über die Inventar-Einstellungen entfernen.");
     const links=(await client.query("select id,card_id from inventory_loans where card_id in(select id from cards where board_id=$1) order by id for update",[id])).rows;
@@ -161,6 +203,11 @@ export async function moveToTrash(user:User,kind:TrashKind,id:number,confirmatio
     await client.query("update inventory_loans set card_id=null where id=any($1)",[links.map(link=>link.id)]);
     await client.query("update inventory_boards set loan_board_id=null,loan_active_status_id=null,loan_returned_status_id=null where id=$1",[tracking.id]);
    }
+  }
+  if(kind==="meeting")await assertNoClosedMeetingCardShift(client,[id],"trash");
+  if(kind==="meeting_area"){
+   const areaMeetings=(await client.query<{id:number}>("select id from meetings where area_id=$1 and deleted_at is null order by id for update",[id])).rows.map(r=>r.id);
+   await assertNoClosedMeetingCardShift(client,areaMeetings,"trash");
   }
   if(kind==="inventory"){
    const children=(await client.query("select id from boards where inventory_board_id=$1 and deleted_at is null order by id for update",[id])).rows.map(row=>row.id);
@@ -257,6 +304,15 @@ export async function restoreTrashEntry(user:User,id:number,confirmation:unknown
    if(!inv||inv.loan_board_id!=null)throw new TrashError("Das Inventar ist nicht verfügbar oder hat bereits ein anderes Aufgabentrackingboard. Bitte dieses zuerst entfernen.");
    trackingOwnerId=inv.owner_id??null;
    for(const link of tracking.links){const loan=(await client.query("select card_id from inventory_loans where id=$1 for update",[link.id])).rows[0];if(loan&&loan.card_id!=null)throw new TrashError("Ein Leihvorgang wurde inzwischen einem anderen Board zugeordnet.");}
+  }
+  if(entry.kind==="board"&&row.inventory_board_id==null){
+   const boardCards=(await client.query<{id:number}>("select id from cards where board_id=$1 and deleted_at is null order by id for update",[entry.entity_id])).rows.map(r=>r.id);
+   await assertNoClosedCardFinance(client,boardCards,"restore");
+  }
+  if(entry.kind==="meeting")await assertNoClosedMeetingCardShift(client,[entry.entity_id],"restore");
+  if(entry.kind==="meeting_area"){
+   const areaMeetings=(await client.query<{id:number}>("select id from meetings where area_id=$1 and deleted_at is null order by id for update",[entry.entity_id])).rows.map(r=>r.id);
+   await assertNoClosedMeetingCardShift(client,areaMeetings,"restore");
   }
   await client.query("select set_config('orlina.trash_restore',$1,true)",[String(entry.id)]);
   await client.query(`update ${info.table} set deleted_at=null where id=$1`,[entry.entity_id]);

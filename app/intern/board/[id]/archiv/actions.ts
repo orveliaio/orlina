@@ -8,12 +8,15 @@ import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import { revalidatePath } from "next/cache";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { boardStatuses, cards } from "@/lib/db/schema";
+import { boardStatuses, cardActivity, cards } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { canEditBoard, getBoardById } from "@/lib/authz";
+import { archiveAfterCommit } from "@/lib/archive";
+import { bookedFinalStatusError } from "@/lib/card-final-status";
 import { doneSinceForStatus } from "@/lib/done-archive";
 import { parseDbId } from "@/lib/ids";
 import { CardMoveError, lockColumnOrder, lockOpenBoard } from "@/lib/card-move";
+import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
 
 /** Holt eine archivierte Karte zurück aufs Board (erste Spalte, ans Ende). */
 export async function restoreCardAction(
@@ -25,6 +28,7 @@ export async function restoreCardAction(
   const board = await getBoardById(boardId);
   if (!board || !(await canEditBoard(user, board))) return;
 
+  let movedTarget: number | null = null;
   try {
     await db.transaction(async (tx) => {
       await lockColumnOrder(tx, boardId);
@@ -37,15 +41,21 @@ export async function restoreCardAction(
         .for("update");
       if (!card) return;
       let targetStatusId = card.statusId;
+      let targetName: string | null = null;
       if (!card.lockedAt) {
         const [first] = await tx
-          .select({ id: boardStatuses.id })
+          .select({ id: boardStatuses.id, name: boardStatuses.name })
           .from(boardStatuses)
           .where(and(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)))
           .orderBy(asc(boardStatuses.position))
           .limit(1);
         if (!first) return;
         targetStatusId = first.id;
+        targetName = first.name;
+      }
+      if (targetStatusId !== card.statusId) {
+        const finalError = await bookedFinalStatusError(cardId, board, targetStatusId, tx);
+        if (finalError) throw new CardMoveError(finalError);
       }
       const [maxRow] = await tx
         .select({ m: sql<number>`coalesce(max(${cards.position}), -1)` })
@@ -61,10 +71,25 @@ export async function restoreCardAction(
           updatedAt: new Date(),
         })
         .where(eq(cards.id, cardId));
+      if (targetStatusId !== card.statusId) {
+        const [source] = await tx.select({ name: boardStatuses.name }).from(boardStatuses).where(eq(boardStatuses.id, card.statusId));
+        await tx.insert(cardActivity).values({
+          cardId,
+          userId: user.id,
+          type: "status",
+          detail: `${source?.name ?? "?"} → ${targetName ?? "?"}`,
+        });
+        movedTarget = targetStatusId;
+      }
     });
   } catch (error) {
     // Inzwischen gesperrt oder gelöscht: Die neu geladene Seite zeigt den aktuellen Stand.
     if (!(error instanceof CardMoveError)) throw error;
+  }
+
+  if (movedTarget != null) {
+    await applyStatusTriggerAssignments(cardId, movedTarget);
+    await archiveAfterCommit(cardId);
   }
 
   revalidatePath(`/intern/board/${boardId}/archiv`);

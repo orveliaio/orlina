@@ -61,10 +61,10 @@ export default async function FinanceSettingsPage({
   const chosenAccounts = (table: typeof financeBoardAccounts | typeof financeBoardExpenseAccounts) => db
     .select({ id: accountsTable.id, name: accountsTable.name })
     .from(table)
-    .innerJoin(accountsTable, eq(accountsTable.id, table.accountId))
+    .innerJoin(accountsTable, trashAnd(activeRows.accounts, eq(accountsTable.id, table.accountId)))
     .where(eq(table.financeBoardId, fbId))
     .orderBy(byText(accountsTable.name));
-  const [accounts, sourceAccounts, selectedAccounts, expenseAccounts, allGroups, activeUsers, { accessible, inaccessible }, userBoards, access, items] = await Promise.all([
+  const [accounts, sourceAccounts, selectedAccounts, expenseAccounts, allGroups, activeUsers, { accessible, inaccessible }, userBoards, rawAccess, items] = await Promise.all([
     getAccounts(),
     db.select().from(financeBoardSources).where(eq(financeBoardSources.financeBoardId,fbId)),
     // Betroffene Konten (n:m) dieses Finanzboards.
@@ -75,7 +75,7 @@ export default async function FinanceSettingsPage({
     db
       .select({ id: users.id, username: users.username })
       .from(users)
-      .where(eq(users.isActive, true))
+      .where(trashAnd(eq(users.isActive, true), eq(users.isSystem, false)))
       .orderBy(byText(users.username)),
     // Quell-Boards: Owner-Live-Zugriff bestimmt, was rot markiert wird.
     resolveSourceBoards(fb),
@@ -99,6 +99,7 @@ export default async function FinanceSettingsPage({
       .where(trashAnd(activeRows.financePlanItems, eq(financePlanItems.financeBoardId, fbId)))
       .orderBy(asc(financePlanItems.position)),
   ]);
+  const access = rawAccess.filter((a) => a.userId != null || a.groupName != null);
   const selectedAccountIds = new Set(selectedAccounts.map((a) => a.id));
   const availableAccounts = accounts.filter((a) => !selectedAccountIds.has(a.id));
   const expenseAccountIds = new Set(expenseAccounts.map((a) => a.id));

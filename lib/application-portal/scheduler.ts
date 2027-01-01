@@ -29,7 +29,7 @@ export function startApplicationPortalScheduler() {
   const tick = async () => {
     if (running) return;
     running = true;
-    try { await retryApplicationPdfs(); await runDailyDraftCleanup(); }
+    try { await retryApplicationPdfs(10, { minUntriedAgeMs: 15_000 }); await runDailyDraftCleanup(); }
     catch (error) { console.error("[application-portal] Hintergrundlauf fehlgeschlagen", error instanceof Error ? error.name : "Error"); }
     finally { running = false; }
   };

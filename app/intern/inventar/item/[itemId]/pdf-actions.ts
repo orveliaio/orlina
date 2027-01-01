@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { inventoryAttachments } from "@/lib/db/schema";
+import { inventoryAttachments, inventoryBoards, inventoryItems, users } from "@/lib/db/schema";
+import { activeRows } from "@/lib/trash-visibility";
 import { requireUser } from "@/lib/auth";
 import {
   canEditInventoryBoard,
@@ -89,6 +90,12 @@ export async function saveInventoryPdfEditsAction(
     const beforeSha = await prehashStoredFile("inventory_attachments", att.id, oldPath);
     try {
       await db.transaction(async (tx) => {
+        const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+        const [liveBoard] = await tx.select().from(inventoryBoards).where(and(activeRows.inventoryBoards, eq(inventoryBoards.id, board.id))).for("share");
+        const [liveItem] = await tx.select({ id: inventoryItems.id, boardId: inventoryItems.boardId }).from(inventoryItems).where(and(activeRows.inventoryItems, eq(inventoryItems.id, item.id))).for("share");
+        if (!liveUser?.isActive || !liveBoard || !liveItem || liveItem.boardId !== liveBoard.id || !(await canEditInventoryBoard(liveUser, liveBoard))) {
+          throw new Error("access-revoked");
+        }
         const [updated] = await tx
           .update(inventoryAttachments)
           .set({
@@ -98,7 +105,7 @@ export async function saveInventoryPdfEditsAction(
             // `uploadedBy` bleibt: Daran erkennt der Leihvorgang Unterlagen der entleihenden Person.
             uploadedAt: new Date(),
           })
-          .where(and(eq(inventoryAttachments.id, att.id), eq(inventoryAttachments.path, oldPath)))
+          .where(and(eq(inventoryAttachments.id, att.id), eq(inventoryAttachments.itemId, liveItem.id), eq(inventoryAttachments.path, oldPath)))
           .returning();
         if (!updated) throw new Error("attachment-changed");
         await logFileEvent(tx, { ...inventoryFileFields(updated), action: signed ? "sign_replace" : "edit_replace", actor: userActor(user.id), sha256: saved.sha256,
@@ -106,6 +113,7 @@ export async function saveInventoryPdfEditsAction(
       });
     } catch (error) {
       await deleteStoredFile(saved.relPath);
+      if ((error as Error)?.message === "access-revoked") return { ok: false, error: "Kein Zugriff." };
       if ((error as Error)?.message === "attachment-changed") return { ok: false, error: "Die PDF-Datei wurde inzwischen geändert oder gelöscht. Bitte neu öffnen." };
       console.error("[inventory-pdf-edit] replace failed:", error instanceof Error ? error.name : "unknown");
       return { ok: false, error: "Die PDF-Datei konnte nicht gespeichert werden." };
@@ -125,16 +133,22 @@ export async function saveInventoryPdfEditsAction(
   let ins: { id: number };
   try {
     ins = await db.transaction(async (tx) => {
+      const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+      const [liveBoard] = await tx.select().from(inventoryBoards).where(and(activeRows.inventoryBoards, eq(inventoryBoards.id, board.id))).for("share");
+      const [liveItem] = await tx.select({ id: inventoryItems.id, boardId: inventoryItems.boardId }).from(inventoryItems).where(and(activeRows.inventoryItems, eq(inventoryItems.id, item.id))).for("share");
+      if (!liveUser?.isActive || !liveBoard || !liveItem || liveItem.boardId !== liveBoard.id || !(await canEditInventoryBoard(liveUser, liveBoard))) {
+        throw new Error("access-revoked");
+      }
       const [current] = await tx
         .select({ id: inventoryAttachments.id, loanId: inventoryAttachments.loanId })
         .from(inventoryAttachments)
-        .where(and(eq(inventoryAttachments.id, att.id), eq(inventoryAttachments.path, att.path)))
+        .where(and(eq(inventoryAttachments.id, att.id), eq(inventoryAttachments.itemId, liveItem.id), eq(inventoryAttachments.path, att.path)))
         .for("update");
       if (!current) throw new Error("attachment-changed");
       const [row] = await tx
         .insert(inventoryAttachments)
         .values({
-          itemId: item.id,
+          itemId: liveItem.id,
           loanId: current.loanId,
           kind: att.kind,
           filename: newName,
@@ -150,6 +164,7 @@ export async function saveInventoryPdfEditsAction(
     });
   } catch (error) {
     await deleteStoredFile(saved.relPath);
+    if ((error as Error)?.message === "access-revoked") return { ok: false, error: "Kein Zugriff." };
     if ((error as Error)?.message === "attachment-changed") return { ok: false, error: "Die PDF-Datei wurde inzwischen geändert oder gelöscht. Bitte neu öffnen." };
     console.error("[inventory-pdf-edit] create copy failed:", error instanceof Error ? error.name : "unknown");
     return { ok: false, error: "Die PDF-Kopie konnte nicht gespeichert werden." };

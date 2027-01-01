@@ -43,12 +43,22 @@ export async function cardInvoiceDuplicates(user: User, cardId: number, files: r
 }
 
 /** Weitere Vorgänge desselben Kassenbuchs mit derselben Rechnung; Stände einer Korrekturkette zählen als einer. */
-export async function cashbookInvoiceDuplicates(entry: { id: number; cashbookId: number; files: CashbookFile[] }): Promise<Map<string, InvoiceDuplicate[]>> {
+export async function cashbookInvoiceDuplicates(
+  entry: { id: number; cashbookId: number; files: CashbookFile[] },
+  options: { officeOnly?: boolean } = {},
+): Promise<Map<string, InvoiceDuplicate[]>> {
   const result = new Map<string, InvoiceDuplicate[]>(), own = entry.files.filter((file) => !file.obsolete && file.invoice && invoiceKey(file.invoice));
   if (!own.length) return result;
   // Alle Vorgänge dieses Kassenbuchs laden, die E-Rechnungsdaten enthalten (plus Korrekturkette),
   // damit normalisierte Rechnungsnummern („RE-2026-001“ vs. „re 2026/001“) zuverlässig gefunden werden.
-  const rows = await db.select({ id: cashbookEntries.id, correctsId: cashbookEntries.correctsId, bookingNumber: cashbookEntries.bookingNumber, files: cashbookEntries.files }).from(cashbookEntries)
+  const rows = await db.select({
+    id: cashbookEntries.id,
+    correctsId: cashbookEntries.correctsId,
+    bookingNumber: cashbookEntries.bookingNumber,
+    state: cashbookEntries.state,
+    kind: cashbookEntries.kind,
+    files: cashbookEntries.files,
+  }).from(cashbookEntries)
     .where(and(
       activeRows.cashbookEntries,
       eq(cashbookEntries.cashbookId, entry.cashbookId),
@@ -61,10 +71,20 @@ export async function cashbookInvoiceDuplicates(entry: { id: number; cashbookId:
     .orderBy(cashbookEntries.id);
   const corrects = new Map(rows.map((row) => [row.id, row.correctsId]));
   const root = (id: number): number => { let current = id; for (let next = corrects.get(current); next != null; next = corrects.get(current)) current = next; return current; };
-  for (const row of rows) {
-    if (root(row.id) === root(entry.id)) continue;
-    for (const other of row.files) for (const file of own) {
-      if (other.obsolete || !other.invoice || invoiceKey(other.invoice) !== invoiceKey(file.invoice!)) continue;
+  const ownRoot = root(entry.id);
+  for (const file of own) {
+    const fileKey = invoiceKey(file.invoice!);
+    if (!fileKey) continue;
+    // Pro fremder Korrekturkette nur den neuesten (höchste ID) sichtbaren Stand nennen.
+    const latestByChain = new Map<number, (typeof rows)[number]>();
+    for (const row of rows) {
+      const chainRoot = root(row.id);
+      if (chainRoot === ownRoot) continue;
+      if (options.officeOnly && (row.state !== "posted" || row.kind === "income")) continue;
+      const matches = row.files.some((other) => !other.obsolete && other.invoice && invoiceKey(other.invoice) === fileKey);
+      if (matches) latestByChain.set(chainRoot, row);
+    }
+    for (const row of latestByChain.values()) {
       add(result, file.id, { label: row.bookingNumber ?? `Vorgang #${row.id}`, href: `/intern/kassenbuch/vorgang/${row.id}` });
     }
   }

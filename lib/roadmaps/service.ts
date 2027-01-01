@@ -54,8 +54,9 @@ async function liveUser(tx: Tx, user: User): Promise<User> {
 async function change<T>(user: User, roadmapId: number, required: RoadmapLevel, work: (tx: Tx, context: { actor: User; roadmap: Roadmap }) => Promise<T>): Promise<T> {
   if (!validId(roadmapId)) throw new RoadmapError("Kein Zugriff auf dieses Vorhaben.");
   return db.transaction(async (tx) => {
-    await tx.select({ id: roadmaps.id }).from(roadmaps).where(eq(roadmaps.id, roadmapId)).for("update");
     const actor = await liveUser(tx, user);
+    await requireRoadmap(actor, roadmapId, required, tx);
+    await tx.select({ id: roadmaps.id }).from(roadmaps).where(eq(roadmaps.id, roadmapId)).for("update");
     const { roadmap } = await requireRoadmap(actor, roadmapId, required, tx);
     return work(tx, { actor, roadmap });
   });
@@ -133,8 +134,9 @@ export type DuplicateInput = { name: unknown; startsOn: unknown; onlyOpen?: unkn
 export async function duplicateRoadmap(user: User, id: number, input: DuplicateInput): Promise<number> {
   const name = line(input.name, "Der Name", 120), startsOn = day(input.startsOn, "Neuer Beginn"), onlyOpen = input.onlyOpen === true;
   return db.transaction(async (tx) => {
-    await tx.select({ id: roadmaps.id }).from(roadmaps).where(validId(id) ? eq(roadmaps.id, id) : eq(roadmaps.id, -1)).for("share");
     const actor = await liveUser(tx, user);
+    await requireRoadmap(actor, id, "read", tx);
+    await tx.select({ id: roadmaps.id }).from(roadmaps).where(eq(roadmaps.id, id)).for("share");
     const { roadmap } = await requireRoadmap(actor, id, "read", tx);
     if (startsOn && !roadmap.startsOn) throw new RoadmapError("Das ursprüngliche Vorhaben hat keinen Beginn. Termine lassen sich deshalb nicht mitverschieben; bitte den neuen Beginn leer lassen.");
     const shift = startsOn && roadmap.startsOn ? dateShifter(roadmap.startsOn, startsOn) : null;

@@ -276,7 +276,9 @@ export function ApplicationWizard(props: WizardProps) {
     setSaveState("saving");
     const run = (async () => {
       try {
-        const result = await saveDraftAction(token, session.revision, session.data, session.locationId);
+        // Ein zwischenzeitlich abgeschalteter Standort darf das Speichern anderer Schritte nicht blockieren.
+        const locationToSave = locations.some((row) => row.id === session.locationId) ? session.locationId : null;
+        const result = await saveDraftAction(token, session.revision, session.data, locationToSave);
         if (result.error) {
           session.lastError = result.error;
           setSaveState("error");
@@ -285,6 +287,10 @@ export function ApplicationWizard(props: WizardProps) {
           return false;
         }
         session.revision = result.revision!;
+        if (session.locationId !== locationToSave) {
+          session.locationId = locationToSave;
+          setLocationId(locationToSave);
+        }
         if (result.hash) { session.hash = result.hash; setHash(result.hash); }
         session.lastError = null;
         setSaveError(null);
@@ -306,7 +312,7 @@ export function ApplicationWizard(props: WizardProps) {
     } finally {
       if (session.saving === turn) session.saving = null;
     }
-  }, [token, session]);
+  }, [token, session, locations]);
 
   useEffect(() => {
     if (saveState !== "pending") return;

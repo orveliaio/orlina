@@ -4,9 +4,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
+import { apiTokens, mcpGrants, users } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { parseDbId } from "@/lib/ids";
 import { typedConfirmationError,roleConfirmationError } from "@/lib/confirmation";
@@ -67,7 +67,14 @@ export async function setUserActiveAction(userId: number, active: boolean,confir
     const [target] = await tx.select().from(users).where(eq(users.id,userId)).for("update");
     if (!target || target.isSystem) return {error:"Nutzer nicht gefunden."};
     if (!active && target.isActive && target.role === "admin" && admins.filter(u=>u.id!==userId).length===0) return {error:"Der letzte aktive Admin kann nicht deaktiviert werden."};
-    if (target.isActive !== active) await tx.update(users).set({isActive:active,sessionVersion:sql`${users.sessionVersion} + 1`}).where(eq(users.id,userId));
+    if (target.isActive !== active) {
+      await tx.update(users).set({isActive:active,sessionVersion:sql`${users.sessionVersion} + 1`}).where(eq(users.id,userId));
+      if (!active) {
+        // Alte API-Tokens und MCP-Freigaben dürfen bei späterer Reaktivierung nicht still weiterleben.
+        await tx.delete(apiTokens).where(eq(apiTokens.userId, userId));
+        await tx.update(mcpGrants).set({ revokedAt: new Date() }).where(and(eq(mcpGrants.userId, userId), isNull(mcpGrants.revokedAt)));
+      }
+    }
     return {success:active?"Nutzer reaktiviert. Eine neue Anmeldung ist erforderlich.":"Nutzer deaktiviert."};
   });
   revalidatePath("/admin/users");

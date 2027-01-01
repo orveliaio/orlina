@@ -5,7 +5,7 @@
 // Grundlage sind die gespeicherten Prüfsummen; hochgeladene Dateien werden nur im
 // Arbeitsspeicher verarbeitet und nie gespeichert.
 import { createHash } from "node:crypto";
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applicationVersions, attachments, cards, decisionHashes, sealCertificates } from "@/lib/db/schema";
 import { activeRows } from "@/lib/trash-visibility";
@@ -40,12 +40,16 @@ export type VerifyResult =
   | { status: "modified"; kind: "application" | "decision"; number: string | null; version: number | null; cardId: number }
   | { status: "unknown" };
 
+const NEVER_UNLOCKED = async () => false;
+const PDF_HEADER = Buffer.from("%PDF-");
+
 /**
  * Prüft eine Datei. `canSeeUnlockedDecision` entscheidet, ob Bescheide noch nicht
  * gesperrter Karten erkannt werden (intern bei Board-Lesezugriff, öffentlich nie).
  */
-export async function verifyDocument(bytes: Buffer, canSeeUnlockedDecision: (cardId: number) => Promise<boolean> = async () => false): Promise<VerifyResult> {
+export async function verifyDocument(bytes: Buffer, canSeeUnlockedDecision: (cardId: number) => Promise<boolean> = NEVER_UNLOCKED): Promise<VerifyResult> {
   if (!bytes.length || bytes.length > MAX_VERIFY_BYTES) return { status: "unknown" };
+  const includeUnlocked = canSeeUnlockedDecision !== NEVER_UNLOCKED;
   const digest = sha(bytes);
   const versions = await db.select({ id: applicationVersions.id, cardId: applicationVersions.cardId, version: applicationVersions.version, submittedAt: applicationVersions.submittedAt, supersededAt: applicationVersions.supersededAt, number: cards.number, withdrawnAt: cards.withdrawnAt, sealCompromisedAt: sealCertificates.compromisedAt })
     .from(applicationVersions).innerJoin(cards, and(activeRows.cards, eq(cards.id, applicationVersions.cardId))).leftJoin(sealCertificates, eq(sealCertificates.id, applicationVersions.sealCertificateId)).where(eq(applicationVersions.pdfSha256, digest)).limit(1);
@@ -64,14 +68,27 @@ export async function verifyDocument(bytes: Buffer, canSeeUnlockedDecision: (car
     if (!latest || latest.id !== row.id) continue;
     if (row.lockedAt || await canSeeUnlockedDecision(row.cardId)) return { status: "decision", number: row.number, decision: row.decision, recordedAt: row.recordedAt, cardId: row.cardId };
   }
+  // Alle von Orlina erzeugten PDFs beginnen mit "%PDF-": Nicht-PDFs können keinen
+  // bekannten Dokument-Präfix enthalten und lösen keinen Präfix-Scan aus.
+  if (bytes.length < PDF_HEADER.length || !bytes.subarray(0, PDF_HEADER.length).equals(PDF_HEADER)) {
+    return { status: "unknown" };
+  }
   // Verändert: Die Datei beginnt mit einem bekannten Dokument, wurde danach aber ergänzt.
   const candidates = await db.select({ cardId: applicationVersions.cardId, version: applicationVersions.version, length: applicationVersions.pdfLength, sha: applicationVersions.pdfSha256, number: cards.number })
     .from(applicationVersions).innerJoin(cards, and(activeRows.cards, eq(cards.id, applicationVersions.cardId))).where(lte(applicationVersions.pdfLength, bytes.length - 1));
-  const decisionCandidates = await db.select({ id: decisionHashes.id, attachmentId: decisionHashes.attachmentId, cardId: decisionHashes.cardId, length: decisionHashes.length, sha: decisionHashes.sha256, number: cards.number, lockedAt: cards.lockedAt })
-    .from(decisionHashes)
-    .innerJoin(cards, and(activeRows.cards, eq(cards.id, decisionHashes.cardId)))
-    .innerJoin(attachments, and(activeRows.attachments, eq(attachments.id, decisionHashes.attachmentId), eq(attachments.kind, "decision")))
-    .where(lte(decisionHashes.length, bytes.length - 1));
+  // Pro Bescheid-Anhang nur die jüngste Prüfsumme laden (öffentlich zusätzlich nur gesperrte Karten).
+  const decisionCandidates = (await db.execute<{ id: number; attachmentId: number; cardId: number; length: number; sha: string; number: string | null; lockedAt: Date | null }>(sql`
+    SELECT d.id, d.attachment_id AS "attachmentId", d.card_id AS "cardId", d.length, d.sha256 AS sha, c.number, c.locked_at AS "lockedAt"
+    FROM (
+      SELECT DISTINCT ON (dh.attachment_id) dh.id, dh.attachment_id, dh.card_id, dh.length, dh.sha256
+      FROM decision_hashes dh
+      ORDER BY dh.attachment_id, dh.id DESC
+    ) d
+    INNER JOIN cards c ON c.id = d.card_id AND c.deleted_at IS NULL
+    INNER JOIN attachments a ON a.id = d.attachment_id AND a.kind = 'decision'
+    WHERE d.length <= ${bytes.length - 1}
+      ${includeUnlocked ? sql`` : sql`AND c.locked_at IS NOT NULL`}
+  `)).rows;
   const lengths = [...new Set([...candidates.map((row) => row.length ?? 0), ...decisionCandidates.map((row) => row.length)])].filter((length) => length > 0).sort((a, b) => a - b);
   if (!lengths.length) return { status: "unknown" };
   // Ein durchlaufender Hash mit Kopien je Länge: linearer Aufwand über die Datei.
@@ -83,8 +100,6 @@ export async function verifyDocument(bytes: Buffer, canSeeUnlockedDecision: (car
   if (modified) return { status: "modified", kind: "application", number: modified.number, version: modified.version, cardId: modified.cardId };
   for (const row of decisionCandidates) {
     if (prefixes.get(row.length) !== row.sha) continue;
-    const [latest] = await db.select({ id: decisionHashes.id }).from(decisionHashes).where(eq(decisionHashes.attachmentId, row.attachmentId)).orderBy(desc(decisionHashes.id)).limit(1);
-    if (!latest || latest.id !== row.id) continue;
     if (row.lockedAt || await canSeeUnlockedDecision(row.cardId)) return { status: "modified", kind: "decision", number: row.number, version: null, cardId: row.cardId };
   }
   return { status: "unknown" };

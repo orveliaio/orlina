@@ -4,6 +4,7 @@
 import { parseDbId } from "@/lib/ids";
 import { effectiveDoneStatusId } from "@/lib/board-trigger-policy";
 import { canManageBoard } from "@/lib/authz";
+import { getInventoryBoardById } from "@/lib/inventory";
 import { isResourceOwner } from "@/lib/board-ownership";
 import { internalApiContext } from "@/lib/api-context";
 import { NextResponse } from "next/server";
@@ -86,9 +87,14 @@ export function requireWriteScope(ctx: ApiContext): NextResponse | null {
 
 /** Rolle des Nutzers bezogen auf ein Board. */
 export async function boardRole(user: User, board: Board): Promise<"admin" | "owner" | "member"> {
-  if (await isResourceOwner("board",board,user.id)) return "owner";
+  if (board.inventoryBoardId != null) {
+    const inv = await getInventoryBoardById(board.inventoryBoardId);
+    if (inv && await isResourceOwner("inventory", inv, user.id)) return "owner";
+    return user.role === "admin" ? "admin" : "member";
+  }
+  if (await isResourceOwner("board", board, user.id)) return "owner";
   if (user.role === "admin") return "admin";
-  if(await canManageBoard(user,board))return "owner";
+  if (await canManageBoard(user, board)) return "owner";
   return "member";
 }
 

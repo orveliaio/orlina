@@ -64,9 +64,9 @@ export async function authorizeAttachmentTrash(client: PoolClient, user: User, r
   if (boardId !== undefined && boardId !== context.boardId) throw new TrashError("Die Datei gehört nicht zu diesem Board.");
   const person = (await client.query("select role,is_active from users where id=$1 for share", [user.id])).rows[0];
   const live = { ...user, role: person?.role, isActive: person?.is_active } as User;
-  const locked = await client.query("select id, closed_at from boards where id=$1 and deleted_at is null for share", [context.boardId]);
+  const locked = await client.query("select id, closed_at, inventory_board_id from boards where id=$1 and deleted_at is null for share", [context.boardId]);
   const board = await getBoardById(context.boardId);
-  if (!locked.rowCount || locked.rows[0].closed_at != null || !person?.is_active || !board || !await canAccessBoard(live, board, "write")) throw new TrashError("Kein Schreibzugriff auf dieses Board.");
+  if (!locked.rowCount || locked.rows[0].closed_at != null || locked.rows[0].inventory_board_id != null || !person?.is_active || !board || board.inventoryBoardId != null || !await canAccessBoard(live, board, "write")) throw new TrashError("Kein Schreibzugriff auf dieses Board.");
   if (!isCardAttachmentVisible(context.attachment, await getVisibleFieldKeys(board.id))) throw new TrashError("Diese Datei ist nicht freigegeben.");
   return context;
 }
@@ -105,7 +105,7 @@ export async function restoreBoardAttachment(user: User, boardId: number, id: nu
   if (parseDbId(boardId) == null || parseDbId(id) == null) throw new TrashError("Ungültiger Datei-Eintrag.");
   // Schreibzugriff auf das Board VOR Abfrage des Papierkorbs und Dateisystem-I/O prüfen.
   const board = await getBoardById(boardId);
-  if (!board || board.closedAt != null || !await canAccessBoard(user, board, "write")) throw new TrashError("Kein Schreibzugriff auf dieses Board.");
+  if (!board || board.closedAt != null || board.inventoryBoardId != null || !await canAccessBoard(user, board, "write")) throw new TrashError("Kein Schreibzugriff auf dieses Board.");
   // Verify storage outside the transaction; all state/permissions are rechecked
   // under the entry lock, so a concurrent purge cannot create a dangling file.
   const [candidate] = await db.select().from(trashEntries).where(and(

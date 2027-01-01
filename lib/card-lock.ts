@@ -49,18 +49,20 @@ export async function lockApplicationCard(user: User, cardId: number, expectedSt
     await db.transaction(async (tx) => {
         const [identity] = await tx.select({ boardId: cards.boardId }).from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
         if (!identity)
-            throw new Error("Karte nicht verfügbar.");
+            throw new LockGateError("Karte nicht verfügbar.");
         const [board] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, identity.boardId))).for("share");
         if (!board?.isApplicationBoard || board.inventoryBoardId != null || !await canEditBoard(user, board))
             throw new Error("Kein Schreibzugriff auf dieses Antragsboard.");
+        if (board.closedAt)
+            throw new LockGateError("Dieses Board ist abgeschlossen und kann nicht mehr geändert werden.");
         const [card] = await tx.select().from(cards).where(trashAnd(activeRows.cards, and(eq(cards.id, cardId), eq(cards.boardId, board.id)))).for("update");
         if (!card)
-            throw new Error("Karte nicht verfügbar.");
+            throw new LockGateError("Karte nicht verfügbar.");
         if (card.lockedAt)
             return;
         const [status] = await tx.select().from(boardStatuses).where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, card.statusId), eq(boardStatuses.isLockColumn, true)))).for("share");
         if (!status || card.statusId !== expectedStatusId)
-            throw new Error("Die Spalte wurde geändert. Bitte neu laden.");
+            throw new LockGateError("Die Spalte wurde geändert. Bitte neu laden.");
         if (gate) {
             const fresh = await portalLockGate(card, tx, { checkSignature: false });
             if (fresh?.blocking.length) throw new LockGateError(fresh.blocking.join(" "));

@@ -58,7 +58,7 @@ export default async function InventoryBoardSettingsPage({
   const { user, board } = await requireInventorySettingsAccess(Number(id));
   const fullManagement = await canManageInventoryBoard(user, board);
   const managementPeople = fullManagement ? await getInventoryManagementPeople(board.id) : null;
-  const [fields, numbering, access, allUsers, allGroups, loanBoardRow] =
+  const [fields, numbering, rawAccess, allUsers, allGroups, loanBoardRow] =
     await Promise.all([
       getInventoryBoardFields(board.id),
       getInventoryNumbering(board.id),
@@ -79,7 +79,7 @@ export default async function InventoryBoardSettingsPage({
       db
         .select({ id: users.id, username: users.username })
         .from(users)
-        .where(eq(users.isActive, true))
+        .where(trashAnd(eq(users.isActive, true), eq(users.isSystem, false)))
         .orderBy(byText(users.username)),
       db
         .select({ id: groups.id, name: groups.name })
@@ -93,6 +93,7 @@ export default async function InventoryBoardSettingsPage({
             .limit(1)
         : Promise.resolve([]),
     ]);
+  const access = rawAccess.filter((a) => a.userId != null || a.groupName != null);
   const visible = new Set(
     fields.filter((f) => f.visible).map((f) => f.fieldKey),
   );

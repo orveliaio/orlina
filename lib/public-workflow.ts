@@ -40,13 +40,14 @@ async function lockedWorkflow(tx: Tx, cardId: number) {
   if (board.closedAt) throw new PublicWorkflowError("Das Haushaltsjahr dieses Antrags ist abgeschlossen. Es können keine Dateien mehr eingereicht werden.");
   if (card.withdrawnAt) throw new PublicWorkflowError("Dieser Antrag wurde zurückgezogen. Es können keine Dateien mehr eingereicht werden.");
   const archived = isArchiveTriggerEnabled(board, status);
-  const gates = publicGates(archived, !!status?.isReceiptTrigger, card.publicStatusId ?? 0, board, statuses.some((s) => s.id === board.receiptToStatusId));
+  const validTarget = statuses.some((s) => s.id === board.receiptToStatusId);
+  const gates = publicGates(archived, !!status?.isReceiptTrigger, card.publicStatusId ?? 0, board, validTarget);
   if (!gates.canUploadDocuments) throw new PublicWorkflowError("Dieser Antrag ist bereits archiviert. Es können keine Dateien mehr eingereicht werden.");
   if (card.lockedAt) { gates.canResubmit = false; gates.canReceipt = !archived; }
   if (board.attachmentFields!=null && !board.attachmentFields.includes("receipts")) gates.canReceipt=false;
   // Nur aus einer aktuell gewählten Quittungs-Quellspalte darf die Einreichung die Karte
   // weiterbewegen; gesperrte Karten nehmen Quittungen auch woanders an, bleiben dort aber stehen.
-  return { card, board, gates, inReceiptSource: !!status?.isReceiptTrigger };
+  return { card, board, gates, inReceiptSource: !!status?.isReceiptTrigger, validTarget };
 }
 
 async function uploadContext(tx: Tx, cardId: number, purpose: UploadPurpose) {
@@ -100,16 +101,19 @@ export async function storePublicAttachment(cardId: number, purpose: UploadPurpo
 
 export async function submitPublicWorkflow(cardId: number, purpose: "receipt" | "resubmission") {
   return db.transaction(async (tx) => {
-    const { card, board, gates, inReceiptSource } = await lockedWorkflow(tx, cardId);
+    const { card, board, gates, inReceiptSource, validTarget } = await lockedWorkflow(tx, cardId);
     if (purpose === "resubmission") {
       if (!gates.canResubmit) throw new PublicWorkflowError("Nachreichung ist aktuell nicht freigeschaltet.");
       await tx.update(cards).set({ resubmittedAt: new Date(), updatedAt: new Date() }).where(eq(cards.id, cardId));
       return { boardId: board.id, target: null };
     }
     // Gesperrte Karte außerhalb einer Quellspalte (z. B. „Abgelehnt“, „Verfallen“, „Zahlungen
-    // abgeschlossen“) oder ohne Zielspalte: Quittung bestätigen, aber keinen Spaltenwechsel auslösen.
-    if (card.lockedAt && gates.canReceipt && (board.receiptToStatusId == null || !inReceiptSource)) return {boardId:board.id,target:null};
-    if (!gates.canReceipt || board.receiptToStatusId == null) throw new PublicWorkflowError("Quittungseinreichung ist aktuell nicht freigeschaltet.");
+    // abgeschlossen“) oder ohne gültige Zielspalte: Quittung bestätigen, aber keinen Spaltenwechsel auslösen.
+    if (card.lockedAt && gates.canReceipt && (board.receiptToStatusId == null || !validTarget || !inReceiptSource)) {
+      await tx.update(cards).set({ updatedAt: new Date() }).where(eq(cards.id, cardId));
+      return { boardId: board.id, target: null };
+    }
+    if (!gates.canReceipt || board.receiptToStatusId == null || !validTarget) throw new PublicWorkflowError("Quittungseinreichung ist aktuell nicht freigeschaltet.");
     // Steht die Karte intern schon in einer noch unbestätigten Sperrspalte, bleibt sie dort: Die
     // Quittung ist eingereicht, darf aber die laufende Entscheidung nicht zurückdrehen.
     if (card.statusId !== card.publicStatusId) {
@@ -118,7 +122,7 @@ export async function submitPublicWorkflow(cardId: number, purpose: "receipt" | 
     }
     const target = board.receiptToStatusId;
     const [row] = await tx.select({ m: max(cards.position) }).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId, board.id), eq(cards.statusId, target))));
-    await tx.update(cards).set({ statusId: target, position: (row?.m ?? -1) + 1, ...(card.lockedAt ? {} : { resubmittedAt: null }), doneSince: doneSinceForStatus(effectiveDoneStatusId(board), target, card.doneSince), updatedAt: new Date() }).where(eq(cards.id, cardId));
+    await tx.update(cards).set({ statusId: target, position: (row?.m ?? -1) + 1, ...(card.lockedAt ? {} : { resubmittedAt: null, archivedAt: null }), doneSince: doneSinceForStatus(effectiveDoneStatusId(board), target, card.doneSince), updatedAt: new Date() }).where(eq(cards.id, cardId));
     return { boardId: board.id, target };
   });
 }

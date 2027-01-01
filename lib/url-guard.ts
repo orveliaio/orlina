@@ -157,3 +157,10 @@ export function sameOrigin(next: string | null, stored: string | null | undefine
   if (!next || !stored) return !next;
   try { return new URL(next).origin === new URL(stored).origin; } catch { return false; }
 }
+
+/** Lehnt Steuerzeichen, Query/Fragment, Backslashes und Pfadtraversierung (. / ..) in WebDAV-Ordnern ab. */
+export function isSafeNextcloudFolder(folder: string): boolean {
+  const f = folder.trim();
+  if (!f || /[\u0000-\u001f\u007f\\?#]/.test(f)) return false;
+  return !f.split("/").some((segment) => segment === "." || segment === "..");
+}

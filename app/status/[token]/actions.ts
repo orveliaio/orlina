@@ -53,6 +53,8 @@ export async function submitPublicAction(token: string, _prev: PublicUploadState
     if (result.target != null) {
       await applyStatusTriggerAssignments(cardId, result.target, ["receipt"]);
       await archiveAfterCommit(cardId);
+    } else if (purpose === "receipt") {
+      await applyTriggerAssignments(cardId, ["receipt"]);
     } else if (purpose === "resubmission") {
       await applyTriggerAssignments(cardId, ["resubmit"]);
     }

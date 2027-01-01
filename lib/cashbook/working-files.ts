@@ -26,13 +26,16 @@ type Permission = Awaited<ReturnType<typeof requireCashbookEntry>>["permission"]
 const writer = (permission: Permission) => permission === "manage" || permission === "write";
 
 /** Hochladen dürfen Schreibberechtigte und die Bürokraft (bei gebuchten Vorgängen), nicht in gesperrten Kassenbüchern. */
-export function canAddWorkingFiles(permission: Permission, closed: boolean) {
-  return !closed && (writer(permission) || permission === "office");
+export function canAddWorkingFiles(permission: Permission, closed: boolean, isOffice = false) {
+  return !closed && (writer(permission) || permission === "office" || isOffice);
 }
 /** Löschen dürfen Schreibberechtigte sowie die hochladende Person selbst. */
-export function canRemoveWorkingFile(permission: Permission, closed: boolean, userId: number, uploadedBy: number | null) {
-  return canAddWorkingFiles(permission, closed) && (writer(permission) || uploadedBy === userId);
+export function canRemoveWorkingFile(permission: Permission, closed: boolean, userId: number, uploadedBy: number | null, isOffice = false) {
+  return canAddWorkingFiles(permission, closed, isOffice) && (writer(permission) || uploadedBy === userId);
 }
+
+const isEntryOffice = (userId: number, book: { config: { officeId: number | null } }, entry: { state: string; kind: string }) =>
+  book.config.officeId === userId && entry.state === "posted" && entry.kind !== "income";
 
 export async function listWorkingFiles(entryId: number) {
   return db.select().from(cashbookWorkingFiles).where(eq(cashbookWorkingFiles.entryId, entryId)).orderBy(asc(cashbookWorkingFiles.id));
@@ -45,7 +48,7 @@ function typeOf(name: string) {
 
 export async function addWorkingFile(user: User, entryId: number, file: File) {
   const { entry, book, permission } = await requireCashbookEntry(user, entryId);
-  if (!canAddWorkingFiles(permission, !!book.closedAt)) throw new Error("Du darfst hier keine Bearbeitungshilfen hochladen.");
+  if (!canAddWorkingFiles(permission, !!book.closedAt, isEntryOffice(user.id, book, entry))) throw new Error("Du darfst hier keine Bearbeitungshilfen hochladen.");
   if (!file || file.size === 0) throw new Error("Bitte eine Datei auswählen.");
   if (file.size > MAX_UPLOAD_BYTES) throw new Error(`Datei zu groß (max. ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB).`);
   const filename = displayFileName(file.name);
@@ -60,7 +63,7 @@ export async function addWorkingFile(user: User, entryId: number, file: File) {
       const [locked] = await tx.select({ id: cashbookEntries.id, cashbookId: cashbookEntries.cashbookId }).from(cashbookEntries).where(and(activeRows.cashbookEntries, eq(cashbookEntries.id, entry.id))).for("update");
       if (!locked || locked.cashbookId !== lockedBook.id) throw new Error("Vorgang nicht verfügbar.");
       const live = await requireCashbookEntry(user, entry.id);
-      if (!canAddWorkingFiles(live.permission, !!live.book.closedAt)) throw new Error("Du darfst hier keine Bearbeitungshilfen hochladen.");
+      if (!canAddWorkingFiles(live.permission, !!live.book.closedAt, isEntryOffice(user.id, live.book, live.entry))) throw new Error("Du darfst hier keine Bearbeitungshilfen hochladen.");
       const [{ total }] = await tx.select({ total: count() }).from(cashbookWorkingFiles).where(eq(cashbookWorkingFiles.entryId, entry.id));
       if (total >= MAX_WORKING_FILES) throw new Error(`Höchstens ${MAX_WORKING_FILES} Bearbeitungshilfen je Vorgang.`);
       await tx.insert(cashbookWorkingFiles).values({ entryId: entry.id, filename, path: saved.relPath, mime, size: saved.size, sha256: saved.sha256, uploadedBy: user.id });
@@ -85,7 +88,7 @@ function linkLabel(raw: unknown, href: string) {
 
 export async function addWorkingLink(user: User, entryId: number, rawUrl: unknown, rawLabel: unknown) {
   const { entry, book, permission } = await requireCashbookEntry(user, entryId);
-  if (!canAddWorkingFiles(permission, !!book.closedAt)) throw new Error("Du darfst hier keine Bearbeitungshilfen hinzufügen.");
+  if (!canAddWorkingFiles(permission, !!book.closedAt, isEntryOffice(user.id, book, entry))) throw new Error("Du darfst hier keine Bearbeitungshilfen hinzufügen.");
   const url = parseExternalLink(rawUrl);
   const filename = linkLabel(rawLabel, url);
   await db.transaction(async (tx) => {
@@ -94,7 +97,7 @@ export async function addWorkingLink(user: User, entryId: number, rawUrl: unknow
     const [locked] = await tx.select({ id: cashbookEntries.id, cashbookId: cashbookEntries.cashbookId }).from(cashbookEntries).where(and(activeRows.cashbookEntries, eq(cashbookEntries.id, entry.id))).for("update");
     if (!locked || locked.cashbookId !== lockedBook.id) throw new Error("Vorgang nicht verfügbar.");
     const live = await requireCashbookEntry(user, entry.id);
-    if (!canAddWorkingFiles(live.permission, !!live.book.closedAt)) throw new Error("Du darfst hier keine Bearbeitungshilfen hinzufügen.");
+    if (!canAddWorkingFiles(live.permission, !!live.book.closedAt, isEntryOffice(user.id, live.book, live.entry))) throw new Error("Du darfst hier keine Bearbeitungshilfen hinzufügen.");
     const [{ total }] = await tx.select({ total: count() }).from(cashbookWorkingFiles).where(eq(cashbookWorkingFiles.entryId, entry.id));
     if (total >= MAX_WORKING_FILES) throw new Error(`Höchstens ${MAX_WORKING_FILES} Bearbeitungshilfen je Vorgang.`);
     await tx.insert(cashbookWorkingFiles).values({ entryId: entry.id, filename, url, uploadedBy: user.id });
@@ -114,8 +117,8 @@ export async function removeWorkingFile(user: User, entryId: number, fileId: num
     if (!lockedEntry || lockedEntry.cashbookId !== lockedBook.id) throw new Error("Vorgang nicht verfügbar.");
     const [row] = await tx.select().from(cashbookWorkingFiles).where(and(eq(cashbookWorkingFiles.id, fileId), eq(cashbookWorkingFiles.entryId, entryId))).for("update");
     if (!row) throw new Error("Datei nicht mehr vorhanden.");
-    const { book, permission } = await requireCashbookEntry(user, entryId);
-    if (!canRemoveWorkingFile(permission, !!book.closedAt, user.id, row.uploadedBy)) throw new Error("Du darfst diese Bearbeitungshilfe nicht löschen.");
+    const { book, entry: liveEntry, permission } = await requireCashbookEntry(user, entryId);
+    if (!canRemoveWorkingFile(permission, !!book.closedAt, user.id, row.uploadedBy, isEntryOffice(user.id, book, liveEntry))) throw new Error("Du darfst diese Bearbeitungshilfe nicht löschen.");
     await tx.delete(cashbookWorkingFiles).where(eq(cashbookWorkingFiles.id, row.id));
     if (row.url) await activity(tx, user, book.id, entryId, "working_link_removed", { label: row.filename, url: row.url });
     else await activity(tx, user, book.id, entryId, "working_file_removed", { filename: row.filename, sha256: row.sha256 });

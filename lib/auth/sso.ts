@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { introspectSsoToken, fetchUserInfo } from "@/lib/oidc";
 import { env } from "@/lib/env";
 import { processState } from "@/lib/process-state";
-import { refreshIdentity } from "./session-identity";
+import { refreshIdentity, SESSION_TTL_SECONDS } from "./session-identity";
 import type { SessionData } from "./session";
 export const SSO_CHECK_INTERVAL_MS = 5 * 60_000;
 export type SsoStatus = "valid" | "invalid" | "unavailable";
@@ -29,13 +29,17 @@ function isDigestRevoked(digest: string, now: number): boolean {
 }
 
 /** Entfernt zwischengespeicherte Introspection-Ergebnisse für ein abgemeldetes Sitzungstoken sofort. */
-export function invalidateSsoSession(session: Pick<SessionData, "refreshToken" | "accessToken">): void {
+export function invalidateSsoSession(session: Pick<SessionData, "refreshToken" | "accessToken" | "authExpiresAt">): void {
   const digests = new Set<string>();
   if (session.refreshToken) digests.add(tokenDigestOf(session.refreshToken));
   if (session.accessToken) digests.add(tokenDigestOf(session.accessToken));
   if (!digests.size) return;
   const now = Date.now();
-  const until = now + SSO_CHECK_INTERVAL_MS;
+  const maxUntil = now + SESSION_TTL_SECONDS * 1000;
+  // Auch bei fehlgeschlagener/nicht unterstützter RFC-7009-Revocation darf ein abgemeldetes Cookie bis Ablauf nicht wiederaufleben.
+  const until = typeof session.authExpiresAt === "number" && Number.isFinite(session.authExpiresAt)
+    ? Math.min(maxUntil, Math.max(now + SSO_CHECK_INTERVAL_MS, session.authExpiresAt))
+    : maxUntil;
   for (const digest of digests) {
     if (revoked.size >= MAX_REVOKED_DIGESTS) {
       for (const [k, exp] of revoked) if (exp <= now) revoked.delete(k);

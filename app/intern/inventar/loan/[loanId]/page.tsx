@@ -9,6 +9,7 @@ import { DeleteConfirm } from "@/components/DeleteConfirm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { canEditInventoryBoard, requireInventoryBoardAccess } from "@/lib/inventory";
+import { getVisibleInventoryFieldKeys } from "@/lib/inventory-fields";
 import { getInventoryItemById } from "@/lib/inventory-items";
 import {
   getAddableGroupUnits,
@@ -58,15 +59,18 @@ export default async function InventoryLoanPage({
   const item = await getInventoryItemById(loan.itemId);
   if (!item) notFound();
   const { user, board } = await requireInventoryBoardAccess(item.boardId);
+  const visible = await getVisibleInventoryFieldKeys(board.id);
+  const showNumber = visible.has("number");
+  const showGroup = visible.has("group");
   // Gruppe/Karte stehen fest → alle Folgedaten parallel laden.
-  const isGroupLoan = item.groupName != null;
+  const isGroupLoan = showGroup && item.groupName != null;
   const [canEdit, allDocs, loanItems, confirmedQty, addableUnits, cardProgress] =
     await Promise.all([
       canEditInventoryBoard(user, board),
       listLoanAttachments(loan.id),
-      getLoanItems(loan.id),
+      getLoanItems(loan.id, { showNumber }),
       getConfirmedQuantity(loan.id),
-      isGroupLoan ? getAddableGroupUnits(loan.id) : Promise.resolve([]),
+      isGroupLoan ? getAddableGroupUnits(loan.id, { showNumber }) : Promise.resolve([]),
       // Aufgabentracking: verknüpfte Karte → Aktionen laufen über das Kanban-Board.
       loan.cardId ? getLoanCardProgress(loan.cardId) : Promise.resolve(null),
     ]);
@@ -232,7 +236,7 @@ export default async function InventoryLoanPage({
           canEdit={canEdit}
           loanId={loan.id}
           docs={docs}
-          hasCert={!!user.certSubject}
+          hasCert={!!user.certP12Enc}
         />
       </div>
     </div>

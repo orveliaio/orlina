@@ -28,8 +28,8 @@ export async function POST(req: Request) {
   if (origin && origin !== oauthOrigin())
     return Response.json({ error: "Invalid Origin" }, { status: 403 });
   if (
-    (req.headers.get("host") ?? new URL(req.url).host) !==
-    new URL(mcpResource()).host
+    (req.headers.get("host") ?? new URL(req.url).host).toLowerCase() !==
+    new URL(mcpResource()).host.toLowerCase()
   )
     return Response.json({ error: "Invalid Host" }, { status: 403 });
   if (!oauthRate(req, "requests", 300))
@@ -66,6 +66,8 @@ export async function POST(req: Request) {
   }
 }
 export async function GET(req: Request) {
+  if (!oauthRate(req, "requests", 300))
+    return Response.json({ error: "Too many requests" }, { status: 429 });
   if (!(await authenticateMcp(req.headers.get("authorization"))))
     return unauthorized();
   return new Response(null, {

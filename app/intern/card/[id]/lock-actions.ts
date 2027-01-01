@@ -6,7 +6,7 @@ import { and as trashAnd } from "drizzle-orm";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { attachments, boards, cards, cardActivity } from "@/lib/db/schema";
+import { attachments, boards, cards, cardActivity, users } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { canEditBoard } from "@/lib/authz";
 import { nextReceiptIndex, receiptFileName } from "@/lib/attachments";
@@ -35,7 +35,7 @@ export async function uploadReceiptAction(cardId: number, _prev: {
     if (parseDbId(cardId) == null) return { error: "Kein Schreibzugriff." };
     const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
     const [board] = card ? await db.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, card.boardId))) : [];
-    if (!card || !board || !await canEditBoard(user, board))
+    if (!card || !board || board.inventoryBoardId != null || !await canEditBoard(user, board))
         return { error: "Kein Schreibzugriff." };
     if (board.attachmentFields != null && !board.attachmentFields.includes("receipts")) return {error:"Dieses Board hat keinen Quittungsbereich."};
     const file = data.get("file");
@@ -49,9 +49,12 @@ export async function uploadReceiptAction(cardId: number, _prev: {
     catch (error) { return { error: error instanceof EInvoiceError ? error.message : "Die Quittung konnte nicht gespeichert werden." }; }
     try {
         await db.transaction(async (tx) => {
-            const [liveBoard] = await tx.select({ id: boards.id, closedAt: boards.closedAt }).from(boards).where(trashAnd(activeRows.boards, eq(boards.id, board.id))).for("share");
-            if (!liveBoard || liveBoard.closedAt)
-                throw new Error("Board gesperrt.");
+            const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+            const [liveBoard] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, board.id))).for("share");
+            if (!liveUser?.isActive || !liveBoard || liveBoard.closedAt || liveBoard.inventoryBoardId != null || !await canEditBoard(liveUser, liveBoard))
+                throw new Error("Kein Schreibzugriff.");
+            if (liveBoard.attachmentFields != null && !liveBoard.attachmentFields.includes("receipts"))
+                throw new Error("Quittungsbereich deaktiviert.");
             const [fresh] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, card.id))).for("update");
             if (!fresh || fresh.boardId !== liveBoard.id)
                 throw new Error("Karte nicht verfügbar.");

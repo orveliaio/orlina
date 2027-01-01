@@ -174,9 +174,9 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
         else if (action === "takeOver") {
             if (permission !== "manage" || entry.state !== "draft" || writers.some(u => u.id === entry.creatorId))
                 throw new Error("Übernehmen kann die Verwaltung nur Entwürfe von Personen, die nicht mehr buchen dürfen.");
-            // Wer für die andere Rolle hinterlegt ist, unterschreibt auch dort.
+            // Wer für die andere Rolle hinterlegt ist, unterschreibt auch dort; eine frühere Zweitunterschrift wird gelöst (CHECK second_signer_id <> creator_id).
             const role = book.config.speakerId === user.id ? "speaker" : book.config.financeId === user.id ? "finance" : entry.role;
-            update = { ...update, creatorId: user.id, role, firstSignedAt: null, secondSignedAt: null, files: replaceInstructionFiles(entry.files) };
+            update = { ...update, creatorId: user.id, secondSignerId: null, role, firstSignedAt: null, secondSignedAt: null, files: replaceInstructionFiles(entry.files) };
         }
         else if (action === "authorize") {
             if (!writable || entry.state !== "submitted" || entry.secondSignerId !== user.id || !entry.firstSignedAt || !entry.secondSignedAt)

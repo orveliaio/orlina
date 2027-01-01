@@ -126,7 +126,11 @@ export default async function InternHome() {
             id: b.id,
             name: b.name,
             description: b.description,
-            isOwner: b.ownerId === user.id || boardOwnerships.has(b.id),
+            isOwner:
+              b.ownerId === user.id ||
+              (b.inventoryBoardId != null
+                ? inventoryOwnerships.has(b.inventoryBoardId)
+                : boardOwnerships.has(b.id)),
             isSystemBoard: b.inventoryBoardId != null,
           }))}
         />

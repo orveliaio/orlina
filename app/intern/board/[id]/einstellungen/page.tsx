@@ -102,7 +102,7 @@ export default async function BoardSettingsPage({
 
   const [
     managementPeople, statuses, people, [officeRole], officeStatuses, accounts, yearAccounts, fieldRows, requiredFields,
-    [numberingRow], access, allUsers, allGroups, [archiveCfg], [instructionForm], { triggerConfigs, triggerUsers },
+    [numberingRow], rawAccess, allUsers, allGroups, [archiveCfg], [instructionForm], { triggerConfigs, triggerUsers },
   ] = await Promise.all([
     fullManagement ? getBoardManagementPeople(boardId) : null,
     db
@@ -140,7 +140,7 @@ export default async function BoardSettingsPage({
     db
       .select({ id: users.id, username: users.username })
       .from(users)
-      .where(eq(users.isActive, true))
+      .where(trashAnd(eq(users.isActive, true), eq(users.isSystem, false)))
       .orderBy(byText(users.username)),
     db
       .select({ id: groups.id, name: groups.name })
@@ -150,6 +150,7 @@ export default async function BoardSettingsPage({
     fullManagement ? db.select().from(boardInstructionForms).where(eq(boardInstructionForms.boardId, boardId)).limit(1) : [],
     loadTriggerAssignments(boardId),
   ]);
+  const access = rawAccess.filter((a) => a.userId != null || a.groupName != null);
   const roleIssues = applicationRoleIssues(board, statuses, { settings: true });
   const visibility: Record<string, boolean> = {};
   for (const f of fieldRows) visibility[f.fieldKey] = f.visible;

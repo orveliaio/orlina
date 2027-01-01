@@ -33,7 +33,7 @@ export function AppLiveRefresh() {
   // Übergangene Änderungen seit dem letzten Neuladen: Next.js hält bereits besuchte
   // und vorgeladene Seiten im Speicher, die dadurch veraltet sein können.
   const skipped = useRef(new Set<LiveChange>());
-  const protectedPage = /^\/(intern|admin|finanzen|vorlagen)(\/|$)/.test(pathname);
+  const protectedPage = /^\/(intern|admin|finanzen|vorlagen|archiv)(\/|$)/.test(pathname);
 
   // Next.js behält nach redirect() aus einer Server Action die Scrollposition der
   // alten Seite: Wer unten eine Karte löschte, landete am Ende des Boards.

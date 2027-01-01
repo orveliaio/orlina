@@ -101,16 +101,16 @@ export async function addInventoryAttachment(
   uploadedBy: number | null,
   loanId: number | null = null,
   details: Record<string, unknown> = {},
-  check?: (tx: Tx) => Promise<void>,
+  check?: (tx: Tx) => Promise<number | void>,
 ): Promise<number> {
   const saved = await saveNamedFile(join("inventory", String(itemId)), file);
   try {
     return await db.transaction(async (tx) => {
-      await check?.(tx);
+      const resolvedItemId = (await check?.(tx)) ?? itemId;
       const [row] = await tx
         .insert(inventoryAttachments)
         .values({
-          itemId,
+          itemId: resolvedItemId,
           loanId,
           kind,
           filename: saved.filename,
@@ -143,12 +143,13 @@ const MAX_SIGNED_UPLOADS = 5;
  */
 export async function addSignedLoanContract(loanId: number, itemId: number, file: File): Promise<number> {
   return addInventoryAttachment(itemId, "loan_contract", file, null, loanId, { publicContract: "Unterschriebener Leihvertrag über den Status-Link" }, async (tx) => {
-    const [loan] = await tx.select({ status: inventoryLoans.status, cardId: inventoryLoans.cardId }).from(inventoryLoans)
+    const [loan] = await tx.select({ itemId: inventoryLoans.itemId, status: inventoryLoans.status, cardId: inventoryLoans.cardId }).from(inventoryLoans)
       .where(trashAnd(activeRows.inventoryLoans, eq(inventoryLoans.id, loanId))).for("update");
     if (!loan || !(await isLoanContractOpen(loan, tx))) throw new LoanContractError("Für diesen Vorgang sind derzeit keine Uploads möglich.");
     const [signed] = await tx.select({ count: sql<number>`count(*)::int` }).from(inventoryAttachments)
       .where(and(eq(inventoryAttachments.loanId, loanId), eq(inventoryAttachments.kind, "loan_contract"), isNull(inventoryAttachments.uploadedBy)));
     if (signed.count >= MAX_SIGNED_UPLOADS) throw new LoanContractError("Maximale Anzahl erreicht.");
+    return loan.itemId;
   });
 }
 

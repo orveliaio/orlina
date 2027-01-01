@@ -16,7 +16,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { groups, inventoryBoardAccess, inventoryBoardFields, inventoryBoards, inventoryNumbering, users } from "@/lib/db/schema";
 
-import { requireInventoryBoardManage, requireInventorySettingsAccess } from "@/lib/inventory";
+import { canConfigureInventorySettings, canManageInventoryBoard, requireInventoryBoardManage, requireInventorySettingsAccess } from "@/lib/inventory";
 
 import { createLoanBoardForInventory, LoanTrackingActiveError } from "@/lib/boards";
 import { parseDbId } from "@/lib/ids";
@@ -34,20 +34,27 @@ function clampInt(raw: FormDataEntryValue | null, min: number, max: number): num
 /** Sichtbare Felder des Boards setzen. */
 export async function updateInventoryFieldsAction(formData: FormData) {
   const boardId = Number(formData.get("boardId"));
-  await requireInventorySettingsAccess(boardId);
+  const { user } = await requireInventorySettingsAccess(boardId);
   const checked = new Set(formData.getAll("visible").map(String));
-  // Upsert: ältere Boards haben evtl. noch keine Zeile für neu hinzugekommene
-  // Feld-Schlüssel — dann anlegen statt nur updaten.
-  for (let i = 0; i < INVENTORY_FIELD_KEYS.length; i++) {
-    const key = INVENTORY_FIELD_KEYS[i];
-    await db
-      .insert(inventoryBoardFields)
-      .values({ boardId, fieldKey: key, visible: checked.has(key), position: i })
-      .onConflictDoUpdate({
-        target: [inventoryBoardFields.boardId, inventoryBoardFields.fieldKey],
-        set: { visible: checked.has(key) },
-      });
-  }
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("update");
+    if (!liveUser?.isActive || !liveBoard || !(await canConfigureInventorySettings(liveUser, liveBoard))) return false;
+    // Upsert: ältere Boards haben evtl. noch keine Zeile für neu hinzugekommene
+    // Feld-Schlüssel — dann anlegen statt nur updaten.
+    for (let i = 0; i < INVENTORY_FIELD_KEYS.length; i++) {
+      const key = INVENTORY_FIELD_KEYS[i];
+      await tx
+        .insert(inventoryBoardFields)
+        .values({ boardId, fieldKey: key, visible: checked.has(key), position: i })
+        .onConflictDoUpdate({
+          target: [inventoryBoardFields.boardId, inventoryBoardFields.fieldKey],
+          set: { visible: checked.has(key) },
+        });
+    }
+    return true;
+  });
+  if (!saved) return;
   revalidatePath(`/intern/inventar/${boardId}/einstellungen`);
   revalidatePath(`/intern/inventar/${boardId}`);
 }
@@ -58,7 +65,7 @@ export async function updateInventoryNumberingAction(
   formData: FormData,
 ): Promise<LoanBoardState> {
   const boardId = Number(formData.get("boardId"));
-  await requireInventorySettingsAccess(boardId);
+  const { user } = await requireInventorySettingsAccess(boardId);
   const str = (k: string, max: number) =>
     sanitizeSingleLine(formData.get(k)).slice(0, max);
   const values = {
@@ -72,11 +79,18 @@ export async function updateInventoryNumberingAction(
     // Ohne `next` bleibt der Zähler, wie er ist: Während das Formular offen war, können Nummern vergeben worden sein.
     ...(formData.has("next") ? { next: clampInt(formData.get("next"), 1, 1_000_000_000) } : {}),
   };
-  // Upsert: ältere Boards haben evtl. noch keine Nummerierungs-Zeile.
-  await db
-    .insert(inventoryNumbering)
-    .values({ boardId, ...values })
-    .onConflictDoUpdate({ target: inventoryNumbering.boardId, set: values });
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("update");
+    if (!liveUser?.isActive || !liveBoard || !(await canConfigureInventorySettings(liveUser, liveBoard))) return false;
+    // Upsert: ältere Boards haben evtl. noch keine Nummerierungs-Zeile.
+    await tx
+      .insert(inventoryNumbering)
+      .values({ boardId, ...values })
+      .onConflictDoUpdate({ target: inventoryNumbering.boardId, set: values });
+    return true;
+  });
+  if (!saved) return { error: "Kein Verwaltungszugriff." };
   revalidatePath(`/intern/inventar/${boardId}/einstellungen`);
   revalidatePath(`/intern/inventar/${boardId}`);
   return { success: "Nummerierung gespeichert." };
@@ -85,15 +99,22 @@ export async function updateInventoryNumberingAction(
 /** Board umbenennen / Beschreibung ändern. */
 export async function renameInventoryBoardAction(formData: FormData) {
   const boardId = Number(formData.get("boardId"));
-  await requireInventoryBoardManage(boardId);
+  const { user } = await requireInventoryBoardManage(boardId);
   const name = sanitizeSingleLine(formData.get("name")).slice(0, 120);
   const description =
     sanitizeMultiLine(formData.get("description")).slice(0, 500) || null;
   if (!name) return;
-  await db
-    .update(inventoryBoards)
-    .set({ name, description })
-    .where(eq(inventoryBoards.id, boardId));
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("update");
+    if (!liveUser?.isActive || !liveBoard || !(await canManageInventoryBoard(liveUser, liveBoard))) return false;
+    await tx
+      .update(inventoryBoards)
+      .set({ name, description })
+      .where(eq(inventoryBoards.id, boardId));
+    return true;
+  });
+  if (!saved) return;
   revalidatePath(`/intern/inventar/${boardId}/einstellungen`);
   revalidatePath(`/intern/inventar/${boardId}`);
   revalidatePath(`/intern/inventar`);
@@ -177,22 +198,28 @@ export async function addInventoryAccessUserAction(
   boardId: number,
   formData: FormData,
 ): Promise<void> {
-  await requireInventorySettingsAccess(boardId);
+  const { user } = await requireInventorySettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel) return;
   const userId = Number(formData.get("userId"));
   if (!Number.isSafeInteger(userId) || userId < 1 || userId > 2147483647) return;
-  const exists = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!exists.length) return;
-  await db
-    .insert(inventoryBoardAccess)
-    .values({ boardId, userId, accessLevel })
-    .onConflictDoUpdate({ target: [inventoryBoardAccess.boardId, inventoryBoardAccess.userId], set: { accessLevel } });
-  revAccess(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || !(await canConfigureInventorySettings(liveUser, liveBoard))) return false;
+    const exists = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.isActive, true), eq(users.isSystem, false)))
+      .limit(1);
+    if (!exists.length) return false;
+    await tx
+      .insert(inventoryBoardAccess)
+      .values({ boardId, userId, accessLevel })
+      .onConflictDoUpdate({ target: [inventoryBoardAccess.boardId, inventoryBoardAccess.userId], set: { accessLevel } });
+    return true;
+  });
+  if (saved) revAccess(boardId);
 }
 
 /** Board einer Gruppe freigeben. */
@@ -200,22 +227,28 @@ export async function addInventoryAccessGroupAction(
   boardId: number,
   formData: FormData,
 ): Promise<void> {
-  await requireInventorySettingsAccess(boardId);
+  const { user } = await requireInventorySettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel) return;
   const groupId = Number(formData.get("groupId"));
   if (!Number.isSafeInteger(groupId) || groupId < 1 || groupId > 2147483647) return;
-  const exists = await db
-    .select({ id: groups.id })
-    .from(groups)
-    .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
-    .limit(1);
-  if (!exists.length) return;
-  await db
-    .insert(inventoryBoardAccess)
-    .values({ boardId, groupId, accessLevel })
-    .onConflictDoUpdate({ target: [inventoryBoardAccess.boardId, inventoryBoardAccess.groupId], set: { accessLevel } });
-  revAccess(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || !(await canConfigureInventorySettings(liveUser, liveBoard))) return false;
+    const exists = await tx
+      .select({ id: groups.id })
+      .from(groups)
+      .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
+      .limit(1);
+    if (!exists.length) return false;
+    await tx
+      .insert(inventoryBoardAccess)
+      .values({ boardId, groupId, accessLevel })
+      .onConflictDoUpdate({ target: [inventoryBoardAccess.boardId, inventoryBoardAccess.groupId], set: { accessLevel } });
+    return true;
+  });
+  if (saved) revAccess(boardId);
 }
 
 /** Eine Freigabe entfernen. */
@@ -223,23 +256,35 @@ export async function removeInventoryAccessAction(
   boardId: number,
   accessId: number,
 ): Promise<void> {
-  await requireInventorySettingsAccess(boardId);
+  const { user } = await requireInventorySettingsAccess(boardId);
   if (parseDbId(accessId) == null) return;
-  await db
-    .delete(inventoryBoardAccess)
-    .where(
-      and(
-        eq(inventoryBoardAccess.id, accessId),
-        eq(inventoryBoardAccess.boardId, boardId),
-      ),
-    );
-  revAccess(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || !(await canConfigureInventorySettings(liveUser, liveBoard))) return false;
+    await tx
+      .delete(inventoryBoardAccess)
+      .where(
+        and(
+          eq(inventoryBoardAccess.id, accessId),
+          eq(inventoryBoardAccess.boardId, boardId),
+        ),
+      );
+    return true;
+  });
+  if (saved) revAccess(boardId);
 }
 
 export async function updateInventoryAccessLevelAction(boardId: number, accessId: number, formData: FormData): Promise<void> {
-  await requireInventorySettingsAccess(boardId);
+  const { user } = await requireInventorySettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel || parseDbId(accessId) == null) return;
-  await db.update(inventoryBoardAccess).set({ accessLevel }).where(and(eq(inventoryBoardAccess.id, accessId), eq(inventoryBoardAccess.boardId, boardId)));
-  revAccess(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || !(await canConfigureInventorySettings(liveUser, liveBoard))) return false;
+    await tx.update(inventoryBoardAccess).set({ accessLevel }).where(and(eq(inventoryBoardAccess.id, accessId), eq(inventoryBoardAccess.boardId, boardId)));
+    return true;
+  });
+  if (saved) revAccess(boardId);
 }

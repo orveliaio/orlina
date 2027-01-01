@@ -2,12 +2,13 @@
 // Copyright (C) 2026 Orvelia
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { PublicNav } from "@/components/PublicNav";
 import { Badge } from "@/components/ui/Badge";
 import { BackLink } from "@/components/ui/BackLink";
 import { db } from "@/lib/db";
 import { cards } from "@/lib/db/schema";
+import { activeRows } from "@/lib/trash-visibility";
 import { publicBaseUrl } from "@/lib/public-api";
 import { draftState } from "@/lib/application-portal/submission";
 import { getApplicationSettings } from "@/lib/application-portal/settings";
@@ -40,7 +41,7 @@ export default async function DraftPage({ params, searchParams }: { params: Prom
     </main>;
   }
   const settings = await getApplicationSettings();
-  const [source] = state.draft.sourceCardId ? await db.select({ number: cards.number }).from(cards).where(eq(cards.id, state.draft.sourceCardId)) : [];
+  const [source] = state.draft.sourceCardId ? await db.select({ number: cards.number }).from(cards).where(and(activeRows.cards, eq(cards.id, state.draft.sourceCardId))) : [];
   return <main className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:pt-10">
     <PublicNav current="antrag" />
     <div className="mb-6">

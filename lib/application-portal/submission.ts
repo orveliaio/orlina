@@ -61,7 +61,7 @@ export async function draftState(token: string): Promise<DraftState> {
   // Eine neue Fassung bleibt beim Gremium (Board) des Antrags: Nur dessen Standorte sind
   // wählbar, sonst trüge das gesiegelte PDF Standort und Briefkopf eines fremden Gremiums.
   if (draft.mode === "amendment" && draft.sourceCardId != null) {
-    const [source] = await db.select({ boardId: cards.boardId }).from(cards).where(eq(cards.id, draft.sourceCardId));
+    const [source] = await db.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, draft.sourceCardId)));
     locations = source ? locations.filter((row) => row.boardId === source.boardId) : [];
   }
   const location = locations.find((row) => row.id === draft.locationId) ?? null;
@@ -73,12 +73,14 @@ export async function draftState(token: string): Promise<DraftState> {
 /** Vorschau des Antrags-PDFs (Wasserzeichen „Entwurf“), nur bei vollständigem Entwurf. */
 export async function previewDraftPdf(token: string): Promise<Uint8Array> {
   const state = await draftState(token);
-  if (state.issues.length) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
+  const data = withoutHiddenOffers(sanitizeDraftForSubmission(state.data), state.thresholdCents);
+  const sanitizedIssues = blockingIssues(data, { hasStudentCard: !!state.draft.studentCardPath, locationValid: !!state.location, thresholdCents: state.thresholdCents });
+  if (state.issues.length || sanitizedIssues.length) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
   const settings = await getApplicationSettings();
-  const data = withoutHiddenOffers(sanitizeDraftForSubmission(state.data), state.thresholdCents), hasReceipts = data.items.some((item) => !item.invoice);
+  const hasReceipts = data.items.some((item) => !item.invoice);
   // Eine Änderung trägt schon in der Vorschau Antragsnummer und Fassung des eingereichten PDFs.
   const amended = state.draft.mode === "amendment" ? state.draft.sourceCardId : null;
-  const [card] = amended != null ? await db.select({ number: cards.number }).from(cards).where(eq(cards.id, amended)) : [];
+  const [card] = amended != null ? await db.select({ number: cards.number }).from(cards).where(and(activeRows.cards, eq(cards.id, amended))) : [];
   const previous = amended != null ? await currentVersion(amended) : undefined;
   return renderApplicationPdf({
     preview: true, number: card?.number ?? null, version: (previous?.version ?? 0) + 1, submittedAt: null, locationName: state.location?.name ?? "",
@@ -188,9 +190,10 @@ export async function submitDraft(token: string, input: SubmitInput, afterCommit
   const state = await draftState(token);
   const { draft, location } = state;
   const data = withoutHiddenOffers(sanitizeDraftForSubmission(state.data), state.thresholdCents);
+  const sanitizedIssues = blockingIssues(data, { hasStudentCard: !!draft.studentCardPath, locationValid: !!location, thresholdCents: state.thresholdCents });
   if (!input.accepted) throw new SubmissionError("Bitte bestätige die Richtigkeit deiner Angaben.");
   if (draft.revision !== input.revision || state.hash !== input.dataHash) throw new SubmissionError("Deine Angaben haben sich seit der Prüfung geändert. Bitte prüfe den Antrag erneut.");
-  if (state.issues.length || !location || !data.event.title || !data.applicant.name) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
+  if (state.issues.length || sanitizedIssues.length || !location || !data.event.title || !data.applicant.name) throw new SubmissionError("Bitte zuerst alle Angaben vervollständigen.");
   const settings = await getApplicationSettings();
   if (settings.declarationVersion !== input.declarationVersion) throw new SubmissionError("Der Erklärungstext wurde inzwischen aktualisiert. Bitte lies ihn erneut und bestätige ihn.");
   let result: Awaited<ReturnType<typeof submitNew | typeof submitAmendment>>;
@@ -288,15 +291,19 @@ async function submitAmendment(draft: ApplicationDraft, data: DraftData, locatio
       const [fresh] = await tx.select({ id: applicationDrafts.id }).from(applicationDrafts).where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, draft.revision))).for("update");
       if (!fresh) throw new SubmissionError("Dieser Entwurf wurde inzwischen geändert oder bereits eingereicht.");
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${0x41504c}, ${cardId})`);
-      // Erst das Board, dann die Karte sperren, wie überall sonst.
+      // Erst das Board, dann Standort und Karte sperren (wie in submitNew).
       const [identity] = await tx.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
       const [board] = identity ? await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, identity.boardId))).for("share") : [];
+      const [route] = await tx.select({ boardId: locations.targetBoardId, enabled: locations.enabled }).from(locations).where(and(activeRows.locations, eq(locations.id, location.id))).for("share");
       const [card] = await tx.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).for("update");
       if (!card || !board) throw new SubmissionError("Der Antrag ist nicht mehr verfügbar.");
       if (card.boardId !== board.id) throw new SubmissionError("Dein Antrag wird gerade bearbeitet. Bitte lade die Seite neu und versuche es erneut.");
       const gate = await amendmentGateTx(tx, card, board);
       if (!gate.allowed) throw new SubmissionError(gate.reason);
-      if (location.boardId !== card.boardId) throw new SubmissionError("Eine neue Fassung bleibt beim bisherigen Gremium. Bitte wähle einen Standort dieses Gremiums.");
+      const liveLocation = (await listPortalLocations(tx)).find((row) => row.id === location.id);
+      if (!route?.enabled || route.boardId !== card.boardId || !liveLocation || liveLocation.boardId !== card.boardId) {
+        throw new SubmissionError("Der gewählte Standort nimmt für dieses Gremium gerade keine Änderungen an. Bitte wähle einen gültigen Standort.");
+      }
       const current = await currentVersion(cardId, tx);
       if (!current) throw new SubmissionError("Für diesen Antrag gibt es keine Fassung aus dem Antragsportal.");
       const now = new Date();

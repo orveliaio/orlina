@@ -15,13 +15,14 @@ export async function logoutAction(): Promise<void> {
   const idToken = session.idToken;
   const accessToken = session.accessToken;
   const refreshToken = session.refreshToken;
+  const authExpiresAt = session.authExpiresAt;
   invalidateSsoSession(session);
   session.destroy();
 
   // Tokens am SSO widerrufen (RFC 7009) — best effort, blockiert Logout nicht.
   await revokeToken(refreshToken, "refresh_token");
   await revokeToken(accessToken, "access_token");
-  invalidateSsoSession({ refreshToken, accessToken });
+  invalidateSsoSession({ refreshToken, accessToken, authExpiresAt });
 
   const postLogout = `${env.APP_BASE_URL.replace(/\/+$/, "")}/`;
 

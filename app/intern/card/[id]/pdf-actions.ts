@@ -83,7 +83,7 @@ export async function savePdfEditsAction(
         .limit(1)
     : [];
   const board = card ? await getBoardById(card.boardId) : null;
-  if (!att || !card || !board || !(await canEditBoard(user, board))) {
+  if (!att || !card || !board || board.inventoryBoardId != null || !(await canEditBoard(user, board))) {
     return { ok: false, error: "Kein Zugriff auf dieses Board." };
   }
   if (att.mime !== "application/pdf") {

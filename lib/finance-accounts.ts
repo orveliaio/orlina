@@ -8,7 +8,7 @@
 import { activeRows } from "@/lib/trash-visibility";
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { boards, cards, cardMeetingLinks, cashbooks, financeBoards, fiscalYears, meetings } from "@/lib/db/schema";
+import { boards, cards, cardBudgetPlans, cardBudgetPositions, cardMeetingLinks, cashbooks, financeBoards, fiscalYears, meetings } from "@/lib/db/schema";
 import { berlinYearMonth } from "@/lib/dates";
 
 type Reader = Pick<typeof db, "select">;
@@ -43,16 +43,72 @@ export async function accountFinanceBoardId(accountId: number, year: number, rea
   return row?.id ?? null;
 }
 
+/**
+ * Konten, die diese Karten tatsächlich für eine Finanzübersicht einplanen
+ * (Einplanung, sonst Positionen, sonst Einzelwert mit Haushaltstitel).
+ * Liest bewusst ohne `activeRows`, damit auch Karten im Papierkorb vor einer
+ * Wiederherstellung geprüft werden können.
+ */
+export async function cardPlannedAccountIds(cardIds: number[], reader: Reader = db): Promise<Map<number, number[]>> {
+  const result = new Map<number, number[]>();
+  if (!cardIds.length) return result;
+  // Sequenziell statt Promise.all: `reader` kann eine einzelne Transaktionsverbindung (tx) sein.
+  const cardRows = await reader
+    .select({ id: cards.id, budgetMode: cards.budgetMode, accountId: cards.accountId, budgetTitle: cards.budgetTitle })
+    .from(cards)
+    .where(inArray(cards.id, cardIds));
+  const plans = await reader
+    .select({ cardId: cardBudgetPlans.cardId, allocations: cardBudgetPlans.allocations })
+    .from(cardBudgetPlans)
+    .where(inArray(cardBudgetPlans.cardId, cardIds));
+  const positions = await reader
+    .select({ cardId: cardBudgetPositions.cardId, accountId: cardBudgetPositions.accountId, budgetTitle: cardBudgetPositions.budgetTitle })
+    .from(cardBudgetPositions)
+    .where(inArray(cardBudgetPositions.cardId, cardIds));
+  const planByCard = new Map(plans.map((p) => [p.cardId, p.allocations]));
+  const posByCard = new Map<number, typeof positions>();
+  for (const pos of positions) {
+    const list = posByCard.get(pos.cardId);
+    if (list) list.push(pos);
+    else posByCard.set(pos.cardId, [pos]);
+  }
+  for (const card of cardRows) {
+    const plan = planByCard.get(card.id);
+    let accs: number[];
+    if (plan) {
+      accs = plan.flatMap((row) => (row.accountId && row.budgetTitle ? [row.accountId] : []));
+    } else if (card.budgetMode === "positions") {
+      accs = (posByCard.get(card.id) ?? []).flatMap((row) => (row.accountId && row.budgetTitle ? [row.accountId] : []));
+    } else {
+      accs = card.accountId && card.budgetTitle ? [card.accountId] : [];
+    }
+    const unique = [...new Set(accs)];
+    if (unique.length) result.set(card.id, unique);
+  }
+  return result;
+}
+
+/** Prüft mehrere (accountId, year)-Paare unter sortierter FOR-SHARE-Sperre auf finance_boards. */
+export async function closedAccountYears(pairs: readonly { accountId: number; year: number }[], reader: Reader = db): Promise<number | null> {
+  const unique = new Map<string, { accountId: number; year: number }>();
+  for (const pair of pairs) unique.set(`${pair.accountId}:${pair.year}`, pair);
+  if (!unique.size) return null;
+  const accountIds = [...new Set([...unique.values()].map((p) => p.accountId))];
+  const years = [...new Set([...unique.values()].map((p) => p.year))];
+  const rows = await reader
+    .select({ id: financeBoards.id, accountId: financeBoards.accountId, year: financeBoards.year, closedAt: financeBoards.closedAt })
+    .from(financeBoards)
+    .where(and(activeRows.financeBoards, inArray(financeBoards.accountId, accountIds), inArray(financeBoards.year, years)))
+    .orderBy(asc(financeBoards.id))
+    .for("share");
+  const hit = rows.find((row) => row.closedAt != null && row.accountId != null && row.year != null && unique.has(`${row.accountId}:${row.year}`));
+  return hit?.year ?? null;
+}
+
 /** Ob die Finanzübersicht eines dieser Konten für das Jahr endgültig gesperrt ist. */
 export async function closedAccountYear(accountIds: number[], year: number, reader: Reader = db): Promise<boolean> {
   if (!accountIds.length) return false;
-  // Auch noch offene Finanzübersichten per FOR SHARE sperren (aufsteigend nach ID),
-  // damit ein paralleles closeFinanceBoard (FOR UPDATE) zuverlässig serialisiert wird.
-  const rows = await reader.select({ id: financeBoards.id, closedAt: financeBoards.closedAt }).from(financeBoards)
-    .where(and(activeRows.financeBoards, inArray(financeBoards.accountId, accountIds), eq(financeBoards.year, year)))
-    .orderBy(asc(financeBoards.id))
-    .for("share");
-  return rows.some((row) => row.closedAt != null);
+  return (await closedAccountYears(accountIds.map((accountId) => ({ accountId, year })), reader)) != null;
 }
 
 /** Title catalog of an account for a plan year; falls back to the account's former catalog setting. */

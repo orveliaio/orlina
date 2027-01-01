@@ -12,6 +12,8 @@ const AHEAD_PX = 800;
 // dem Browser die Höhe, um die alte Scrollposition wiederherzustellen.
 const remembered = new Map<string, number>();
 let poppedAt = -Infinity;
+// Zeitfenster, in dem neu eingehängte (z. B. verschachtelte) Listen nach Strg/⌘ F oder Druck sofort vollständig starten.
+let expandAllUntil = -Infinity;
 if (typeof window !== "undefined") window.addEventListener("popstate", () => { poppedAt = performance.now(); });
 const memoryKey = (id: string) => `${window.location.pathname}#${id}`;
 
@@ -27,8 +29,11 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
  * Die Browsersuche (Strg/⌘ F) und der Druck zeichnen vorher alles.
  */
 export function usePartialList(id: string, total: number, step: number) {
-  const [limit, setLimit] = useState(() =>
-    typeof window !== "undefined" && performance.now() - poppedAt < 3000 ? Math.max(step, remembered.get(memoryKey(id)) ?? 0) : step);
+  const [limit, setLimit] = useState(() => {
+    if (typeof window === "undefined") return step;
+    if (performance.now() < expandAllUntil) return Infinity;
+    return performance.now() - poppedAt < 3000 ? Math.max(step, remembered.get(memoryKey(id)) ?? 0) : step;
+  });
   const partial = total > limit;
   const extend = useCallback(() => setLimit((current) => current + step), [step]);
   const showAll = useCallback(() => setLimit(Infinity), []);
@@ -37,7 +42,10 @@ export function usePartialList(id: string, total: number, step: number) {
   useEffect(() => {
     if (!partial) return;
     // Synchron: Die Browsersuche öffnet sich erst nach diesem Ereignis und findet dann alles.
-    const all = () => flushSync(showAll);
+    const all = () => {
+      expandAllUntil = performance.now() + 1500;
+      flushSync(showAll);
+    };
     const find = (event: KeyboardEvent) => {
       if (event.key === "F3" || ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f")) all();
     };

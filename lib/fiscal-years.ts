@@ -24,6 +24,7 @@ import { copyFinanceTemplate } from "@/lib/finance-template-copy";
 import { loadFinanceData, type ExpenseView } from "@/lib/finance-data";
 import { cashbookAccountYearTaken, accountYearTaken } from "@/lib/finance-accounts";
 import { getCashbookBudgetTitles } from "@/lib/budget-title-catalog";
+import { cardPlanYears, cardPlannedAccountIds, closedAccountYears } from "@/lib/finance-accounts";
 import { formatCents } from "@/lib/money";
 
 export class FiscalYearError extends Error {}
@@ -334,11 +335,36 @@ export async function assignBoardToYear(user: User, boardId: number, yearId: num
   requireActiveAdmin(user);
   if (!validId(boardId) || !validId(yearId)) throw new FiscalYearError("Ungültige Auswahl.");
   await db.transaction(async tx => {
-    await lockOpenYear(tx, yearId);
+    const year = await lockOpenYear(tx, yearId);
     const [board] = await tx.select().from(boards).where(and(activeRows.boards, eq(boards.id, boardId))).for("update");
     if (!board?.isApplicationBoard || board.inventoryBoardId != null) throw new FiscalYearError("Nur Antragsboards können einem Haushaltsjahr zugeordnet werden.");
     if (board.fiscalYearId != null) throw new FiscalYearError("Dieses Antragsboard gehört bereits zu einem Haushaltsjahr.");
     if (board.closedAt) throw new FiscalYearError("Dieses Antragsboard ist gesperrt.");
+    // Karten des Boards sperren und prüfen, ob eine Umstellung des Planungsjahres
+    // bereits gesperrte Finanzübersichten (altes oder neues Jahr) nachträglich verändern würde.
+    const boardCards = await tx
+      .select({ id: cards.id })
+      .from(cards)
+      .where(and(isNull(cards.deletedAt), eq(cards.boardId, boardId)))
+      .orderBy(asc(cards.id))
+      .for("update");
+    if (boardCards.length) {
+      const cardIds = boardCards.map((c) => c.id);
+      const oldYears = await cardPlanYears(cardIds, tx);
+      const planned = await cardPlannedAccountIds(cardIds, tx);
+      const pairs: { accountId: number; year: number }[] = [];
+      for (const [cardId, accs] of planned) {
+        const oldYear = oldYears.get(cardId);
+        if (oldYear == null || oldYear === year.year) continue;
+        for (const accountId of accs) {
+          pairs.push({ accountId, year: oldYear }, { accountId, year: year.year });
+        }
+      }
+      const blockedYear = await closedAccountYears(pairs, tx);
+      if (blockedYear != null) {
+        throw new FiscalYearError(`Dieses Antragsboard kann nicht zugeordnet werden, weil mindestens eine Karte in eine bereits gesperrte Finanzübersicht (${blockedYear}) einfließt.`);
+      }
+    }
     // Year boards belong to the system; former additional owners end.
     await tx.delete(boardOwners).where(eq(boardOwners.boardId, boardId));
     await tx.update(boards).set({ fiscalYearId: yearId, ownerId: await systemUserId(tx) }).where(eq(boards.id, boardId));
@@ -674,7 +700,7 @@ export async function grantArchiveAccess(user: User, kind: "user" | "group", sub
   requireActiveAdmin(user);
   if (!validId(subjectId) || !["user", "group"].includes(kind)) throw new FiscalYearError("Ungültige Freigabe.");
   if (kind === "user") {
-    const [target] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, subjectId), eq(users.isActive, true)));
+    const [target] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, subjectId), eq(users.isActive, true), eq(users.isSystem, false)));
     if (!target) throw new FiscalYearError("Bitte eine aktive Person auswählen.");
     await db.insert(archiveAccess).values({ userId: subjectId }).onConflictDoNothing();
   } else {

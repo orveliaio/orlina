@@ -20,6 +20,7 @@ import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, userAct
 import { describeCardFile } from "@/lib/file-audit-display";
 import { CardFrozenError, requireMutableCard } from "@/lib/card-freeze";
 import { isPortalApplicationPdf } from "@/lib/application-portal/review";
+import { GENERATED_KINDS } from "@/lib/attachment-trash";
 
 function validId(id: unknown): id is number {
   return Number.isSafeInteger(id) && Number(id) > 0 && Number(id) <= 2_147_483_647;
@@ -31,7 +32,7 @@ async function access(cardId: number) {
   const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
   if (!card || card.lockedAt) notFound();
   const [board] = await db.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, card.boardId)));
-  if (!board || !await canEditBoard(user, board)) notFound();
+  if (!board || board.inventoryBoardId != null || !await canEditBoard(user, board)) notFound();
   return { user, card, visible: await getVisibleFieldKeys(board.id) };
 }
 
@@ -80,6 +81,7 @@ export async function organizeAttachmentAction(cardId: number, attachmentId: num
       const [att] = await tx.select().from(attachments).where(trashAnd(activeRows.attachments, and(eq(attachments.id, attachmentId), eq(attachments.cardId, card.id)))).for("update");
       if (!att || !isCardAttachmentVisible(att, visible)) return { error: "Diese Datei ist nicht verfügbar." };
       if (await isPortalApplicationPdf(att.id, tx)) return { error: "Das eingereichte Antrags-PDF ist gesiegelt und kann nicht verändert werden." };
+      if (GENERATED_KINDS.has(att.kind)) return { error: "Von Orlina erzeugte Dokumente können nicht umbenannt oder verschoben werden." };
     // Moving a legacy upload must not require renaming its existing filename.
     const name = rawName === att.filename ? att.filename : requestedName;
     if (!name) return { error: "Bitte einen gültigen Dateinamen eingeben (max. 120 Zeichen, keine Pfad- oder Sonderzeichen)." };

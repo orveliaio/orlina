@@ -39,7 +39,7 @@ import {
   type InventoryLoan,
 } from "@/lib/db/schema";
 import { deleteStoredFile } from "@/lib/attachments";
-import { cardFileFields, inventoryFileFields, knownFileSha, logFileEvent, prehashStoredFiles, PUBLIC_ACTOR, userActor } from "@/lib/file-audit";
+import { cardFileFields, inventoryFileFields, knownFileSha, logFileEvent, prehashStoredFiles, PUBLIC_ACTOR, SYSTEM_ACTOR, userActor } from "@/lib/file-audit";
 import { finalizeCardFileTrash, prehashCardFiles } from "@/lib/attachment-trash";
 import { dbErrorWithoutParams } from "@/lib/db-errors";
 import { generateToken, isTokenConflict } from "@/lib/token";
@@ -213,10 +213,12 @@ export async function getLoanById(
  */
 export async function getLoanItems(
   loanId: number,
+  opts: { showNumber?: boolean } = {},
 ): Promise<
   { id: number; number: string | null; name: string; quantity: number }[]
 > {
-  return db
+  const showNumber = opts.showNumber !== false;
+  const rows = await db
     .select({
       id: inventoryItems.id,
       number: inventoryItems.number,
@@ -226,7 +228,8 @@ export async function getLoanItems(
     .from(inventoryLoanItems)
     .innerJoin(inventoryItems, trashAnd(activeRows.inventoryItems, eq(inventoryItems.id, inventoryLoanItems.itemId)))
     .where(eq(inventoryLoanItems.loanId, loanId))
-    .orderBy(inventoryItems.number, inventoryItems.id);
+    .orderBy(showNumber ? inventoryItems.number : inventoryItems.name, inventoryItems.id);
+  return showNumber ? rows : rows.map((row) => ({ ...row, number: null }));
 }
 
 /**
@@ -275,9 +278,11 @@ export async function updateTrackingCardTitle(loanId: number): Promise<void> {
  */
 export async function getAddableGroupUnits(
   loanId: number,
+  opts: { showNumber?: boolean } = {},
 ): Promise<
   { id: number; number: string | null; name: string; free: number }[]
 > {
+  const showNumber = opts.showNumber !== false;
   const loan = await getLoanById(loanId);
   if (!loan) return [];
   const [lead] = await db
@@ -304,7 +309,7 @@ export async function getAddableGroupUnits(
         eq(inventoryItems.lendable, true),
       )),
     )
-    .orderBy(inventoryItems.number, inventoryItems.id);
+    .orderBy(showNumber ? inventoryItems.number : inventoryItems.name, inventoryItems.id);
   if (!candidates.length) return [];
 
   const free = await getFreeQuantities(
@@ -312,7 +317,7 @@ export async function getAddableGroupUnits(
     { excludeLoanId: loanId },
   );
   return candidates
-    .map((c) => ({ ...c, free: free.get(c.id) ?? 0 }))
+    .map((c) => ({ ...c, number: showNumber ? c.number : null, free: free.get(c.id) ?? 0 }))
     .filter((c) => c.free > 0);
 }
 
@@ -363,7 +368,8 @@ export async function addLoanItem(
       .from(inventoryItems)
       .where(trashAnd(activeRows.inventoryItems, eq(inventoryItems.id, itemId)))
       .limit(1);
-    // Nur Stücke derselben Obergruppe/desselben Boards zulassen.
+    // Nur Stücke derselben Obergruppe/desselben Boards zulassen, und nur wenn
+    // das Obergruppen-Feld am Inventar aktiviert ist (sonst kein Gruppen-Orakel).
     if (
       !lead ||
       !target ||
@@ -373,6 +379,18 @@ export async function addLoanItem(
     ) {
       return;
     }
+    const [groupField] = await tx
+      .select({ fieldKey: inventoryBoardFields.fieldKey })
+      .from(inventoryBoardFields)
+      .where(
+        and(
+          eq(inventoryBoardFields.boardId, lead.boardId),
+          eq(inventoryBoardFields.fieldKey, "group"),
+          eq(inventoryBoardFields.visible, true),
+        ),
+      )
+      .limit(1);
+    if (!groupField) return;
     // Keine Überbuchung: nur zuordnen, wenn noch eine Einheit frei ist.
     const free = await getFreeQuantities([itemId], {
       excludeLoanId: loanId,
@@ -468,6 +486,22 @@ export async function removeLoanItem(
           .update(inventoryLoans)
           .set({ itemId: nextLead })
           .where(eq(inventoryLoans.id, loanId));
+        // Anhänge dieses Vorgangs mit dem neuen Leit-Stück umhängen, damit sie
+        // nicht am entfernten Stück zurückbleiben oder bei dessen Löschung verloren gehen.
+        const movedFiles = await tx
+          .update(inventoryAttachments)
+          .set({ itemId: nextLead })
+          .where(and(eq(inventoryAttachments.loanId, loanId), eq(inventoryAttachments.itemId, itemId)))
+          .returning();
+        for (const file of movedFiles) {
+          await logFileEvent(tx, {
+            ...inventoryFileFields(file),
+            action: "move",
+            actor: SYSTEM_ACTOR,
+            sha256: await knownFileSha(tx, "inventory_attachments", file.id, file.path),
+            details: { reason: "loan_lead_changed", loanId, fromItemId: itemId, toItemId: nextLead },
+          });
+        }
       }
     }
   });
@@ -1012,8 +1046,17 @@ async function loanShortageError(tx: Tx, loanId: number): Promise<string | null>
   const remaining = await getFreeQuantities(itemIds, { excludeLoanId: loanId, tx, allowNegative: true });
   const shortId = itemIds.find((id) => (remaining.get(id) ?? 0) < 0);
   if (shortId == null) return null;
-  const [item] = await tx.select({ name: inventoryItems.name, number: inventoryItems.number }).from(inventoryItems).where(eq(inventoryItems.id, shortId));
-  return `Die Ausleihe kann nicht beginnen: Von „${item?.name ?? "Gegenstand"}“${item?.number ? ` (${item.number})` : ""} ist nicht genug verfügbar. Bitte zuerst die laufende Ausleihe beenden oder die zugeordnete Menge anpassen.`;
+  const [item] = await tx.select({ boardId: inventoryItems.boardId, name: inventoryItems.name, number: inventoryItems.number }).from(inventoryItems).where(eq(inventoryItems.id, shortId));
+  let showNumber = true;
+  if (item) {
+    const [numberField] = await tx
+      .select({ visible: inventoryBoardFields.visible })
+      .from(inventoryBoardFields)
+      .where(and(eq(inventoryBoardFields.boardId, item.boardId), eq(inventoryBoardFields.fieldKey, "number")))
+      .limit(1);
+    if (numberField && !numberField.visible) showNumber = false;
+  }
+  return `Die Ausleihe kann nicht beginnen: Von „${item?.name ?? "Gegenstand"}“${showNumber && item?.number ? ` (${item.number})` : ""} ist nicht genug verfügbar. Bitte zuerst die laufende Ausleihe beenden oder die zugeordnete Menge anpassen.`;
 }
 
 /**

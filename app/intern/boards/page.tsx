@@ -17,12 +17,15 @@ export const metadata = { title: "Boards — Orlina" };
 
 export default async function BoardsPage() {
   const user = await requireUser();
-  const boardOwnerships=new Set((await additionalOwnedIds("board",user.id)).map(r=>r.id));
+  const [boardOwnershipRows, inventoryOwnershipRows, accessibleBoards] = await Promise.all([
+    additionalOwnedIds("board", user.id),
+    additionalOwnedIds("inventory", user.id),
+    getAccessibleBoards(user),
+  ]);
+  const boardOwnerships = new Set(boardOwnershipRows.map((r) => r.id));
+  const inventoryOwnerships = new Set(inventoryOwnershipRows.map((r) => r.id));
 
-  const boards = await sortByUserBoardOrder(
-    user.id,
-    await getAccessibleBoards(user),
-  );
+  const boards = await sortByUserBoardOrder(user.id, accessibleBoards);
 
   return (
     <div className="mx-auto max-w-wide">
@@ -54,7 +57,11 @@ export default async function BoardsPage() {
             id: b.id,
             name: b.name,
             description: b.description,
-            isOwner: b.ownerId === user.id || boardOwnerships.has(b.id),
+            isOwner:
+              b.ownerId === user.id ||
+              (b.inventoryBoardId != null
+                ? inventoryOwnerships.has(b.inventoryBoardId)
+                : boardOwnerships.has(b.id)),
             isSystemBoard: b.inventoryBoardId != null,
           }))}
         />

@@ -61,25 +61,27 @@ export async function writeBudgetPositions(tx: Tx, card: Card, input: unknown, r
   const parsed = budgetPositionsInputSchema.safeParse(input);
   if (!parsed.success) throw new BudgetValidationError(parsed.error.issues[0]?.message ?? "Ungültige Positionen. Jede Position benötigt ein Konto.");
   if (!visible.has("budget_title") || !visible.has("account")) throw new BudgetValidationError("Haushaltstitel und Konto müssen auf dem Board aktiviert sein.");
+  // Hidden fields must never be supplied at all — checking raw input before
+  // merging prevents probing hidden values via accept-vs-reject responses.
+  for (const rawRow of parsed.data) {
+    for (const [key, field] of Object.entries(BUDGET_FIELDS) as [keyof typeof BUDGET_FIELDS, string][]) {
+      if (!visible.has(field) && rawRow[key] !== undefined) {
+        throw new BudgetValidationError(`Feld '${field}' ist auf diesem Board nicht aktiviert.`);
+      }
+    }
+  }
   const old = await loadBudgetPositions(card.id, tx);
   const existing = new Map(old.map((r) => [r.id, r]));
   const rows: BudgetPosition[] = parsed.data.map((row, index) => {
     const before = existing.get(row.id) ?? (card.budgetMode === "single" && index === 0 ? card : null);
     return { ...row, ...Object.fromEntries(AMOUNT_KEYS.map((key) => [key, row[key] === undefined ? before?.[key] ?? null : row[key]])) } as BudgetPosition;
   });
-  // IDs are globally unique. Reject copied IDs from another card as validation
-  // errors, rather than exposing a constraint failure after deleting old rows.
+  // IDs are globally unique (including rows of trashed cards). Reject copied IDs
+  // from another card as validation errors instead of triggering a 23505 failure.
   const usedIds = await tx.select({ cardId: cardBudgetPositions.cardId }).from(cardBudgetPositions)
-    .where(trashAnd(activeRows.cardBudgetPositions, inArray(cardBudgetPositions.id, rows.map((row) => row.id))));
+    .where(inArray(cardBudgetPositions.id, rows.map((row) => row.id)));
   if (usedIds.some((row) => row.cardId !== card.id))
     throw new BudgetValidationError("Eine Positions-ID wird bereits verwendet. Für neue Positionen bitte neue UUIDs vergeben.");
-  // Hidden fields must not be writable indirectly through row replacement.
-  for (const row of rows) {
-    const before = existing.get(row.id) ?? (card.budgetMode === "single" && row === rows[0] ? card : null);
-    for (const [key, field] of Object.entries(BUDGET_FIELDS) as [keyof typeof BUDGET_FIELDS, string][]) {
-      if (!visible.has(field) && row[key] !== (before?.[key] ?? null)) throw new BudgetValidationError(`Feld '${field}' ist auf diesem Board nicht aktiviert.`);
-    }
-  }
   for (const row of old.filter((r) => !rows.some((n) => n.id === r.id))) {
     if (Object.entries(BUDGET_FIELDS).some(([key, field]) => !visible.has(field) && row[key as keyof BudgetPosition] != null)) throw new BudgetValidationError("Position enthält ausgeblendete Felder und kann nicht entfernt werden.");
   }

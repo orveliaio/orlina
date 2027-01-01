@@ -24,7 +24,7 @@ import { and, asc, eq, isNull, max, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { accounts, boardAccess, boardAccounts, boardOfficeRoles, boardOfficeStatuses, boardArchive, boardCardFields, boardInstructionForms, boardNumbering, boards, boardStatuses, cards, groups, users } from "@/lib/db/schema";
-import { canAccessBoard, canManageBoard, requireBoardManage, requireBoardSettingsAccess } from "@/lib/authz";
+import { canAccessBoard, canConfigureBoardSettings, canManageBoard, requireBoardManage, requireBoardSettingsAccess } from "@/lib/authz";
 import { isForeignKeyViolation } from "@/lib/db-errors";
 
 import { ARCHIVE_FOLDER_FIELD_KEYS, CARD_FIELD_KEYS, ATTACHMENT_FIELD_KEYS, LEGACY_FINANCE_FIELD_KEYS, DEFAULT_ARCHIVE_FOLDER_SEPARATOR, PDF_MIME } from "@/lib/constants";
@@ -32,7 +32,7 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { parseDbId } from "@/lib/ids";
 import { yearAccountIds } from "@/lib/fiscal-years";
 import { testConnection } from "@/lib/nextcloud";
-import { isSafeExternalUrl, sameOrigin } from "@/lib/url-guard";
+import { isSafeExternalUrl, isSafeNextcloudFolder, sameOrigin } from "@/lib/url-guard";
 import { deleteStoredFile, displayFileName, saveNamedBuffer, validateUpload } from "@/lib/attachments";
 import { isUsableInstructionTemplatePdf } from "@/lib/instruction-form";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
@@ -458,51 +458,69 @@ export async function addAccessUserAction(
   boardId: number,
   formData: FormData,
 ): Promise<void> {
-  await requireBoardSettingsAccess(boardId);
+  const { user } = await requireBoardSettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel) return;
   const userId = Number(formData.get("userId"));
   if (!Number.isSafeInteger(userId) || userId < 1 || userId > 2147483647) return;
-  const exists = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!exists.length) return;
-  await db.insert(boardAccess).values({ boardId, userId, accessLevel }).onConflictDoUpdate({ target: [boardAccess.boardId, boardAccess.userId], set: { accessLevel } });
-  rev(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || liveBoard.closedAt || liveBoard.inventoryBoardId != null || !(await canConfigureBoardSettings(liveUser, liveBoard))) return false;
+    const exists = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.isActive, true), eq(users.isSystem, false)))
+      .limit(1);
+    if (!exists.length) return false;
+    await tx.insert(boardAccess).values({ boardId, userId, accessLevel }).onConflictDoUpdate({ target: [boardAccess.boardId, boardAccess.userId], set: { accessLevel } });
+    return true;
+  });
+  if (saved) rev(boardId);
 }
 
 export async function addAccessGroupAction(
   boardId: number,
   formData: FormData,
 ): Promise<void> {
-  await requireBoardSettingsAccess(boardId);
+  const { user } = await requireBoardSettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel) return;
   const groupId = Number(formData.get("groupId"));
   if (!Number.isSafeInteger(groupId) || groupId < 1 || groupId > 2147483647) return;
-  const exists = await db
-    .select({ id: groups.id })
-    .from(groups)
-    .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
-    .limit(1);
-  if (!exists.length) return;
-  await db.insert(boardAccess).values({ boardId, groupId, accessLevel }).onConflictDoUpdate({ target: [boardAccess.boardId, boardAccess.groupId], set: { accessLevel } });
-  rev(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || liveBoard.closedAt || liveBoard.inventoryBoardId != null || !(await canConfigureBoardSettings(liveUser, liveBoard))) return false;
+    const exists = await tx
+      .select({ id: groups.id })
+      .from(groups)
+      .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
+      .limit(1);
+    if (!exists.length) return false;
+    await tx.insert(boardAccess).values({ boardId, groupId, accessLevel }).onConflictDoUpdate({ target: [boardAccess.boardId, boardAccess.groupId], set: { accessLevel } });
+    return true;
+  });
+  if (saved) rev(boardId);
 }
 
 export async function removeAccessAction(
   boardId: number,
   accessId: number,
 ): Promise<void> {
-  await requireBoardSettingsAccess(boardId);
+  const { user } = await requireBoardSettingsAccess(boardId);
   // Manipulierte RPC-Argumente dürfen keinen pg-Fehler/500 auslösen.
   if (parseDbId(accessId) == null) return;
-  await db
-    .delete(boardAccess)
-    .where(and(eq(boardAccess.id, accessId), eq(boardAccess.boardId, boardId)));
-  rev(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || liveBoard.closedAt || liveBoard.inventoryBoardId != null || !(await canConfigureBoardSettings(liveUser, liveBoard))) return false;
+    await tx
+      .delete(boardAccess)
+      .where(and(eq(boardAccess.id, accessId), eq(boardAccess.boardId, boardId)));
+    return true;
+  });
+  if (saved) rev(boardId);
 }
 
 // --- Kartenfelder -------------------------------------------------------
@@ -767,14 +785,17 @@ export async function setArchiveConfigAction(
   if ([ncUsername, targetFolder, newPassword].some((v) => v && /[\u0000-\u001f\u007f]/.test(v))) {
     return { error: "Ungültige Steuerzeichen in den Nextcloud-Angaben." };
   }
+  if (targetFolder && !isSafeNextcloudFolder(targetFolder)) {
+    return { error: "Zielordner darf keine ungültigen Pfadsegmente (., .., \\, ?, #) enthalten." };
+  }
 
   const [existing] = await db
     .select()
     .from(boardArchive)
     .where(eq(boardArchive.boardId, boardId))
     .limit(1);
-  if (!newPassword && existing?.ncPasswordEnc && !sameOrigin(ncUrl, existing.ncUrl)) {
-    return { error: "Bei einer anderen Nextcloud-Adresse bitte das App-Passwort erneut eingeben." };
+  if (!newPassword && existing?.ncPasswordEnc && (!sameOrigin(ncUrl, existing.ncUrl) || (ncUsername != null && ncUsername !== existing.ncUsername))) {
+    return { error: "Bei einer anderen Nextcloud-Adresse oder einem anderen Benutzer bitte das App-Passwort erneut eingeben." };
   }
   const ncPasswordEnc = newPassword
     ? encryptSecret(newPassword)
@@ -887,11 +908,17 @@ export async function deleteBoardConfirmedAction(
 }
 
 export async function updateAccessLevelAction(boardId: number, accessId: number, formData: FormData): Promise<void> {
-  await requireBoardSettingsAccess(boardId);
+  const { user } = await requireBoardSettingsAccess(boardId);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel || parseDbId(accessId) == null) return;
-  await db.update(boardAccess).set({ accessLevel }).where(and(eq(boardAccess.id, accessId), eq(boardAccess.boardId, boardId)));
-  rev(boardId);
+  const saved = await db.transaction(async (tx) => {
+    const [liveUser] = await tx.select().from(users).where(eq(users.id, user.id)).for("share");
+    const [liveBoard] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, boardId))).for("share");
+    if (!liveUser?.isActive || !liveBoard || liveBoard.closedAt || liveBoard.inventoryBoardId != null || !(await canConfigureBoardSettings(liveUser, liveBoard))) return false;
+    await tx.update(boardAccess).set({ accessLevel }).where(and(eq(boardAccess.id, accessId), eq(boardAccess.boardId, boardId)));
+    return true;
+  });
+  if (saved) rev(boardId);
 }
 
 export async function saveOfficeRoleAction(boardId: number, _previous: { error?: string; success?: string }, formData: FormData): Promise<{ error?: string; success?: string }> {

@@ -63,20 +63,32 @@ async function prepareStudentCard(file: File): Promise<PreparedCard> {
   return { path, name: displayFileName(file.name), mime: resolveMime(file), size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-async function insertDraft(input: { mode: ApplicationDraftMode; sourceCardId: number | null; locationId: number | null; data: DraftData; card: PreparedCard | null }): Promise<string> {
-  const clientHash = await draftClientHash();
+const DRAFT_LIMIT_LOCK_NS = 0x41445246;
+const DRAFT_LIMIT_MESSAGE = "Von deinem Netzwerk wurden heute bereits sehr viele Entwürfe angelegt. Bitte versuche es morgen erneut oder setze einen vorhandenen Entwurf fort.";
+
+function draftLimitLockKey(clientHash: string): number {
+  const digest = createHash("sha256").update(clientHash).digest();
+  return digest.readInt32BE(0);
+}
+
+async function draftLimitReached(clientHash: string, reader: Pick<typeof db, "select"> = db): Promise<boolean> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [count] = await db.select({ value: sql<number>`count(*)::int` }).from(applicationDrafts).where(and(eq(applicationDrafts.clientHash, clientHash), gte(applicationDrafts.createdAt, since), notSubmitted));
-  if ((count?.value ?? 0) >= MAX_DRAFTS_PER_DAY) {
-    await removeDraftFile(input.card?.path ?? null);
-    throw new DraftError("Von deinem Netzwerk wurden heute bereits sehr viele Entwürfe angelegt. Bitte versuche es morgen erneut oder setze einen vorhandenen Entwurf fort.");
-  }
+  const [count] = await reader.select({ value: sql<number>`count(*)::int` }).from(applicationDrafts).where(and(eq(applicationDrafts.clientHash, clientHash), gte(applicationDrafts.createdAt, since), notSubmitted));
+  return (count?.value ?? 0) >= MAX_DRAFTS_PER_DAY;
+}
+
+async function insertDraft(input: { mode: ApplicationDraftMode; sourceCardId: number | null; locationId: number | null; data: DraftData; card: PreparedCard | null; clientHash?: string }): Promise<string> {
+  const clientHash = input.clientHash ?? await draftClientHash();
   const token = generateToken();
   try {
-    await db.insert(applicationDrafts).values({
-      tokenHash: hashDraftToken(token), mode: input.mode, sourceCardId: input.sourceCardId, locationId: input.locationId, data: input.data,
-      studentCardPath: input.card?.path ?? null, studentCardName: input.card?.name ?? null, studentCardMime: input.card?.mime ?? null,
-      studentCardSize: input.card?.size ?? null, studentCardSha256: input.card?.sha256 ?? null, clientHash, expiresAt: expiry(),
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${DRAFT_LIMIT_LOCK_NS}, ${draftLimitLockKey(clientHash)})`);
+      if (await draftLimitReached(clientHash, tx)) throw new DraftError(DRAFT_LIMIT_MESSAGE);
+      await tx.insert(applicationDrafts).values({
+        tokenHash: hashDraftToken(token), mode: input.mode, sourceCardId: input.sourceCardId, locationId: input.locationId, data: input.data,
+        studentCardPath: input.card?.path ?? null, studentCardName: input.card?.name ?? null, studentCardMime: input.card?.mime ?? null,
+        studentCardSize: input.card?.size ?? null, studentCardSha256: input.card?.sha256 ?? null, clientHash, expiresAt: expiry(),
+      });
     });
   } catch (error) { await removeDraftFile(input.card?.path ?? null); throw error; }
   return token;
@@ -84,8 +96,10 @@ async function insertDraft(input: { mode: ApplicationDraftMode; sourceCardId: nu
 
 /** Neuer Entwurf: entsteht erst mit dem hochgeladenen Studierendenausweis. */
 export async function createDraft(file: File): Promise<string> {
+  const clientHash = await draftClientHash();
+  if (await draftLimitReached(clientHash)) throw new DraftError(DRAFT_LIMIT_MESSAGE);
   const card = await prepareStudentCard(file);
-  return insertDraft({ mode: "new", sourceCardId: null, locationId: null, data: emptyDraft(), card });
+  return insertDraft({ mode: "new", sourceCardId: null, locationId: null, data: emptyDraft(), card, clientHash });
 }
 
 /**
@@ -220,8 +234,20 @@ async function removeOrphanedDraftFiles(now: Date): Promise<void> {
  * Der Studierendenausweis wird als eigene Kopie übernommen.
  */
 export async function createDraftFromCard(cardId: number, mode: "amendment" | "replacement", data: DraftData, locationId: number | null): Promise<string> {
-  const [card] = await db.select({ id: cards.id }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
+  const clientHash = await draftClientHash();
+  if (await draftLimitReached(clientHash)) throw new DraftError(DRAFT_LIMIT_MESSAGE);
+  const [card] = await db.select({ id: cards.id, boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));
   if (!card) throw new DraftError("Antrag nicht gefunden.");
+  let validLocationId: number | null = null;
+  if (locationId != null && Number.isSafeInteger(locationId) && locationId >= 1 && locationId <= MAX_DB_ID) {
+    const [loc] = await db
+      .select({ id: locations.id, boardId: locations.targetBoardId })
+      .from(locations)
+      .where(and(activeRows.locations, eq(locations.id, locationId), eq(locations.module, "finance"), eq(locations.enabled, true)));
+    if (loc && (mode !== "amendment" || loc.boardId === card.boardId)) {
+      validLocationId = loc.id;
+    }
+  }
   const [studentCard] = await db.select().from(attachments).where(and(eq(attachments.cardId, cardId), eq(attachments.kind, "student_card")));
   let prepared: PreparedCard | null = null;
   if (studentCard) {
@@ -229,6 +255,6 @@ export async function createDraftFromCard(cardId: number, mode: "amendment" | "r
     const rel = await saveDraftFile(bytes, studentCard.filename);
     prepared = { path: rel, name: studentCard.filename, mime: studentCard.mime, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
-  return insertDraft({ mode, sourceCardId: cardId, locationId, data: { ...data, invoiceChosen: true, receiptConfirmed: true }, card: prepared });
+  return insertDraft({ mode, sourceCardId: cardId, locationId: validLocationId, data: { ...data, invoiceChosen: true, receiptConfirmed: true }, card: prepared, clientHash });
 }
 

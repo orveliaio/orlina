@@ -39,10 +39,10 @@ export async function createDraftAction(_previous: State, form: FormData): Promi
   if (isHoneypotFilled(form.get("website")) || timing === "too_fast") return { error: "Bitte versuche es erneut." , guard: await makeFormGuard() };
   if (timing === "invalid") return { error: FORM_GUARD_EXPIRED_MESSAGE, guard: await makeFormGuard() };
   const file = form.get("student_card");
-  if (!(file instanceof File) || !file.size) return { error: "Bitte wähle deinen Studierendenausweis aus (PDF, PNG oder JPG).", guard: await makeFormGuard() };
+  if (!(file instanceof File) || !file.size) return { error: "Bitte wähle deinen Studierendenausweis aus (PDF, PNG oder JPG)." };
   let token: string;
   try { token = await createDraft(file); }
-  catch (error) { return { error: message(error, "Der Entwurf konnte nicht angelegt werden."), guard: await makeFormGuard() }; }
+  catch (error) { return { error: message(error, "Der Entwurf konnte nicht angelegt werden.") }; }
   redirect(`/antrag/entwurf/${token}?neu=1`);
 }
 
@@ -100,11 +100,17 @@ export async function startAmendmentAction(statusToken: string): Promise<{ error
   if (!(await allowFormRequest("application-draft"))) return { error: "Zu viele Anfragen. Bitte versuche es in einer Minute erneut." };
   const found = await portalCard(statusToken);
   if (!found) return { error: "Für diesen Antrag ist keine Änderung über das Antragsportal möglich." };
-  const [board] = await db.select().from(boards).where(eq(boards.id, found.card.boardId));
-  const gate = await amendmentGate(found.card, board);
+  const [board] = await db.select().from(boards).where(and(activeRows.boards, eq(boards.id, found.card.boardId)));
+  const allLocations = await listPortalLocations();
+  const gate = await amendmentGate(found.card, board, allLocations);
   if (!gate.allowed) return { error: gate.reason };
+  const boardLocations = allLocations.filter((row) => row.boardId === found.card.boardId);
+  const savedLocationId = versionPayload(found.version).locationId;
+  const initialLocationId = boardLocations.some((row) => row.id === savedLocationId)
+    ? savedLocationId
+    : boardLocations.length === 1 ? boardLocations[0].id : null;
   let token: string;
-  try { token = await createDraftFromCard(found.card.id, "amendment", draftFromVersion(found.version, await versionItems(found.version.id)), versionPayload(found.version).locationId); }
+  try { token = await createDraftFromCard(found.card.id, "amendment", draftFromVersion(found.version, await versionItems(found.version.id)), initialLocationId); }
   catch (error) { return { error: message(error, "Der Entwurf konnte nicht angelegt werden.") }; }
   redirect(`/antrag/entwurf/${token}?neu=1`);
 }
@@ -116,9 +122,14 @@ export async function startReplacementAction(statusToken: string): Promise<{ err
   if (!found) return { error: "Für diesen Antrag ist das nicht möglich." };
   const gate = await withdrawalGate(found.card);
   if (!gate.allowed) return { error: gate.reason };
-  if (!(await listPortalLocations()).length) return { error: "Derzeit werden über das Antragsportal keine neuen Anträge angenommen." };
+  const availableLocations = await listPortalLocations();
+  if (!availableLocations.length) return { error: "Derzeit werden über das Antragsportal keine neuen Anträge angenommen." };
+  const savedLocationId = versionPayload(found.version).locationId;
+  const initialLocationId = availableLocations.some((row) => row.id === savedLocationId)
+    ? savedLocationId
+    : availableLocations.length === 1 ? availableLocations[0].id : null;
   let token: string;
-  try { token = await createDraftFromCard(found.card.id, "replacement", draftFromVersion(found.version, await versionItems(found.version.id)), versionPayload(found.version).locationId); }
+  try { token = await createDraftFromCard(found.card.id, "replacement", draftFromVersion(found.version, await versionItems(found.version.id)), initialLocationId); }
   catch (error) { return { error: message(error, "Der Entwurf konnte nicht angelegt werden.") }; }
   redirect(`/antrag/entwurf/${token}?neu=1`);
 }

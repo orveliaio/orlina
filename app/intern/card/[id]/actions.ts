@@ -51,7 +51,6 @@ import { archiveAfterCommit } from "@/lib/archive";
 import {
   assigneeActivityDetail,
   deadlineActivityDetail,
-  logActivity,
 } from "@/lib/activity";
 import { setCardAssignees } from "@/lib/assignees";
 import { parseEuroToCents } from "@/lib/money";
@@ -81,7 +80,7 @@ async function loadCard(cardId: number, write = true) {
   const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).limit(1);
   if (!card) notFound();
   const board = await getBoardById(card.boardId);
-  if (!board || !(await (write ? canEditBoard(user, board) : canAccessBoard(user, board)))) notFound();
+  if (!board || (write && board.inventoryBoardId != null) || !(await (write ? canEditBoard(user, board) : canAccessBoard(user, board)))) notFound();
   if (write && card.lockedAt) throw new Error("Diese Karte ist dauerhaft gesperrt.");
   return { user, board, card };
 }
@@ -242,6 +241,11 @@ export async function saveCardAction(
     update.transferDate = values.transferDate || null;
   }
   if (visible.has("requested_amount") && "requestedAmount" in values) {
+    if (values.requestedAmount != null && typeof values.requestedAmount !== "string")
+      return {
+        ok: false,
+        error: "Beantragter Betrag ist ungültig oder zu groß (max. 20.000.000,00 €).",
+      };
     const cents = values.requestedAmount
       ? parseEuroToCents(values.requestedAmount)
       : null;
@@ -253,6 +257,11 @@ export async function saveCardAction(
     update.requestedAmount = cents;
   }
   if (visible.has("approved_amount") && "approvedAmount" in values) {
+    if (values.approvedAmount != null && typeof values.approvedAmount !== "string")
+      return {
+        ok: false,
+        error: "Genehmigter Betrag ist ungültig oder zu groß (max. 20.000.000,00 €).",
+      };
     const cents = values.approvedAmount
       ? parseEuroToCents(values.approvedAmount)
       : null;
@@ -264,6 +273,11 @@ export async function saveCardAction(
     update.approvedAmount = cents;
   }
   if (visible.has("actual_amount") && "actualAmount" in values) {
+    if (values.actualAmount != null && typeof values.actualAmount !== "string")
+      return {
+        ok: false,
+        error: "Tatsächliche Ausgaben sind ungültig oder zu groß (max. 20.000.000,00 €).",
+      };
     const cents = values.actualAmount
       ? parseEuroToCents(values.actualAmount)
       : null;
@@ -326,21 +340,20 @@ export async function saveCardAction(
         const detail = assigneeActivityDetail(added.map(nameOf), removed.map(nameOf));
         if (detail) await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "assignee", detail });
       }
+      if ("deadline" in update && (update.deadline ?? null) !== (fresh.deadline ?? null)) {
+        await tx.insert(cardActivity).values({
+          cardId: card.id,
+          userId: user.id,
+          type: "deadline",
+          detail: deadlineActivityDetail(fresh.deadline, update.deadline ?? null),
+        });
+      }
     });
   } catch (e) {
     if (e instanceof BudgetValidationError || e instanceof CardMoveError || e instanceof CardFrozenError) {
       return { ok: false, error: e.message };
     }
     throw e;
-  }
-
-  if ("deadline" in update && (update.deadline ?? null) !== (card.deadline ?? null)) {
-    await logActivity(
-      card.id,
-      user.id,
-      "deadline",
-      deadlineActivityDetail(card.deadline, update.deadline ?? null),
-    );
   }
 
   revalidatePath(`/intern/card/${card.id}`);
@@ -489,7 +502,8 @@ export async function uploadAttachmentAction(
     if ((e as Error)?.message === "portal-finance-request-locked") {
       return { error: "Der Finanzantrag wird bei Portal-Anträgen automatisch gesiegelt erzeugt und kann nicht ersetzt werden." };
     }
-    if ((e as { code?: string }).code === "23505") {
+    const pgCode = (e as { code?: string; cause?: { code?: string } }).code ?? (e as { cause?: { code?: string } }).cause?.code;
+    if (pgCode === "23505") {
       return {
         error: "In diesen Slot wird gerade eine Datei hochgeladen. Bitte erneut versuchen.",
       };

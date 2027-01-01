@@ -45,9 +45,15 @@ async function store(user: User, input: { p12: Buffer; passphrase: string; sourc
   const leaf = leafFromP12(input.p12, input.passphrase);
   const der = certificateDer(leaf);
   const fingerprint = certificateFingerprint(der);
-  if (info.notAfter.getTime() <= Date.now()) throw new SealError("Das Zertifikat ist bereits abgelaufen.");
+  const now = Date.now();
+  if (info.notBefore.getTime() > now) throw new SealError("Das Zertifikat ist noch nicht gültig.");
+  if (info.notAfter.getTime() <= now) throw new SealError("Das Zertifikat ist bereits abgelaufen.");
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${0x5345414c})`);
+    const [liveUser] = await tx.select({ role: users.role, isActive: users.isActive }).from(users).where(eq(users.id, user.id)).for("share");
+    if (!liveUser || !liveUser.isActive || liveUser.role !== "admin") {
+      throw new SealError("Nur Administrationskonten verwalten das Siegelzertifikat.");
+    }
     const [duplicate] = await tx.select({ id: sealCertificates.id }).from(sealCertificates).where(eq(sealCertificates.fingerprintSha256, fingerprint));
     if (duplicate) throw new SealError("Dieses Zertifikat ist bereits hinterlegt.");
     // Ein neues Zertifikat gilt nur für neue Anträge; das bisherige wird stillgelegt.
@@ -138,7 +144,8 @@ export async function publicSealCertificates() {
 
 export async function activeSealCertificate(): Promise<SealCertificate | null> {
   const [row] = await db.select().from(sealCertificates).where(isNull(sealCertificates.retiredAt));
-  if (!row || row.notAfter.getTime() <= Date.now()) return null;
+  const now = Date.now();
+  if (!row || row.notBefore.getTime() > now || row.notAfter.getTime() <= now) return null;
   return row;
 }
 

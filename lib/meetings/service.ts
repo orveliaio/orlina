@@ -189,6 +189,7 @@ export async function bindMeetingBoard(user: User, meetingId: number, boardId: n
   await db.transaction(async tx=>{
   await lockAreaSettings(tx,user,meeting.areaId);
   await requireMeeting(user,meetingId,"settings");
+  await touchMeeting(tx,meetingId);
   if (remove) await tx.delete(meetingBoards).where(and(eq(meetingBoards.meetingId, meetingId), eq(meetingBoards.boardId, boardId)));
   else await tx.insert(meetingBoards).values({ meetingId, boardId }).onConflictDoNothing();
   });

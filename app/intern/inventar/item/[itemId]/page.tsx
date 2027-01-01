@@ -73,7 +73,7 @@ export default async function InventoryItemPage({
         loans={loans}
         defects={defects}
         attachments={attachments}
-        hasCert={!!user.certSubject}
+        hasCert={!!user.certP12Enc}
       />
       <section className="card mx-auto mt-6 max-w-detail space-y-3 p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-lg font-semibold">Dateiprotokoll</h2><p className="text-xs text-muted">Unveränderlich · neueste zuerst</p></div>

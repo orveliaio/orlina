@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { db, withConnection } from "@/lib/db";
 import { cards, trashEntries, users, type User } from "@/lib/db/schema";
 import type { PoolClient } from "pg";
 import { canAccessBoard, getBoardById } from "@/lib/authz";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
+import { cardPlanYear, cardPlannedAccountIds, closedAccountYears } from "@/lib/finance-accounts";
 import { isFiscalYearArchived } from "@/lib/fiscal-years";
 import { parseDbId } from "@/lib/ids";
 import { TrashError } from "@/lib/trash-error";
@@ -54,6 +56,12 @@ export async function restoreBoardCard(user: User, boardId: number, id: number, 
     if (new Date(entry.expires_at) <= new Date()) throw new TrashError("Die Wiederherstellungsfrist von 30 Tagen ist abgelaufen.");
     const card = (await client.query("select id from cards where id=$1 and board_id=$2 and deleted_at is not null for update", [entry.entity_id, boardId])).rows[0];
     if (!card) throw new TrashError("Die ursprüngliche Karte ist nicht mehr verfügbar.");
+    const reader = drizzle(client);
+    const planYear = await cardPlanYear(card.id, reader);
+    const planned = await cardPlannedAccountIds([card.id], reader);
+    const accs = planned.get(card.id) ?? [];
+    const blocked = accs.length ? await closedAccountYears(accs.map((accountId) => ({ accountId, year: planYear })), reader) : null;
+    if (blocked != null) throw new TrashError(`Die Karte kann nicht wiederhergestellt werden, weil ihre Einplanung in eine bereits gesperrte Finanzübersicht (${blocked}) einfließen würde.`);
     await client.query("select set_config('orlina.trash_restore',$1,true)", [String(id)]);
     await client.query("update cards set deleted_at=null where id=$1", [card.id]);
     await client.query("insert into card_activity(card_id,user_id,type,detail) values($1,$2,'card_restored','Karte aus dem Papierkorb wiederhergestellt.')", [card.id, user.id]);

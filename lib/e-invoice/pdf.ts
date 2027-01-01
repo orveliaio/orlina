@@ -22,12 +22,14 @@ type Attached = { file: InvoiceFile; pdf?: PDFDocument; image?: { data: string; 
  */
 async function readFiles(files: InvoiceFile[]): Promise<Attached[]> {
   const result: Attached[] = [];
+  let embeddedCount = 0;
   let pagesLeft = MAX_FILE_PAGES;
   let bytesUsed = 0;
   const deadline = Date.now() + MAX_EMBEDDED_MS;
-  for (const [index, file] of files.entries()) {
+  for (const file of files) {
     if (!file.base64) { result.push({ file, note: file.url ? "Verweis" : "Nur genannt" }); continue; }
-    if (index >= MAX_FILES || Date.now() >= deadline) { result.push({ file, note: "Nur in der XML-Datei enthalten" }); continue; }
+    if (embeddedCount >= MAX_FILES || Date.now() >= deadline) { result.push({ file, note: "Nur in der XML-Datei enthalten" }); continue; }
+    embeddedCount++;
     const bytes = Buffer.from(file.base64, "base64");
     try {
       if (file.mime === "application/pdf" && bytes.subarray(0, 1024).includes("%PDF-")) {
@@ -107,12 +109,31 @@ export function invoiceHtml(view: InvoiceView, attached: Attached[]): string {
 async function chromiumInvoice(view: InvoiceView, attached: Attached[]): Promise<Uint8Array> {
   const out = await PDFDocument.create(), stamps: { index: number; elements: RunningElements }[] = [];
   const elements = { organization: "Orlina", documentType: "E-Rechnung (lesbare Fassung)", footerTitle: view.title };
-  const append = async (html: string) => {
-    const part = await PDFDocument.load(await chunkPdf(html));
-    for (const page of await out.copyPages(part, part.getPageIndices())) { out.addPage(page); stamps.push({ index: out.getPageCount() - 1, elements }); }
-  };
-  await append(invoiceHtml(view, attached));
-  await appendFiles(out, attached, async (name, image) => append(htmlDocument({ title: name, css: "img{max-width:100%;max-height:215mm;object-fit:contain}p{margin-bottom:8pt}", body: `<p class="muted">Anlage der Rechnung: ${esc(name)}</p><img src="data:image/${image.png ? "png" : "jpeg"};base64,${image.data}" alt="">` })));
+  const part = await PDFDocument.load(await chunkPdf(invoiceHtml(view, attached)));
+  for (const page of await out.copyPages(part, part.getPageIndices())) {
+    out.addPage(page);
+    stamps.push({ index: out.getPageCount() - 1, elements });
+  }
+  // Eingebettete Bilder direkt über pdf-lib einbetten statt bis zu 30 zusätzliche Chromium-Läufe zu starten.
+  let captionFont: Awaited<ReturnType<PDFDocument["embedFont"]>> | null = null;
+  await appendFiles(out, attached, async (name, image) => {
+    const W = 595.28, H = 841.89, MX = 51, MTop = 64, MBottom = 56;
+    const embedded = image.png
+      ? await out.embedPng(Buffer.from(image.data, "base64"))
+      : await out.embedJpg(Buffer.from(image.data, "base64"));
+    captionFont ??= await out.embedFont(StandardFonts.Helvetica);
+    const page = out.addPage([W, H]);
+    const lines = wrapText(winAnsiSafe(`Anlage der Rechnung: ${name}`), captionFont, 9, W - 2 * MX).slice(0, 3);
+    let y = H - MTop - 10;
+    for (const line of lines) {
+      page.drawText(line, { x: MX, y, size: 9, font: captionFont, color: rgb(...pdfRgb("muted")) });
+      y -= 12.5;
+    }
+    const maxHeight = Math.max(40, y - 8 - MBottom);
+    const size = embedded.scaleToFit(W - 2 * MX, maxHeight);
+    page.drawImage(embedded, { x: MX, y: y - 8 - size.height, ...size });
+    stamps.push({ index: out.getPageCount() - 1, elements });
+  });
   await stampRunningElements(out, stamps, formatDateTimeDe());
   uniquifyFontSubsets(out);
   return finish(out, view);

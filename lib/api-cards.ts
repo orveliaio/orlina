@@ -29,14 +29,13 @@ import {
 import {
   assigneeActivityDetail,
   deadlineActivityDetail,
-  logActivity,
 } from "@/lib/activity";
 import { setCardAssignees } from "@/lib/assignees";
 import { archiveAfterCommit } from "@/lib/archive";
 import { CardMoveError, columnCards, lockColumnOrder, lockOpenBoard, writeColumnOrder } from "@/lib/card-move";
 import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
 import { LoanCapacityError, loanActivationError, syncLoanFromCard } from "@/lib/inventory-loans";
-import { assignCardNumber } from "@/lib/numbering";
+import { assignCardNumberTx } from "@/lib/numbering";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { API_FIELD_TO_KEY, getVisibleFieldKeys } from "@/lib/board-fields";
@@ -393,6 +392,11 @@ export async function createCardViaApi(
         if (input.position != null) {
           await repositionCard(tx, board.id, statusId, c.id, input.position);
         }
+        if (assigneeUserIds?.length) {
+          await setCardAssignees(c.id, assigneeUserIds, tx);
+        }
+        // Antragsnummer atomar mit der Anlage vergeben (falls Board-Nummerierung aktiv).
+        await assignCardNumberTx(tx, board.id, c.id);
         return c.id;
       });
       break;
@@ -404,12 +408,10 @@ export async function createCardViaApi(
     }
   }
 
-  if (assigneeUserIds?.length) await setCardAssignees(newId!, assigneeUserIds);
-  // Antragsnummer vergeben (falls Board-Nummerierung aktiv).
-  await assignCardNumber(board.id, newId!);
   // Archive published trigger statuses; unconfirmed lock columns wait.
   await archiveAfterCommit(newId!);
-  return { ok: true, value: await freshCard(newId!) };
+  const created = await freshCard(newId!);
+  return created ? { ok: true, value: created } : fail(404, "Karte nicht gefunden.");
 }
 
 /** Bestehende Karte über die API ändern / verschieben. */
@@ -420,10 +422,10 @@ export async function updateCardViaApi(
   input: CardWriteInput,
 ): Promise<ApiResult<Card>> {
   const fullWrite = await canEditBoard(user, board);
-  if (card.lockedAt && Object.keys(input).some(key => !["statusId", "position"].includes(key))) return fail(409, new CardFrozenError().message);
-  if (lockedSubmissionKeys(input, PORTAL_SUBMISSION_API_KEYS).length && await isPortalCard(card.id)) return fail(409, PORTAL_SUBMISSION_LOCKED_MESSAGE);
   const statusOnly = Object.keys(input).length === 1 && typeof input.statusId === "number";
   if (!fullWrite && (!statusOnly || !(await canMoveBoardCard(user, board, card, input.statusId!)))) return fail(403, "Nur ausdrücklich erlaubte Statuswechsel sind zulässig.");
+  if (card.lockedAt && Object.keys(input).some(key => !["statusId", "position"].includes(key))) return fail(409, new CardFrozenError().message);
+  if (lockedSubmissionKeys(input, PORTAL_SUBMISSION_API_KEYS).length && await isPortalCard(card.id)) return fail(409, PORTAL_SUBMISSION_LOCKED_MESSAGE);
   if ("title" in input && (!input.title || !input.title.trim()))
     return fail(400, "Feld 'title' darf nicht leer sein.");
   if (input.budgetPositions && ["budgetTitle", "accountId", "requestedAmountCents", "approvedAmountCents", "actualAmountCents"].some((k) => k in input)) return fail(400, "Haushaltspositionen und direkte Kartenbeträge/Kontozuordnung dürfen nicht gemeinsam geändert werden.");
@@ -505,6 +507,14 @@ export async function updateCardViaApi(
       const detail = assigneeActivityDetail(added.map(nameOf), removed.map(nameOf));
       if (detail) await tx.insert(cardActivity).values({ cardId: card.id, userId: user.id, type: "assignee", detail });
     }
+    if ("deadline" in update && (update.deadline ?? null) !== (fresh.deadline ?? null)) {
+      await tx.insert(cardActivity).values({
+        cardId: card.id,
+        userId: user.id,
+        type: "deadline",
+        detail: deadlineActivityDetail(fresh.deadline, update.deadline ?? null),
+      });
+    }
   }); } catch (e) {
     if (e instanceof CardFrozenError || e instanceof LoanCapacityError || e instanceof CardMoveError) return fail(409, e.message);
     if (e instanceof OfficeMoveDenied) return fail(403, "Dieser Statuswechsel ist nicht mehr erlaubt. Bitte neu laden.");
@@ -521,16 +531,9 @@ export async function updateCardViaApi(
     }
     await archiveAfterCommit(card.id);
   }
-  if ("deadline" in update && (update.deadline ?? null) !== (card.deadline ?? null)) {
-    await logActivity(
-      card.id,
-      user.id,
-      "deadline",
-      deadlineActivityDetail(card.deadline, update.deadline ?? null),
-    );
-  }
 
-  return { ok: true, value: await freshCard(card.id) };
+  const updated = await freshCard(card.id);
+  return updated ? { ok: true, value: updated } : fail(404, "Karte nicht gefunden.");
 }
 
 class OfficeMoveDenied extends Error {}

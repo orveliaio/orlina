@@ -27,7 +27,9 @@ export async function verifyInternalDocumentAction(_previous: State, form: FormD
   const result = await verifyDocument(Buffer.from(await file.arrayBuffer()), access);
   if (result.status === "unknown") return { result: { status: "unknown", text: "Nicht bekannt: Diese Datei stammt nicht aus Orlina oder wurde verändert." } };
   const link = (await access(result.cardId)) ? `/intern/card/${result.cardId}` : undefined;
-  if (result.status === "application") return { result: { status: "valid", text: `Echt: Antrag ${result.number ?? `#${result.cardId}`}, Fassung ${result.version}, eingereicht am ${dateTime(result.submittedAt)}.`, detail: result.withdrawn ? "Der Antrag wurde zurückgezogen." : result.current ? "Aktuelle Fassung." : "Durch eine neuere Fassung ersetzt.", warning: compromisedSealWarning(result.sealCompromisedAt), link } };
-  if (result.status === "decision") return { result: { status: "valid", text: `Echter Antragsbescheid zu Antrag ${result.number ?? `#${result.cardId}`}.`, detail: `Stand vom ${dateTime(result.recordedAt)}.`, link } };
-  return { result: { status: "modified", text: `Verändert: Die Datei beginnt mit einem echten ${result.kind === "decision" ? "Antragsbescheid" : "Antrag"} (${result.number ?? `#${result.cardId}`}), wurde danach aber verändert oder ergänzt.`, link } };
+  // Interne Karten-ID nur nennen, wenn die Person das Board sehen darf.
+  const ref = result.number ?? (link ? `#${result.cardId}` : null);
+  if (result.status === "application") return { result: { status: "valid", text: `Echt: Antrag${ref ? ` ${ref}` : ""}, Fassung ${result.version}, eingereicht am ${dateTime(result.submittedAt)}.`, detail: result.withdrawn ? "Der Antrag wurde zurückgezogen." : result.current ? "Aktuelle Fassung." : "Durch eine neuere Fassung ersetzt.", warning: compromisedSealWarning(result.sealCompromisedAt), link } };
+  if (result.status === "decision") return { result: { status: "valid", text: `Echter Antragsbescheid zu Antrag${ref ? ` ${ref}` : ""}.`, detail: `Stand vom ${dateTime(result.recordedAt)}.`, link } };
+  return { result: { status: "modified", text: `Verändert: Die Datei beginnt mit einem echten ${result.kind === "decision" ? "Antragsbescheid" : "Antrag"}${ref ? ` (${ref})` : ""}, wurde danach aber verändert oder ergänzt.`, link } };
 }

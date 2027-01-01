@@ -199,6 +199,9 @@ export async function signPdf(pdf: Buffer, opts: SignOptions): Promise<Buffer> {
   let targetPage = pages[0];
 
   const pl = opts.placement;
+  if (pl && !pages[pl.page]) {
+    throw new Error("Ungültige Signaturseite.");
+  }
   if (pl && pages[pl.page]) {
     targetPage = pages[pl.page];
     const { rect } = placeVisibleBox(targetPage, pl, {width:60,height:28});

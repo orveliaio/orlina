@@ -69,11 +69,7 @@ function whileHolding<T>(work: () => Promise<T>): Promise<T> {
   return heldConnections.run((heldConnections.getStore() ?? 0) + 1, work);
 }
 
-export const pool: Pool = globalForDb.__pgPool ?? createPool();
-
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.__pgPool = pool;
-}
+export const pool: Pool = (globalForDb.__pgPool ??= createPool());
 
 export const db: NodePgDatabase<typeof schema> = drizzle(pool, { schema });
 

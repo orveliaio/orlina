@@ -232,10 +232,10 @@ export function KanbanBoard({
       while (order[index] != null && !canMoveCard(card, order[index])) index += step;
       if (order[index] == null) return;
       const ids = visibleIds(order[index]);
-      let at = Math.max(0, visibleIds(from).indexOf(id));
+      let at = Math.min(Math.max(0, visibleIds(from).indexOf(id)), ids.length - 1);
       // Auf gleicher Höhe ist die Zielspalte vielleicht noch nicht gezeichnet: dann ihre unterste gezeichnete Karte.
-      if (ids[at] != null) while (at > 0 && !droppableRects.has(ids[at])) at--;
-      target = ids[at] ?? `col-${order[index]}`;
+      if (at >= 0) while (at > 0 && !droppableRects.has(ids[at])) at--;
+      target = at >= 0 ? ids[at] : `col-${order[index]}`;
     }
     const rect = target == null ? undefined : droppableRects.get(target);
     return rect && { x: rect.left, y: rect.top };
@@ -638,10 +638,11 @@ const Column = memo(function Column({
   const { setNodeRef, isOver } = useDroppable({ id: `col-${status.id}` });
   const { limit, extend, more } = usePartialList(`col-${status.id}`, cardIds.length, COLUMN_STEP);
   const activeIndex = activeId == null ? -1 : cardIds.indexOf(activeId);
-  const shownIds = useMemo(() => limit >= cardIds.length ? cardIds : activeIndex < limit ? cardIds.slice(0, limit) : [...cardIds.slice(0, limit), activeId!],
-    [cardIds, limit, activeIndex, activeId]);
-  // Mit den Pfeiltasten bis kurz vor das gezeichnete Ende: rechtzeitig die nächsten Karten bereitstellen.
-  const nearEnd = !!more && activeIndex >= limit - 3 && activeIndex <= limit;
+  const trailingActive = activeId != null && activeIndex >= limit && limit < cardIds.length;
+  const headIds = useMemo(() => (limit >= cardIds.length ? cardIds : cardIds.slice(0, limit)), [cardIds, limit]);
+  const shownIds = useMemo(() => (trailingActive ? [...headIds, activeId!] : headIds), [headIds, trailingActive, activeId]);
+  // Mit den Pfeiltasten bis kurz vor das gezeichnete Ende (oder ans Ende): rechtzeitig die nächsten Karten bereitstellen.
+  const nearEnd = !!more && activeIndex >= limit - 3;
   useEffect(() => { if (nearEnd) extend(); }, [nearEnd, extend]);
   const markers: { icon: typeof Lock; label: string }[] = [
     ...(status.isArchiveTrigger ? [{ icon: CloudUpload, label: "Nextcloud-Archiv-Trigger" }] : []),
@@ -677,7 +678,7 @@ const Column = memo(function Column({
         {/* Innenabstand oben/seitlich mit Gegenversatz: Die angehobene Hover-Karte
             (Versatz, Rahmen, Schatten) wird vom Scrollcontainer nicht abgeschnitten. */}
         <div className="-mx-1.5 -mt-1 flex min-h-[64px] flex-1 flex-col gap-2 px-1.5 pb-1.5 pt-1 md:overflow-y-auto">
-          {shownIds.map((id) => {
+          {headIds.map((id) => {
             const c = cardById.get(id);
             return c ? (
               <SortableCard
@@ -692,6 +693,20 @@ const Column = memo(function Column({
             ) : null;
           })}
           {more}
+          {trailingActive && (() => {
+            const c = cardById.get(activeId!);
+            return c ? (
+              <SortableCard
+                key={activeId!}
+                canEdit={canEdit || !!officeMoveRules?.targetStatusIds.some(target => officeCanMove(officeMoveRules, c.statusId, target))}
+                card={c}
+                closed={closed}
+                visibleSet={visibleSet}
+                priorityMap={priorityMap}
+                onOpen={onOpen}
+              />
+            ) : null;
+          })()}
         </div>
       </SortableContext>
     </div>

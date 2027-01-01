@@ -280,7 +280,7 @@ type MoveDb = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Office rules never grant read access and never restrict stronger write grants. */
 export async function getOfficeMoveRules(user: User, board: Board, connection: MoveDb = db): Promise<import("@/lib/board-move-policy").OfficeMoveRules | null> {
-  if (board.inventoryBoardId != null) return null;
+  if (board.inventoryBoardId != null || board.closedAt != null || board.deletedAt != null) return null;
   const [role] = await connection.select().from(boardOfficeRoles).where(and(eq(boardOfficeRoles.boardId, board.id), eq(boardOfficeRoles.enabled, true), eq(boardOfficeRoles.userId, user.id))).limit(1);
   if (!role) return null;
   const rows = await connection.select().from(boardOfficeStatuses).where(eq(boardOfficeStatuses.boardId, board.id));

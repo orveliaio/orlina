@@ -12,7 +12,7 @@ import { budgetPlanWarnings, type BudgetPlanWarning } from "@/lib/budget-plan-wa
 /** Reine Prüfung vor dem Speichern (Überplanung/Überbuchung); blockiert nie. */
 export async function checkBudgetPlanAction(cardId: number, input: unknown, options: { explicitItems?: boolean } = {}): Promise<{ warnings: BudgetPlanWarning[] }> {
   const user = await requireUser();
-  if (!(await allowRequest(`budget-plan-check:${user.id}`, 60, 60_000))) return { warnings: [] };
+  if (!(await allowRequest(`budget-plan-check:${user.id}`, 15, 60_000))) return { warnings: [] };
   try { return { warnings: await budgetPlanWarnings(user, cardId, input, options) }; }
   catch { return { warnings: [] }; }
 }

@@ -161,7 +161,10 @@ const EMAIL = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z
 export type DraftContext = { hasStudentCard: boolean; locationValid: boolean; thresholdCents: number };
 
 /** Prüfung je Schritt. Leere Liste = Schritt vollständig. */
-export function stepIssues(data: DraftData, context: DraftContext): Record<StepKey, string[]> {
+export function stepIssues(rawData: DraftData, context: DraftContext): Record<StepKey, string[]> {
+  // Auf dem bereinigten Stand prüfen, damit Zero-Width-/Steuerzeichen weder
+  // Pflichtfelder noch die Eindeutigkeit der Vergleichsangebote umgehen können.
+  const data = sanitizeDraftForSubmission(rawData);
   const issues = Object.fromEntries(STEPS.map((step) => [step.key, [] as string[]])) as Record<StepKey, string[]>;
   if (!context.hasStudentCard) issues.student_card.push("Bitte lade deinen Studierendenausweis hoch.");
   const { applicant, event, payee } = data;

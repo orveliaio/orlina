@@ -17,8 +17,9 @@ import { renderApplicationPdf, type ApplicationPdfData } from "@/lib/application
 import { activeRows } from "@/lib/trash-visibility";
 import { versionItems, versionPayload } from "@/lib/application-portal/versions";
 import { cardFileFields, logFileEvent, SYSTEM_ACTOR } from "@/lib/file-audit";
+import { processState } from "@/lib/process-state";
 
-const running = new Set<number>();
+const running = processState("application-pdf-jobs", () => new Set<number>());
 
 export function applicationPdfFileName(number: string | null, version: number): string {
   const base = number ? `${number}_Finanzantrag` : "Finanzantrag";
@@ -110,13 +111,18 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
 }
 
 /** Ausstehende PDF-Aufträge wiederholen (Scheduler). */
-export async function retryApplicationPdfs(limit = 10): Promise<number> {
+export async function retryApplicationPdfs(limit = 10, options: { minUntriedAgeMs?: number } = {}): Promise<number> {
   const due = new Date(Date.now() - 60_000);
+  const untriedCutoff = options.minUntriedAgeMs ? new Date(Date.now() - options.minUntriedAgeMs) : null;
   const rows = await db.select({ versionId: applicationPdfJobs.versionId }).from(applicationPdfJobs)
     .innerJoin(applicationVersions, eq(applicationVersions.id, applicationPdfJobs.versionId))
     // Karten im Papierkorb lassen sich nicht ändern; ihre Aufträge ruhen bis zur Wiederherstellung.
     .innerJoin(cards, and(eq(cards.id, applicationVersions.cardId), activeRows.cards))
-    .where(sql`(${applicationPdfJobs.lastAttemptAt} is null or ${applicationPdfJobs.lastAttemptAt} < ${due})`)
+    .where(
+      untriedCutoff
+        ? sql`((${applicationPdfJobs.lastAttemptAt} is null and ${applicationPdfJobs.createdAt} < ${untriedCutoff}) or ${applicationPdfJobs.lastAttemptAt} < ${due})`
+        : sql`(${applicationPdfJobs.lastAttemptAt} is null or ${applicationPdfJobs.lastAttemptAt} < ${due})`,
+    )
     // Noch nie Versuchte zuerst, dann die am längsten Wartenden: Dauerhaft scheiternde Aufträge halten so keine neuen auf.
     .orderBy(sql`${applicationPdfJobs.lastAttemptAt} asc nulls first`, asc(applicationPdfJobs.createdAt)).limit(limit);
   let done = 0;

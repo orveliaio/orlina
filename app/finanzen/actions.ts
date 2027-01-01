@@ -57,10 +57,18 @@ export async function renameFinanceBoardAction(
   if (!name) return { error: "Name erforderlich." };
   const description =
     String(formData.get("description") ?? "").trim().slice(0, 500) || null;
-  await db
-    .update(financeBoards)
-    .set({ name: name.slice(0, 120), description })
-    .where(eq(financeBoards.id, id));
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id);
+      await tx
+        .update(financeBoards)
+        .set({ name: name.slice(0, 120), description })
+        .where(eq(financeBoards.id, id));
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return { error: error.message };
+    throw error;
+  }
   rev(id);
   return { success: "Gespeichert." };
 }
@@ -72,53 +80,72 @@ export async function deleteFinanceBoardAdminAction(id: number, confirmation?: u
   revalidatePath("/admin/finanzboards"); revalidatePath("/finanzen", "layout");
 }
 
+const LEGACY_FINANCE_ONLY = "Diese Finanzübersicht ist fest mit einem Konto und Haushaltsjahr verbunden.";
+
 /** Betroffenes Konto hinzufügen (n:m) — mehrere Konten je Finanzboard möglich. */
 export async function addFinanceAccountAction(
   id: number,
   formData: FormData,
 ): Promise<void> {
-  await requireFinanceManage(id);
+  const { fb } = await requireFinanceManage(id);
+  if (!fb.legacySources) return;
   const accountId = parseDbId(formData.get("accountId"));
   if (accountId == null) return;
-  const [acc] = await db
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))
-    .limit(1);
-  if (!acc) return; // ungültige accountId (manipuliert) → No-op statt FK-500
-  await db
-    .insert(financeBoardAccounts)
-    .values({ financeBoardId: id, accountId })
-    .onConflictDoNothing();
-  rev(id);
+  let saved = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id, true);
+      const [acc] = await tx
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))
+        .limit(1);
+      if (!acc) return;
+      await tx
+        .insert(financeBoardAccounts)
+        .values({ financeBoardId: id, accountId })
+        .onConflictDoNothing();
+      saved = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
+  if (saved) rev(id);
 }
 
 export async function removeFinanceAccountAction(
   id: number,
   accountId: number,
 ): Promise<void> {
-  await requireFinanceManage(id);
-  if (parseDbId(accountId) == null) return;
-  await db.transaction(async (tx) => {
-    await tx
-      .delete(financeBoardAccounts)
-      .where(
-        and(
-          eq(financeBoardAccounts.financeBoardId, id),
-          eq(financeBoardAccounts.accountId, accountId),
-        ),
-      );
-    // Aus Antragsübersicht entfernt → auch aus dem Ausgaben-Override entfernen
-    // (Override ist stets eine Teilmenge der betroffenen Konten).
-    await tx
-      .delete(financeBoardExpenseAccounts)
-      .where(
-        and(
-          eq(financeBoardExpenseAccounts.financeBoardId, id),
-          eq(financeBoardExpenseAccounts.accountId, accountId),
-        ),
-      );
-  });
+  const { fb } = await requireFinanceManage(id);
+  if (!fb.legacySources || parseDbId(accountId) == null) return;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id, true);
+      await tx
+        .delete(financeBoardAccounts)
+        .where(
+          and(
+            eq(financeBoardAccounts.financeBoardId, id),
+            eq(financeBoardAccounts.accountId, accountId),
+          ),
+        );
+      // Aus Antragsübersicht entfernt → auch aus dem Ausgaben-Override entfernen
+      // (Override ist stets eine Teilmenge der betroffenen Konten).
+      await tx
+        .delete(financeBoardExpenseAccounts)
+        .where(
+          and(
+            eq(financeBoardExpenseAccounts.financeBoardId, id),
+            eq(financeBoardExpenseAccounts.accountId, accountId),
+          ),
+        );
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
   rev(id);
 }
 
@@ -130,41 +157,60 @@ export async function addFinanceExpenseAccountAction(
   id: number,
   formData: FormData,
 ): Promise<void> {
-  await requireFinanceManage(id);
+  const { fb } = await requireFinanceManage(id);
+  if (!fb.legacySources) return;
   const accountId = parseDbId(formData.get("accountId"));
   if (accountId == null) return;
-  const [belongs] = await db
-    .select({ accountId: financeBoardAccounts.accountId })
-    .from(financeBoardAccounts)
-    .where(
-      and(
-        eq(financeBoardAccounts.financeBoardId, id),
-        eq(financeBoardAccounts.accountId, accountId),
-      ),
-    )
-    .limit(1);
-  if (!belongs) return; // kein betroffenes Konto → No-op
-  await db
-    .insert(financeBoardExpenseAccounts)
-    .values({ financeBoardId: id, accountId })
-    .onConflictDoNothing();
-  rev(id);
+  let saved = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id, true);
+      const [belongs] = await tx
+        .select({ accountId: financeBoardAccounts.accountId })
+        .from(financeBoardAccounts)
+        .where(
+          and(
+            eq(financeBoardAccounts.financeBoardId, id),
+            eq(financeBoardAccounts.accountId, accountId),
+          ),
+        )
+        .limit(1);
+      if (!belongs) return;
+      await tx
+        .insert(financeBoardExpenseAccounts)
+        .values({ financeBoardId: id, accountId })
+        .onConflictDoNothing();
+      saved = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
+  if (saved) rev(id);
 }
 
 export async function removeFinanceExpenseAccountAction(
   id: number,
   accountId: number,
 ): Promise<void> {
-  await requireFinanceManage(id);
-  if (parseDbId(accountId) == null) return;
-  await db
-    .delete(financeBoardExpenseAccounts)
-    .where(
-      and(
-        eq(financeBoardExpenseAccounts.financeBoardId, id),
-        eq(financeBoardExpenseAccounts.accountId, accountId),
-      ),
-    );
+  const { fb } = await requireFinanceManage(id);
+  if (!fb.legacySources || parseDbId(accountId) == null) return;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id, true);
+      await tx
+        .delete(financeBoardExpenseAccounts)
+        .where(
+          and(
+            eq(financeBoardExpenseAccounts.financeBoardId, id),
+            eq(financeBoardExpenseAccounts.accountId, accountId),
+          ),
+        );
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
   rev(id);
 }
 
@@ -174,6 +220,7 @@ export async function addFinanceSourceAction(
   formData: FormData,
 ): Promise<State> {
   const { user, fb } = await requireFinanceManage(id);
+  if (!fb.legacySources) return { error: LEGACY_FINANCE_ONLY };
   const boardId = parseDbId(formData.get("boardId"));
   if (boardId == null) return { error: "Bitte ein Board auswählen." };
   const board = await getBoardById(boardId);
@@ -181,12 +228,24 @@ export async function addFinanceSourceAction(
   const rawAcc = String(formData.get("accountId") ?? "").trim();
   const accountId = rawAcc ? parseDbId(rawAcc) : null;
   if (rawAcc && accountId == null) return { error: "Das Konto ist nicht verfügbar." };
-  if (fb.cashbookId && (!board.isApplicationBoard || !accountId)) return { error: "Bitte ein Antragsboard und ein zugehöriges Konto auswählen." };
-  if (accountId && !(await db.select({id:accounts.id}).from(accounts).where(trashAnd(activeRows.accounts, eq(accounts.id,accountId)))).length) return { error: "Das Konto ist nicht verfügbar." };
-  await db
-    .insert(financeBoardSources)
-    .values({ financeBoardId: id, boardId, accountId })
-    .onConflictDoNothing();
+  try {
+    await db.transaction(async (tx) => {
+      const liveFb = await lockOpenFinanceBoard(tx, id, true);
+      if (liveFb.cashbookId && (!board.isApplicationBoard || !accountId)) {
+        throw new PlanItemError("Bitte ein Antragsboard und ein zugehöriges Konto auswählen.");
+      }
+      if (accountId && !(await tx.select({ id: accounts.id }).from(accounts).where(trashAnd(activeRows.accounts, eq(accounts.id, accountId)))).length) {
+        throw new PlanItemError("Das Konto ist nicht verfügbar.");
+      }
+      await tx
+        .insert(financeBoardSources)
+        .values({ financeBoardId: id, boardId, accountId })
+        .onConflictDoNothing();
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return { error: error.message };
+    throw error;
+  }
   rev(id);
   return { success: "Quell-Board hinzugefügt." };
 }
@@ -195,16 +254,24 @@ export async function removeFinanceSourceAction(
   id: number,
   boardId: number,
 ): Promise<void> {
-  await requireFinanceManage(id);
-  if (parseDbId(boardId) == null) return;
-  await db
-    .delete(financeBoardSources)
-    .where(
-      and(
-        eq(financeBoardSources.financeBoardId, id),
-        eq(financeBoardSources.boardId, boardId),
-      ),
-    );
+  const { fb } = await requireFinanceManage(id);
+  if (!fb.legacySources || parseDbId(boardId) == null) return;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id, true);
+      await tx
+        .delete(financeBoardSources)
+        .where(
+          and(
+            eq(financeBoardSources.financeBoardId, id),
+            eq(financeBoardSources.boardId, boardId),
+          ),
+        );
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
   rev(id);
 }
 
@@ -215,6 +282,7 @@ export async function setFinanceSourceExpiredStatusAction(
   formData: FormData,
 ): Promise<State> {
   const { fb } = await requireFinanceManage(id);
+  if (!fb.legacySources) return { error: LEGACY_FINANCE_ONLY };
   if (parseDbId(boardId) == null) return { error: "Das Quell-Board ist nicht verfügbar." };
   const raw = formData.get("expiredStatusId");
   if (typeof raw !== "string") return { error: "Ungültige Spalte." };
@@ -229,19 +297,27 @@ export async function setFinanceSourceExpiredStatusAction(
   if (!accessible.some((source) => source.id === boardId)) {
     return { error: "Das Quell-Board ist nicht verfügbar." };
   }
-  if (statusId !== null) {
-    const [status] = await db
-      .select({ id: boardStatuses.id })
-      .from(boardStatuses)
-      .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, boardId))));
-    if (!status) return { error: "Die Spalte gehört nicht zu diesem Quell-Board." };
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id, true);
+      if (statusId !== null) {
+        const [status] = await tx
+          .select({ id: boardStatuses.id })
+          .from(boardStatuses)
+          .where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id, statusId), eq(boardStatuses.boardId, boardId))));
+        if (!status) throw new PlanItemError("Die Spalte gehört nicht zu diesem Quell-Board.");
+      }
+      await tx
+        .update(financeBoardSources)
+        .set({ expiredStatusId: statusId })
+        .where(
+          and(eq(financeBoardSources.financeBoardId, id), eq(financeBoardSources.boardId, boardId)),
+        );
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return { error: error.message };
+    throw error;
   }
-  await db
-    .update(financeBoardSources)
-    .set({ expiredStatusId: statusId })
-    .where(
-      and(eq(financeBoardSources.financeBoardId, id), eq(financeBoardSources.boardId, boardId)),
-    );
   rev(id);
   return { success: "Verfallen-Spalte gespeichert." };
 }
@@ -256,14 +332,24 @@ export async function addFinanceAccessUserAction(
   if (!accessLevel) return;
   const userId = Number(formData.get("userId"));
   if (!Number.isSafeInteger(userId) || userId < 1 || userId > 2147483647) return;
-  const [u] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!u) return; // ungültige userId (manipuliert) → No-op statt FK-500
-  await db.insert(financeBoardAccess).values({ financeBoardId: id, userId, accessLevel }).onConflictDoUpdate({ target: [financeBoardAccess.financeBoardId, financeBoardAccess.userId], set: { accessLevel } });
-  rev(id);
+  let saved = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id);
+      const [u] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, userId), eq(users.isActive, true), eq(users.isSystem, false)))
+        .limit(1);
+      if (!u) return;
+      await tx.insert(financeBoardAccess).values({ financeBoardId: id, userId, accessLevel }).onConflictDoUpdate({ target: [financeBoardAccess.financeBoardId, financeBoardAccess.userId], set: { accessLevel } });
+      saved = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
+  if (saved) rev(id);
 }
 
 export async function addFinanceAccessGroupAction(
@@ -275,14 +361,24 @@ export async function addFinanceAccessGroupAction(
   if (!accessLevel) return;
   const groupId = Number(formData.get("groupId"));
   if (!Number.isSafeInteger(groupId) || groupId < 1 || groupId > 2147483647) return;
-  const [g] = await db
-    .select({ id: groups.id })
-    .from(groups)
-    .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
-    .limit(1);
-  if (!g) return; // ungültige groupId (manipuliert) → No-op statt FK-500
-  await db.insert(financeBoardAccess).values({ financeBoardId: id, groupId, accessLevel }).onConflictDoUpdate({ target: [financeBoardAccess.financeBoardId, financeBoardAccess.groupId], set: { accessLevel } });
-  rev(id);
+  let saved = false;
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id);
+      const [g] = await tx
+        .select({ id: groups.id })
+        .from(groups)
+        .where(trashAnd(activeRows.groups, eq(groups.id, groupId)))
+        .limit(1);
+      if (!g) return;
+      await tx.insert(financeBoardAccess).values({ financeBoardId: id, groupId, accessLevel }).onConflictDoUpdate({ target: [financeBoardAccess.financeBoardId, financeBoardAccess.groupId], set: { accessLevel } });
+      saved = true;
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
+  if (saved) rev(id);
 }
 
 export async function removeFinanceAccessAction(
@@ -291,14 +387,22 @@ export async function removeFinanceAccessAction(
 ): Promise<void> {
   await requireFinanceManage(id);
   if (parseDbId(accessId) == null) return;
-  await db
-    .delete(financeBoardAccess)
-    .where(
-      and(
-        eq(financeBoardAccess.id, accessId),
-        eq(financeBoardAccess.financeBoardId, id),
-      ),
-    );
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id);
+      await tx
+        .delete(financeBoardAccess)
+        .where(
+          and(
+            eq(financeBoardAccess.id, accessId),
+            eq(financeBoardAccess.financeBoardId, id),
+          ),
+        );
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
   rev(id);
 }
 
@@ -362,16 +466,20 @@ async function planItemBoardId(itemId: number): Promise<number | null> {
 
 type PlanTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-/** Serialisiert Planänderungen gegen ein paralleles Sperren der Finanzübersicht. */
-async function lockOpenFinanceBoard(tx: PlanTx, fbId: number): Promise<void> {
+/** Serialisiert Änderungen gegen ein paralleles Sperren der Finanzübersicht. */
+async function lockOpenFinanceBoard(tx: PlanTx, fbId: number, requireLegacy = false) {
   const [fb] = await tx
-    .select({ id: financeBoards.id, closedAt: financeBoards.closedAt })
+    .select({ id: financeBoards.id, closedAt: financeBoards.closedAt, legacySources: financeBoards.legacySources, cashbookId: financeBoards.cashbookId })
     .from(financeBoards)
     .where(trashAnd(activeRows.financeBoards, eq(financeBoards.id, fbId)))
     .for("share");
   if (!fb || fb.closedAt) {
     throw new PlanItemError("Diese Finanzübersicht ist abgeschlossen und kann nicht mehr geändert werden.");
   }
+  if (requireLegacy && !fb.legacySources) {
+    throw new PlanItemError(LEGACY_FINANCE_ONLY);
+  }
+  return fb;
 }
 
 /** Summe der davon-Beträge eines Haushaltstitels (innerhalb der Transaktion gelesen). */
@@ -578,6 +686,14 @@ export async function updateFinanceAccessLevelAction(id: number, accessId: numbe
   await requireFinanceManage(id);
   const accessLevel = parseAccessLevel(formData.get("accessLevel"));
   if (!accessLevel || parseDbId(accessId) == null) return;
-  await db.update(financeBoardAccess).set({ accessLevel }).where(and(eq(financeBoardAccess.id, accessId), eq(financeBoardAccess.financeBoardId, id)));
+  try {
+    await db.transaction(async (tx) => {
+      await lockOpenFinanceBoard(tx, id);
+      await tx.update(financeBoardAccess).set({ accessLevel }).where(and(eq(financeBoardAccess.id, accessId), eq(financeBoardAccess.financeBoardId, id)));
+    });
+  } catch (error) {
+    if (error instanceof PlanItemError) return;
+    throw error;
+  }
   rev(id);
 }

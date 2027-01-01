@@ -7,7 +7,7 @@ import { z } from "zod";
 import { db, schema, withConnection } from "@/lib/db";
 import { cashbookArchive, cashbookArchiveJobs, cashbookActivity, cashbookEntries, cashbooks, cashbookSupplementArchives, cashbookSupplements, users, type User } from "@/lib/db/schema";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
-import { isSafeExternalUrl, sameOrigin } from "@/lib/url-guard";
+import { isSafeExternalUrl, isSafeNextcloudFolder, sameOrigin } from "@/lib/url-guard";
 import { uploadAntragArchive, testConnection } from "@/lib/nextcloud";
 import { withDeliverySlot } from "@/lib/nextcloud-delivery";
 import { sanitizeSegment } from "@/lib/attachment-organization";
@@ -42,6 +42,7 @@ export async function saveCashbookArchive(user: User, bookId: number, revision: 
  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Bitte die Einstellungen neu laden.");
  if (input.ncUrl && (!isSafeExternalUrl(input.ncUrl) || new URL(input.ncUrl).protocol !== "https:")) throw new Error("Bitte eine öffentliche HTTPS-WebDAV-URL eingeben.");
  if ([input.ncUrl,input.ncUsername,input.ncPassword,input.targetFolder].some(value => /[\x00-\x1f\x7f]/.test(value))) throw new Error("URL, Benutzername, Passwort und Stammordner dürfen keine Steuerzeichen enthalten.");
+ if (input.targetFolder && !isSafeNextcloudFolder(input.targetFolder)) throw new Error("Stammordner darf keine ungültigen Pfadsegmente (., .., \\, ?, #) enthalten.");
  await requireArchiveOwner(user, bookId);
  await db.transaction(async tx => {
   const [person] = await tx.select().from(users).where(eq(users.id,user.id)).for("share");
@@ -52,7 +53,7 @@ export async function saveCashbookArchive(user: User, bookId: number, revision: 
   if(book.ownerId!==person.id&&!(person.role==="admin"&&await isSystemOwned(book,tx)))throw new Error("Nur der Eigentümer kann die Nextcloud-Archivierung verwalten.");
   const [current] = await tx.select().from(cashbookArchive).where(eq(cashbookArchive.cashbookId,bookId));
   if ((current?.revision ?? 0) !== revision) throw new Error("Die Archiv-Einstellungen wurden geändert. Bitte neu laden.");
-  if (!input.ncPassword && current?.ncPasswordEnc && !sameOrigin(input.ncUrl || null, current.ncUrl)) throw new Error("Bei einer anderen Nextcloud-Adresse bitte das App-Passwort erneut eingeben.");
+  if (!input.ncPassword && current?.ncPasswordEnc && (!sameOrigin(input.ncUrl || null, current.ncUrl) || (!!input.ncUsername && input.ncUsername !== current.ncUsername))) throw new Error("Bei einer anderen Nextcloud-Adresse oder einem anderen Benutzer bitte das App-Passwort erneut eingeben.");
   const password = input.ncPassword ? encryptSecret(input.ncPassword) : current?.ncPasswordEnc ?? null;
   if (input.enabled && (!input.ncUrl || !input.ncUsername || !password || !input.targetFolder)) throw new Error("Zum Aktivieren bitte WebDAV-URL, Benutzername, Passwort und Stammordner angeben.");
   const config = { enabled:input.enabled,ncUrl:input.ncUrl||null,ncUsername:input.ncUsername||null,ncPasswordEnc:password,targetFolder:input.targetFolder||null,revision:revision+1 };

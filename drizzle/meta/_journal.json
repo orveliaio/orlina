@@ -1065,6 +1065,13 @@
       "when": 1797778805000,
       "tag": "0151_app_change_topics",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1797778806000,
+      "tag": "0152_audit_round17_hardening",
+      "breakpoints": true
     }
   ]
 }

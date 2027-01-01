@@ -59,7 +59,7 @@ export async function changeOwnership(actor:User,kind:OwnershipKind,id:number,ta
     if(liveActor.role!=="admin"&&!owners.has(actor.id))throw new OwnershipError(denied);
     if(resource.ownerId===await systemUserId(tx))throw new OwnershipError("Dieser Bereich gehört zu einem Haushaltsjahr und damit dem System; die Eigentümerschaft kann nicht geändert werden.");
     if(operation==="add"){
-      const [target]=await tx.select().from(users).where(and(eq(users.id,targetId),eq(users.isActive,true))).for("share");
+      const [target]=await tx.select().from(users).where(and(eq(users.id,targetId),eq(users.isActive,true),eq(users.isSystem,false))).for("share");
       if(!target)throw new OwnershipError("Bitte eine aktive Person auswählen.");
       if(!owners.has(targetId))await tx.insert(m).values({boardId:id,userId:targetId});
       return;

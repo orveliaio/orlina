@@ -18,6 +18,8 @@ function berlinWallTime(isoDay: string, hh: string, mm: string): Date {
     const represented = Date.parse(`${berlinInputDate(new Date(result))}:00Z`);
     result += wall - represented;
   }
+  // Sommerzeitumstellung (z. B. 02:30): existiert nicht, die Schleife endet davor — hinter die Lücke verschieben.
+  if (berlinInputDate(new Date(result)) < target) result += 60 * 60_000;
   return new Date(result);
 }
 

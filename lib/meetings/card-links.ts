@@ -70,12 +70,18 @@ export async function linkCardMeeting(user:User,cardId:number,meetingId:number|n
       if(card.withdrawnAt)throw new Error(WITHDRAWN_PLAN_ERROR);
       const live=await requireMeeting(actor,target.id);
       const [existing]=await tx.select().from(meetingTopics).where(and(activeRows.meetingTopics,eq(meetingTopics.meetingId,live.id),eq(meetingTopics.financeCardId,cardId),eq(meetingTopics.transferred,false)));
-      if(live.state==="closed"&&!existing)throw new Error("Diese Sitzung ist abgeschlossen. Für eine neue Einplanung muss ihre Verwaltung sie zuerst wieder öffnen.");
+      if(live.state==="closed"){
+        const closedError="Diese Sitzung ist abgeschlossen. Für eine neue Einplanung muss ihre Verwaltung sie zuerst wieder öffnen.";
+        if(!existing)throw new Error(closedError);
+        if(!canManageMeeting(actor,live)){
+          const [parent]=existing.parentId!=null?await tx.select({confidential:meetingTopics.confidential}).from(meetingTopics).where(and(activeRows.meetingTopics,eq(meetingTopics.id,existing.parentId))):[];
+          if(existing.confidential||parent?.confidential)throw new Error(closedError);
+        }
+      }
       if(live.state!=="closed"){
         await touchMeeting(tx,live.id);
         let [root]=await tx.select().from(meetingTopics).where(and(activeRows.meetingTopics,eq(meetingTopics.meetingId,live.id),eq(meetingTopics.isFinanceTopic,true),eq(meetingTopics.transferred,false)));
-        if(root?.confidential&&!canManageMeeting(actor,live))throw new Error("Der Finanzanträge-TOP ist für dich nicht zugänglich.");
-        if(existing?.confidential&&!canManageMeeting(actor,live))throw new Error("Der Finanzantrag-TOP ist für dich nicht zugänglich.");
+        if((root?.confidential||existing?.confidential)&&!canManageMeeting(actor,live))throw new Error("Der Antrag kann derzeit nicht in diese Sitzung eingeplant werden. Bitte wende dich an die Sitzungsverwaltung.");
         const [max]=await tx.select({n:sql<number>`coalesce(max(${meetingTopics.position}),-1)+1`}).from(meetingTopics).where(and(activeRows.meetingTopics,eq(meetingTopics.meetingId,live.id)));
         if(!root)[root]=await tx.insert(meetingTopics).values({meetingId:live.id,title:"Finanzanträge",isFinanceTopic:true,kind:"decision",state:"scheduled",createdBy:actor.id,position:max.n}).returning();
         if(!["scheduled","treated"].includes(root.state))throw new Error("Der Finanzanträge-Haupt-TOP muss zunächst wieder eingeplant werden.");

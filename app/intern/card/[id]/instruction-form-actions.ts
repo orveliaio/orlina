@@ -58,7 +58,7 @@ export async function createInstructionPdfAction(
 
   const [card] = await db.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).limit(1);
   const board = card ? await getBoardById(card.boardId) : null;
-  if (!card || !board || !(await canEditBoard(user, board))) {
+  if (!card || !board || board.inventoryBoardId != null || !(await canEditBoard(user, board))) {
     return { ok: false, error: "Kein Zugriff auf dieses Board." };
   }
   if (card.lockedAt) return { ok: false, error: "Diese Karte ist dauerhaft gesperrt." };

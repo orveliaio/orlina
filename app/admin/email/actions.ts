@@ -49,12 +49,20 @@ export async function verifySmtpAction(_previous: EmailState): Promise<EmailStat
 export async function saveEmailConfirmationAction(kind: "application" | "feedback" | "inventory", resourceId: number, form: FormData): Promise<void> {
   await requireAdmin();
   if (!["application", "feedback", "inventory"].includes(kind) || !Number.isSafeInteger(resourceId) || resourceId < 1 || resourceId > 2147483647) return;
-  const [resource] = kind === "inventory" ? await db.select({ id: inventoryBoards.id }).from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, resourceId))) : await db.select({ id: boards.id }).from(boards).where(trashAnd(activeRows.boards, eq(boards.id, resourceId)));
-  if (!resource) return;
   const enabled = form.get("enabled") === "on";
-  if (kind === "inventory") await db.insert(emailConfirmationSettings).values({ kind, inventoryBoardId: resourceId, enabled }).onConflictDoUpdate({ target: emailConfirmationSettings.inventoryBoardId, set: { enabled } });
-  else await db.insert(emailConfirmationSettings).values({ kind, boardId: resourceId, enabled }).onConflictDoUpdate({ target: [emailConfirmationSettings.boardId, emailConfirmationSettings.kind], set: { enabled } });
-  revalidatePath("/admin/email");
+  const saved = await db.transaction(async (tx) => {
+    if (kind === "inventory") {
+      const [inv] = await tx.select({ id: inventoryBoards.id }).from(inventoryBoards).where(trashAnd(activeRows.inventoryBoards, eq(inventoryBoards.id, resourceId))).for("share");
+      if (!inv) return false;
+      await tx.insert(emailConfirmationSettings).values({ kind, inventoryBoardId: resourceId, enabled }).onConflictDoUpdate({ target: emailConfirmationSettings.inventoryBoardId, set: { enabled } });
+      return true;
+    }
+    const [board] = await tx.select({ id: boards.id, closedAt: boards.closedAt }).from(boards).where(trashAnd(activeRows.boards, eq(boards.id, resourceId))).for("share");
+    if (!board || board.closedAt) return false;
+    await tx.insert(emailConfirmationSettings).values({ kind, boardId: resourceId, enabled }).onConflictDoUpdate({ target: [emailConfirmationSettings.boardId, emailConfirmationSettings.kind], set: { enabled } });
+    return true;
+  });
+  if (saved) revalidatePath("/admin/email");
 }
 export async function retryFailedEmailsAction(): Promise<void> {
   await requireAdmin();

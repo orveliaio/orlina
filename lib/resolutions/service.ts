@@ -14,7 +14,7 @@ import { typedConfirmationError } from "@/lib/confirmation";
 import { parseAccessLevel } from "@/lib/access-level";
 import { berlinInputDate } from "@/lib/meetings/validation";
 import { requireMeeting } from "@/lib/meetings/access";
-import { formatResolutionNumber, parseNumbering, type ResolutionNumbering } from "./numbering";
+import { formatResolutionNumber, NUMBERING_LIMITS, parseNumbering, type ResolutionNumbering } from "./numbering";
 import { ResolutionError, requireRegister } from "./access";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -158,14 +158,14 @@ export async function addRegisterAccess(user: User, registerId: number, subject:
   await db.transaction(async (tx) => {
     await liveUser(tx, user, true);
     await lockRegister(tx, registerId);
-    if (userId !== null) {
-      const [target] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, userId), eq(users.isActive, true), eq(users.isSystem, false)));
+    if (valid(userId)) {
+      const [target] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, userId!), eq(users.isActive, true), eq(users.isSystem, false)));
       if (!target) throw new ResolutionError("Die Person ist nicht verfügbar.");
-      await tx.insert(resolutionRegisterAccess).values({ registerId, userId, accessLevel }).onConflictDoUpdate({ target: [resolutionRegisterAccess.registerId, resolutionRegisterAccess.userId], set: { accessLevel } });
+      await tx.insert(resolutionRegisterAccess).values({ registerId, userId: userId!, accessLevel }).onConflictDoUpdate({ target: [resolutionRegisterAccess.registerId, resolutionRegisterAccess.userId], set: { accessLevel } });
     } else {
       const [target] = await tx.select({ id: groups.id }).from(groups).where(and(activeRows.groups, eq(groups.id, groupId!)));
       if (!target) throw new ResolutionError("Die Gruppe ist nicht verfügbar.");
-      await tx.insert(resolutionRegisterAccess).values({ registerId, groupId, accessLevel }).onConflictDoUpdate({ target: [resolutionRegisterAccess.registerId, resolutionRegisterAccess.groupId], set: { accessLevel } });
+      await tx.insert(resolutionRegisterAccess).values({ registerId, groupId: groupId!, accessLevel }).onConflictDoUpdate({ target: [resolutionRegisterAccess.registerId, resolutionRegisterAccess.groupId], set: { accessLevel } });
     }
   });
 }
@@ -256,9 +256,10 @@ export async function createResolution(user: User, registerId: number, input: Re
     // Bereits vergebene Nummern (z. B. nach Zurücksetzen des Zählers) werden übersprungen.
     while ((await tx.select({ id: resolutions.id }).from(resolutions).where(and(eq(resolutions.registerId, registerId), eq(resolutions.number, number))).limit(1)).length) {
       counter += 1;
+      if (counter > NUMBERING_LIMITS.next) throw new ResolutionError("Die maximale Beschlussnummer (999.999.999) dieses Unterregisters ist erreicht.");
       number = formatResolutionNumber({ prefix: register.numberPrefix, separator: register.numberSeparator, padding: register.numberPadding, code: register.numberCode }, counter);
     }
-    await tx.update(resolutionRegisters).set({ numberNext: counter + 1 }).where(eq(resolutionRegisters.id, registerId));
+    await tx.update(resolutionRegisters).set({ numberNext: Math.min(counter + 1, NUMBERING_LIMITS.next) }).where(eq(resolutionRegisters.id, registerId));
     const [row] = await tx.insert(resolutions).values({ ...values, registerId, number, createdBy: actor.id, updatedBy: actor.id }).returning({ id: resolutions.id });
     await tx.insert(resolutionActivity).values({ resolutionId: row.id, userId: actor.id, type: "created", detail: `Beschluss ${number} angelegt.` });
     return { id: row.id, number };
