@@ -30,6 +30,7 @@ import { isCalendarDateTime, LOAN_TEXT_LIMITS } from "@/lib/inventory-input";
 import { sanitizeSingleLine } from "@/lib/text";
 import { emailAddressSchema } from "@/lib/email-validation";
 import { publicBaseUrl } from "@/lib/public-api";
+import { logUnexpected } from "@/lib/reports/errors";
 
 // Eingaben werden bei einem Fehler zurückgegeben, damit das Formular sie behält.
 export type RequestValues = {
@@ -234,7 +235,10 @@ export async function createInventoryLoanRequestAction(
         values,
       };
     }
-    throw e;
+    // Öffentlicher Weg: nur Fehlerart und Code protokollieren (Datenbankfehler enthalten die Angaben der Anfrage)
+    // und die Eingaben stehen lassen statt einer Fehlerseite.
+    logUnexpected("inventory-request", e);
+    return { error: "Die Anfrage konnte nicht gespeichert werden. Bitte versuche es erneut.", values };
   }
 
   // Außerhalb des try/catch: redirect() signalisiert über eine Exception.

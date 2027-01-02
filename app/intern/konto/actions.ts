@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Orvelia
 
 "use server";
+import { processState } from "@/lib/process-state";
 import { typedConfirmationError } from "@/lib/confirmation";
 
 import { and, eq, sql } from "drizzle-orm";
@@ -118,9 +119,22 @@ export async function resyncProfileAction(): Promise<{
   error?: string;
 }> {
   const user = await requireUser();
-  if (!(await allowRequest("resync", 5, 60_000))) {
+  if (!(await allowRequest(`resync:${user.id}`, 5, 60_000))) {
     return { ok: false, error: "Zu viele Versuche. Bitte kurz warten." };
   }
+  // Zwei gleichzeitige Abgleiche (zwei Tabs) lösten dasselbe Refresh-Token zweimal ein; ein SSO mit
+  // Wiederverwendungserkennung widerruft dann die ganze Anmeldung.
+  const running = processState("profile-resync", () => ({ users: new Set<number>() })).users;
+  if (running.has(user.id)) return { ok: false, error: "Der Abgleich läuft bereits. Bitte kurz warten." };
+  running.add(user.id);
+  try {
+    return await resyncProfile(user);
+  } finally {
+    running.delete(user.id);
+  }
+}
+
+async function resyncProfile(user: Awaited<ReturnType<typeof requireUser>>): Promise<{ ok: boolean; error?: string }> {
   const session = await getSession();
   let accessToken=session.accessToken;
   if(session.refreshToken){

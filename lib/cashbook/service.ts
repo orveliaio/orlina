@@ -12,7 +12,7 @@ import {snapshotCashbookSources,mergeSourceSnapshots,verifyCashbookFiles} from "
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { accounts, attachments, cards, cashbooks, cashbookAccess, cashbookEntries, cashbookActivity, users, groups, type User } from "@/lib/db/schema";
+import { accounts, attachments, boards, cards, cashbooks, cashbookAccess, cashbookEntries, cashbookActivity, users, groups, type User } from "@/lib/db/schema";
 import { cashbookAccountYearTaken } from "@/lib/finance-accounts";
 import { validateCashbookBudgetTitle } from "@/lib/budget-title-catalog";
 import { canAccessFinanceBoard, getFinanceBoardById } from "@/lib/finance";
@@ -39,11 +39,23 @@ export async function saveCashbookConfig(user: User, id: number, revision: numbe
     throw new Error("Rollen erfordern aktuellen Schreibzugriff."); if (config.speakerId && config.speakerId === config.financeId)
     throw new Error("Die beiden Rollen müssen unterschiedliche Personen sein."); if (!validPurpose(config.purposeTemplate))
     throw new Error("Ungültige Verwendungszweck-Vorlage."); if (config.sourceBoardIds.length > 100)
-    throw new Error("Zu viele Antragsboards."); for (const boardId of config.sourceBoardIds) {
+    throw new Error("Zu viele Antragsboards.");
+// Nur neu gewählte Boards prüfen: Ein bereits gespeichertes Board, das inzwischen im Papierkorb liegt oder für diese
+// Person nicht mehr freigegeben ist, steht nicht in der Auswahl und blockierte sonst jedes Speichern. Endgültig
+// gelöschte Boards entfallen dabei.
+const storedSources = new Set(book.config.sourceBoardIds), sourceBoardIds: number[] = [];
+for (const boardId of [...new Set(config.sourceBoardIds)]) {
+    if (storedSources.has(boardId)) {
+        const [existing] = await db.select({ id: boards.id }).from(boards).where(eq(boards.id, boardId)).limit(1);
+        if (existing) sourceBoardIds.push(boardId);
+        continue;
+    }
     const source = await getBoardById(boardId);
     if (!source?.isApplicationBoard || !await canAccessBoard(user, source))
         throw new Error("Bitte nur zugängliche Antragsboards auswählen.");
+    sourceBoardIds.push(boardId);
 }
+config = { ...config, sourceBoardIds };
 if (financeBoardId !== undefined && financeBoardId !== null && financeBoardId !== book.financeBoardId) {
  if(!Number.isSafeInteger(financeBoardId)||financeBoardId<1||financeBoardId>2147483647)throw new Error("Ungültiges Finanzboard.");
  const source=await getFinanceBoardById(financeBoardId);
@@ -140,6 +152,13 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
 }) {
     const { book, permission, entry:sourceEntry } = await requireCashbookEntry(user, id);
     if (book.closedAt) throw new Error("Dieses Kassenbuch ist für das Haushaltsjahr gesperrt.");
+    // Nur die Rückgabe hat eine Begründung. Der Verlauf ist unveränderlich: Ein ungeprüfter, beliebig langer Text
+    // an jeder Aktion (auch dem Abhaken der Bürokraft) ließe sich nie mehr entfernen.
+    let comment: string | null = null;
+    if (action === "return") {
+        if (typeof options.comment !== "string" || options.comment.length > 4000) throw new Error("Bitte eine Begründung mit höchstens 4.000 Zeichen angeben.");
+        comment = sanitizeMultiLine(options.comment).trim() || null;
+    }
     if(action==="submit"||action==="authorize")await verifyCashbookFiles(sourceEntry.files);
     await db.transaction(async (tx) => {
         const [lockedBook] = await tx.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id, book.id))).for(action === "authorize" ? "update" : "share");
@@ -167,7 +186,7 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
         else if (action === "return") {
             // Kann die zugewiesene Person nicht mehr unterschreiben, holen anlegende Person oder Verwaltung den Vorgang zurück.
             const blocked = !writers.some(u => u.id === entry.secondSignerId);
-            if (!writable || entry.state !== "submitted" || !(entry.secondSignerId === user.id || blocked && (entry.creatorId === user.id || permission === "manage")) || !options.comment?.trim())
+            if (!writable || entry.state !== "submitted" || !(entry.secondSignerId === user.id || blocked && (entry.creatorId === user.id || permission === "manage")) || !comment)
                 throw new Error("Zurückgeben erfordert die zugewiesene zweite Person und eine Begründung.");
             update = { ...update, state: "draft", firstSignedAt: null, secondSignedAt: null, files: replaceInstructionFiles(entry.files) };
         }
@@ -200,13 +219,13 @@ export async function transitionCashbook(user: User, id: number, revision: numbe
             update = { ...update, bookingDate: options.date };
         }
         await tx.update(cashbookEntries).set(update).where(eq(cashbookEntries.id, id));
-        await activity(tx, user, book.id, id, action, { before: { state: entry.state, bookingDate: entry.bookingDate, officeDone: entry.officeDone, secondSignerId: entry.secondSignerId, ...(action === "takeOver" ? { creatorId: entry.creatorId } : {}) }, after: update, comment: options.comment ?? null });
+        await activity(tx, user, book.id, id, action, { before: { state: entry.state, bookingDate: entry.bookingDate, officeDone: entry.officeDone, secondSignerId: entry.secondSignerId, ...(action === "takeOver" ? { creatorId: entry.creatorId } : {}) }, after: update, comment });
     });
     if(action==="return"||action==="takeOver")await removeReplacedInstructions(sourceEntry.files);
     if(action==="bookingDate"||action==="authorize")await syncCashbookDocuments(id).catch(()=>{});
     if(action==="bookingDate")await waitForDelivery(maybeArchiveCashbookEntry(id).catch(error=>console.error(`[cashbook-archive] Entry #${id} remains queued`,error instanceof Error?error.name:"Error")));
 }
-export async function correctCashbookEntry(user: User, id: number, revision: number, raw: unknown, reason: string, confirmation: string) { const { entry, book } = await requireCashbookEntry(user, id); await requireCashbook(user, book.id, "write"); if (!reason.trim() || reason.length > 4000 || confirmation !== "BESTÄTIGEN")
+export async function correctCashbookEntry(user: User, id: number, revision: number, raw: unknown, reason: string, confirmation: string) { reason = typeof reason === "string" ? sanitizeMultiLine(reason).trim() : ""; const { entry, book } = await requireCashbookEntry(user, id); await requireCashbook(user, book.id, "write"); if (!reason.trim() || reason.length > 4000 || confirmation !== "BESTÄTIGEN")
     throw new Error("Bitte die Korrektur begründen und BESTÄTIGEN eingeben.");
     // Einnahmen behalten ihre Art und ihren Buchungstag; korrigierbar sind Betrag, Einnahmetitel, „Erhalten von“ und Zweck.
     const income = entry.kind === "income";

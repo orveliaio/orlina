@@ -47,23 +47,26 @@ export async function submitPublicAction(token: string, _prev: PublicUploadState
   if (cardId == null) return { error: "Antrag nicht gefunden." };
   const purpose = formData.get("purpose");
   if (purpose !== "receipt" && purpose !== "resubmission") return { error: "Bitte den Einreichungsbereich auswählen." };
+  let result: Awaited<ReturnType<typeof submitPublicWorkflow>>;
   try {
-    const result = await submitPublicWorkflow(cardId, purpose);
-    await logActivity(cardId, null, "status", purpose === "receipt" ? "Quittung eingereicht (öffentlich)" : "Nachreichung eingereicht (öffentlich)");
-    if (result.target != null) {
-      await applyStatusTriggerAssignments(cardId, result.target, ["receipt"]);
-      await archiveAfterCommit(cardId);
-    } else if (purpose === "receipt") {
-      await applyTriggerAssignments(cardId, ["receipt"]);
-    } else if (purpose === "resubmission") {
-      await applyTriggerAssignments(cardId, ["resubmit"]);
-    }
-    revalidatePath(`/status/${token}`);
-    revalidatePath(`/intern/board/${result.boardId}`);
-    return { success: "Eingereicht. Vielen Dank!" };
+    result = await submitPublicWorkflow(cardId, purpose);
   } catch (e) {
     if (e instanceof PublicWorkflowError) return { error: e.message };
     logUnexpected("status-submit", e);
     return { error: "Einreichen konnte nicht abgeschlossen werden. Bitte den Status prüfen." };
   }
+  // Die Einreichung ist gespeichert. Scheitert ein Folgeschritt, laufen die übrigen trotzdem, und die Person
+  // erhält keine Fehlermeldung zu etwas, das bereits gilt.
+  const target = result.target;
+  const after = async (work: () => Promise<unknown>) => { try { await work(); } catch (e) { logUnexpected("status-submit-after", e); } };
+  await after(() => logActivity(cardId, null, "status", purpose === "receipt" ? "Quittung eingereicht (öffentlich)" : "Nachreichung eingereicht (öffentlich)"));
+  if (target != null) {
+    await after(() => applyStatusTriggerAssignments(cardId, target, ["receipt"]));
+    await after(() => archiveAfterCommit(cardId));
+  } else {
+    await after(() => applyTriggerAssignments(cardId, [purpose === "receipt" ? "receipt" : "resubmit"]));
+  }
+  revalidatePath(`/status/${token}`);
+  revalidatePath(`/intern/board/${result.boardId}`);
+  return { success: "Eingereicht. Vielen Dank!" };
 }

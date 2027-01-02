@@ -11,6 +11,7 @@ import {getVisibleFieldKeys} from "@/lib/board-fields";
 import {sanitizeMultiLine} from "@/lib/text";
 import {financeMotionFields,validFinanceMotion} from "./finance-motion";
 import { touchMeeting } from "./service";
+import { lockColumnOrder } from "@/lib/card-move";
 import { lockFinanceMeetings,scheduleFinancialCard,finishFinancialMove } from "./finance-status";
 
 export async function saveFinanceConfiguration(user:User,areaId:number,boardId:number|null,sourceIds:number[],targetId:number|null,motionTemplate?:string) {
@@ -69,6 +70,8 @@ export async function planFinanceCard(user:User,topicId:number,cardId:number,rev
     const [parent]=await tx.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.id,topicId)));
     if(!parent?.isFinanceTopic||parent.parentId!=null||!["scheduled","treated"].includes(parent.state))throw new MeetingError("Der Finanzanträge-TOP wurde geändert. Bitte neu laden.");
     const [area]=await tx.select().from(meetingAreas).where(eq(meetingAreas.id,meeting.areaId)).for("share");
+    // Die Karte wechselt die Spalte: Spaltenordnung vor Board und Karte sperren, wie `moveCard`.
+    if(area?.financeBoardId!=null)await lockColumnOrder(tx,area.financeBoardId);
     const [board]=area?.financeBoardId==null?[]:await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id,area.financeBoardId))).for("share");
     if(!board||board.inventoryBoardId!=null||!await canAccessBoard(user,board,"write"))throw new MeetingError("Zum Einplanen ist Schreibzugriff auf das Antragsboard erforderlich.");
     const [target]=area.financeTargetStatusId==null?[]:await tx.select().from(boardStatuses).where(trashAnd(activeRows.boardStatuses, and(eq(boardStatuses.id,area.financeTargetStatusId),eq(boardStatuses.boardId,board.id)))).for("share");

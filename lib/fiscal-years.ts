@@ -14,7 +14,7 @@ import { byText } from "@/lib/db/sort";
 import {
   accounts, applicationPdfJobs, applicationVersions, archiveAccess, boardAccounts, boardInstructionForms, boardOwners, boardStatuses, boards, cardActivity, cards, cashbookAccess, cashbookActivity,
   cashbookArchive, cashbookArchiveJobs, cashbookDocumentJobs, cashbookEntries, cashbooks, cashbookSupplementArchives, financeBoards, fiscalYearAccounts,
-  financeBoardOwners, financePlanItems, fiscalYears, groups, nextcloudArchiveJobs, trashEntries, users, type Board, type User,
+  financeBoardOwners, financePlanItems, financeTemplates, fiscalYears, groups, nextcloudArchiveJobs, trashEntries, users, type Board, type User,
 } from "@/lib/db/schema";
 import { isAccountYearArchived } from "@/lib/archive-access";
 export { isArchiveReader, isFiscalYearArchived, isAccountYearArchived } from "@/lib/archive-access";
@@ -24,7 +24,8 @@ import { copyFinanceTemplate } from "@/lib/finance-template-copy";
 import { loadFinanceData, type ExpenseView } from "@/lib/finance-data";
 import { cashbookAccountYearTaken, accountYearTaken } from "@/lib/finance-accounts";
 import { getCashbookBudgetTitles } from "@/lib/budget-title-catalog";
-import { cardPlanYears, cardPlannedAccountIds, closedAccountYears } from "@/lib/finance-accounts";
+import { cardPlanYears, cardPlannedAccountIds, closedAccountYears, YEAR_CASHBOOK_CLOSED_MESSAGE, yearHasClosedCashbook } from "@/lib/finance-accounts";
+import { counted } from "@/lib/plural";
 import { formatCents } from "@/lib/money";
 
 export class FiscalYearError extends Error {}
@@ -158,6 +159,9 @@ export async function addYearAccount(user: User, yearId: number, accountId: numb
       const [fb] = await tx.insert(financeBoards).values({ name: `${account.name} ${year.year}`.slice(0, 120), ownerId: await systemUserId(tx), legacySources: false, accountId, year: year.year }).returning();
       if (options.templateId != null) {
         if (!validId(options.templateId)) throw new FiscalYearError("Ungültige Haushaltsplan-Vorlage.");
+        // Eine inzwischen gelöschte Vorlage ergäbe stillschweigend eine Finanzübersicht ohne Haushaltsplan.
+        const [template] = await tx.select({ id: financeTemplates.id }).from(financeTemplates).where(and(activeRows.financeTemplates, eq(financeTemplates.id, options.templateId))).for("share");
+        if (!template) throw new FiscalYearError("Die Haushaltsplan-Vorlage ist nicht mehr verfügbar. Bitte neu laden.");
         await copyFinanceTemplate(tx, options.templateId, fb.id);
       }
     }
@@ -340,6 +344,7 @@ export async function assignBoardToYear(user: User, boardId: number, yearId: num
     if (!board?.isApplicationBoard || board.inventoryBoardId != null) throw new FiscalYearError("Nur Antragsboards können einem Haushaltsjahr zugeordnet werden.");
     if (board.fiscalYearId != null) throw new FiscalYearError("Dieses Antragsboard gehört bereits zu einem Haushaltsjahr.");
     if (board.closedAt) throw new FiscalYearError("Dieses Antragsboard ist gesperrt.");
+    if (await yearHasClosedCashbook(year, tx)) throw new FiscalYearError(YEAR_CASHBOOK_CLOSED_MESSAGE);
     // Karten des Boards sperren und prüfen, ob eine Umstellung des Planungsjahres
     // bereits gesperrte Finanzübersichten (altes oder neues Jahr) nachträglich verändern würde.
     const boardCards = await tx
@@ -425,6 +430,17 @@ export async function transferCards(user: User, cardIds: number[], targetBoardId
     const [status] = await tx.select().from(boardStatuses).where(and(activeRows.boardStatuses, eq(boardStatuses.id, targetStatusId), eq(boardStatuses.boardId, target.id)));
     if (!status) throw new FiscalYearError("Bitte eine Spalte des Zielboards wählen.");
     const allowed = (await tx.select({ accountId: boardAccounts.accountId }).from(boardAccounts).where(eq(boardAccounts.boardId, target.id))).map(row => row.accountId);
+    // Wie beim Zuordnen eines Boards: Der Übertrag verschiebt Einplanungen aus dem bisherigen ins Zieljahr und
+    // darf keine bereits gesperrte Finanzübersicht eines der beiden Jahre nachträglich verändern.
+    const planYears = await cardPlanYears(ids, tx);
+    const plannedAccounts = await cardPlannedAccountIds(ids, tx);
+    const pairs: { accountId: number; year: number }[] = [];
+    for (const [cardId, accountIds] of plannedAccounts) {
+      const from = planYears.get(cardId);
+      for (const accountId of accountIds) pairs.push({ accountId, year: targetYear.year }, ...(from == null ? [] : [{ accountId, year: from }]));
+    }
+    const blockedYear = await closedAccountYears(pairs, tx);
+    if (blockedYear != null) throw new FiscalYearError(`Der Übertrag ist nicht möglich, weil mindestens eine Karte in eine bereits gesperrte Finanzübersicht (${blockedYear}) einfließt.`);
     const hints: string[] = [];
     const [{ value: maxPosition }] = await tx.select({ value: max(cards.position) }).from(cards).where(and(eq(cards.boardId, target.id), eq(cards.statusId, status.id)));
     let position = (maxPosition ?? -1) + 1;
@@ -439,7 +455,8 @@ export async function transferCards(user: User, cardIds: number[], targetBoardId
       if (finalStatusIds(source).includes(card.statusId)) throw new FiscalYearError(`Karte ${card.number ?? card.id} ist bereits abgeschlossen, verfallen, abgelehnt oder zurückgezogen.`);
       await tx.execute(sql`select set_config('orlina.year_transfer', ${String(card.id)}, true)`);
       // Alt-Archivierung (Done-Sweep vor Umwandlung) beim Übertrag auf ein neues Antragsboard aufheben.
-      await tx.update(cards).set({ boardId: target.id, statusId: status.id, position: position++, archivedAt: null, doneSince: null, updatedAt: new Date() }).where(eq(cards.id, card.id));
+      // Wie jeder Spaltenwechsel hebt der Übertrag „Nachgereicht“ auf (gesperrte Karten: das Feld ist eingefroren).
+      await tx.update(cards).set({ boardId: target.id, statusId: status.id, position: position++, archivedAt: null, doneSince: null, updatedAt: new Date(), ...(card.lockedAt ? {} : { resubmittedAt: null }) }).where(eq(cards.id, card.id));
       await tx.execute(sql`select set_config('orlina.year_transfer', '', true)`);
       // Dateien im Papierkorb gehören zum Board der Karte: Sonst blieben sie dort unwiederbringlich liegen und verhinderten das Sperren.
       await tx.execute(sql`update trash_entries set context = jsonb_set(context, '{boardId}', to_jsonb(${target.id}::integer)) where kind = 'attachment' and state in ('trashed', 'purging') and context->>'cardId' = ${String(card.id)}`);
@@ -520,7 +537,7 @@ export async function moveCashbookEntries(user: User, entryIds: number[], target
       await tx.execute(sql`select set_config('orlina.year_move', '', true)`);
       await cashbookActivityEntry(tx, user, target.id, entry.id, "year_move", { comment: `Aus „${source.name}“ (${source.year}) unverändert übernommen.`, before: { cashbookId: source.id }, after: { cashbookId: target.id } });
     }
-    await cashbookActivityEntry(tx, user, source.id, null, "year_move", { comment: `${moving.size} Vorgang/Vorgänge in „${target.name}“ (${target.year}) verschoben: ${[...moving.values()].map(item => item.bookingNumber ?? item.data.number).join(", ")}` });
+    await cashbookActivityEntry(tx, user, source.id, null, "year_move", { comment: `${counted(moving.size, "Vorgang", "Vorgänge")} in „${target.name}“ (${target.year}) verschoben: ${[...moving.values()].map(item => item.bookingNumber ?? item.data.number).join(", ")}` });
     return { target, moved: [...moving.values()] };
   });
   const titles = new Set((await getCashbookBudgetTitles(result.target)).map(option => option.value));
@@ -531,6 +548,17 @@ export async function moveCashbookEntries(user: User, entryIds: number[], target
 // Closing and archive
 // ---------------------------------------------------------------------------
 
+/**
+ * Konten im Papierkorb, auf die der zu sperrende Bestand verweist. Nach der Sperre sind Kontozuordnungen
+ * unveränderlich: Das endgültige Löschen des Kontos scheiterte dann dauerhaft, und wiederherstellen lässt es sich
+ * nach Ablauf der Frist nicht mehr. Die Konten werden gesperrt gelesen, damit ein gleichzeitiges Löschen wartet.
+ */
+async function trashedAccountNames(tx: Tx, used: ReturnType<typeof sql>): Promise<string[]> {
+  const rows = await tx.execute<{ name: string; deleted: boolean }>(sql`select a.name, a.deleted_at is not null as deleted from accounts a where ${used} order by a.id for share of a`);
+  return rows.rows.filter(row => row.deleted).map(row => row.name);
+}
+const trashedAccountsProblem = (names: string[]) => `${names.length === 1 ? "Ein verwendetes Konto liegt" : "Verwendete Konten liegen"} im Papierkorb: ${names.join(", ")}. Bitte dort zuerst wiederherstellen oder endgültig löschen.`;
+
 async function boardBlockers(tx: Tx, board: Board) {
   const problems: string[] = [];
   const roleIssues = await boardRoleIssues(board, tx);
@@ -538,7 +566,7 @@ async function boardBlockers(tx: Tx, board: Board) {
   const finals = finalStatusIds(board);
   const open = await tx.select({ id: cards.id, number: cards.number, statusId: cards.statusId }).from(cards).where(and(isNull(cards.deletedAt), eq(cards.boardId, board.id)));
   const pending = open.filter(card => !finals.includes(card.statusId));
-  if (pending.length) problems.push(`${pending.length} Karte(n) stehen nicht in „Zahlungen abgeschlossen“, „Verfallen“, „Abgelehnt“ oder „Zurückgezogen“: ${pending.slice(0, 10).map(card => card.number ?? `#${card.id}`).join(", ")}${pending.length > 10 ? " …" : ""}.`);
+  if (pending.length) problems.push(`${counted(pending.length, "Karte steht", "Karten stehen")} nicht in „Zahlungen abgeschlossen“, „Verfallen“, „Abgelehnt“ oder „Zurückgezogen“: ${pending.slice(0, 10).map(card => card.number ?? `#${card.id}`).join(", ")}${pending.length > 10 ? " …" : ""}.`);
   const bin = await tx.select({ id: trashEntries.id }).from(trashEntries).where(and(inArray(trashEntries.kind, ["card", "attachment"]), inArray(trashEntries.state, ["trashed", "purging"]), sql`${trashEntries.context}->>'boardId' = ${String(board.id)}`)).limit(1);
   const trashedCards = await tx.select({ id: cards.id }).from(cards).where(and(eq(cards.boardId, board.id), isNotNull(cards.deletedAt))).limit(1);
   if (bin.length || trashedCards.length) problems.push("Im Papierkorb des Boards liegen noch Karten oder Dateien. Bitte wiederherstellen oder endgültig löschen.");
@@ -548,6 +576,8 @@ async function boardBlockers(tx: Tx, board: Board) {
   const pdfs = await tx.select({ id: applicationPdfJobs.versionId }).from(applicationPdfJobs).innerJoin(applicationVersions, eq(applicationVersions.id, applicationPdfJobs.versionId)).innerJoin(cards, eq(cards.id, applicationVersions.cardId)).where(eq(cards.boardId, board.id)).limit(1);
   if (pdfs.length) problems.push("Für Anträge dieses Boards werden noch Antrags-PDFs erzeugt. Bitte kurz warten.");
   const routed = await tx.execute<{ name: string }>(sql`select name from locations where enabled and deleted_at is null and target_board_id = ${board.id} union all select name from feedback_areas where enabled and deleted_at is null and target_board_id = ${board.id}`);
+  const trashedAccounts = await trashedAccountNames(tx, sql`a.id = ${board.defaultAccountId} or a.id in (select c.account_id from cards c where c.board_id = ${board.id} and c.account_id is not null)`);
+  if (trashedAccounts.length) problems.push(trashedAccountsProblem(trashedAccounts));
   if (routed.rows.length) problems.push(`Öffentliche Formulare leiten noch auf dieses Board: ${routed.rows.map(row => row.name).join(", ")}. Bitte dort zuerst ein anderes Ziel wählen oder den Eintrag deaktivieren.`);
   return problems;
 }
@@ -594,9 +624,9 @@ export async function closeCashbook(user: User, cashbookId: number, confirmation
     if (openBoards.length) problems.push(`Zuerst alle Antragsboards des Jahres sperren: ${openBoards.map(row => row.name).join(", ")}.`);
     const entries = await tx.select().from(cashbookEntries).where(eq(cashbookEntries.cashbookId, book.id));
     const drafts = entries.filter(entry => entry.state !== "posted");
-    if (drafts.length) problems.push(`${drafts.length} Vorgang/Vorgänge sind noch Entwurf oder zur Unterschrift vorgelegt.`);
+    if (drafts.length) problems.push(`${counted(drafts.length, "Vorgang ist", "Vorgänge sind")} noch Entwurf oder zur Unterschrift vorgelegt.`);
     const undated = entries.filter(entry => entry.state === "posted" && entry.bookingDate == null);
-    if (undated.length) problems.push(`${undated.length} Buchung(en) haben noch keinen Buchungstag: ${undated.slice(0, 10).map(entry => entry.bookingNumber ?? entry.data.number).join(", ")}. Buchungstag eintragen oder ins nächste Jahr verschieben.`);
+    if (undated.length) problems.push(`${counted(undated.length, "Buchung hat", "Buchungen haben")} noch keinen Buchungstag: ${undated.slice(0, 10).map(entry => entry.bookingNumber ?? entry.data.number).join(", ")}. Buchungstag eintragen oder ins nächste Jahr verschieben.`);
     const ids = entries.map(entry => entry.id);
     if (ids.length) {
       const documents = await tx.select({ id: cashbookDocumentJobs.entryId }).from(cashbookDocumentJobs).where(and(inArray(cashbookDocumentJobs.entryId, ids), sql`${cashbookDocumentJobs.completedRevision} < ${cashbookDocumentJobs.revision}`)).limit(1);
@@ -658,6 +688,8 @@ export async function closeFinanceBoard(user: User, financeBoardId: number, conf
     // nicht zwischen Berechnung und Sperre durchrutschen können.
     const data = await loadFinanceData(locked, tx);
     const differences = forecastDifferences(data.live, data.actual);
+    const trashedAccounts = await trashedAccountNames(tx, sql`a.id in (select account_id from finance_board_accounts where finance_board_id = ${locked.id} union select account_id from finance_board_expense_accounts where finance_board_id = ${locked.id})`);
+    if (trashedAccounts.length) problems.push(trashedAccountsProblem(trashedAccounts));
     if (data.cashbookUnreadable) problems.push("Das zugehörige Kassenbuch liegt im Papierkorb oder ist für den Eigentümer der Finanzübersicht nicht lesbar. Ohne seine Buchungen wären die Summen falsch.");
     if (differences.length) problems.push(`Live- und tatsächliche Ausgaben weichen noch ab, es gibt also offene Einplanungen oder Fehler:\n${differences.map(row => `HT ${row.title}: live ${formatCents(row.live)}, tatsächlich ${formatCents(row.actual)}`).join("\n")}`);
     if (problems.length) throw new FiscalYearError(`Die Finanzübersicht kann noch nicht gesperrt werden:\n${problems.join("\n")}`);

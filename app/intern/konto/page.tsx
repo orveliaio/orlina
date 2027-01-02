@@ -45,19 +45,24 @@ export default async function KontoPage() {
     .where(eq(apiTokens.userId, user.id))
     .orderBy(desc(apiTokens.createdAt));
 
-  // Board-Beschränkungen je Token (Namen).
+  // Board-Beschränkungen je Token. Namen nur von Boards, auf die die Person heute noch zugreifen darf: Nach einem
+  // entzogenen Zugriff zeigte die Liste sonst weiter den jeweils aktuellen Namen des Boards.
   const tokenIds = tokenRows.map((t) => t.id);
   const restrictionRows = tokenIds.length
     ? await db
-        .select({ tokenId: apiTokenBoards.tokenId, boardName: boards.name })
+        .select({ tokenId: apiTokenBoards.tokenId, boardId: apiTokenBoards.boardId })
         .from(apiTokenBoards)
         .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, apiTokenBoards.boardId)))
         .where(inArray(apiTokenBoards.tokenId, tokenIds))
     : [];
+  const accessibleNames = new Map(boardOptions.map((board) => [board.id, board.name]));
   const boardsByToken = new Map<number, string[]>();
+  const hiddenByToken = new Map<number, number>();
   for (const r of restrictionRows) {
+    const name = accessibleNames.get(r.boardId);
+    if (name === undefined) { hiddenByToken.set(r.tokenId, (hiddenByToken.get(r.tokenId) ?? 0) + 1); continue; }
     const arr = boardsByToken.get(r.tokenId) ?? [];
-    arr.push(r.boardName);
+    arr.push(name);
     boardsByToken.set(r.tokenId, arr);
   }
 
@@ -70,6 +75,7 @@ export default async function KontoPage() {
     lastUsedAt: t.lastUsedAt ? t.lastUsedAt.toISOString() : null,
     restricted: t.restricted,
     boards: boardsByToken.get(t.id) ?? [],
+    inaccessibleBoards: hiddenByToken.get(t.id) ?? 0,
   }));
   const baseUrl = env.APP_BASE_URL.replace(/\/$/, "");
   const roleLabel =

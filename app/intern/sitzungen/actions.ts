@@ -24,7 +24,8 @@ function revision(form: FormData) {
 }
 function refresh() { revalidatePath("/intern/sitzungen", "layout"); }
 function errorState(error: unknown): MeetingActionState {
-  return { error: error instanceof MeetingError ? error.message : "Die Änderung konnte nicht gespeichert werden. Bitte erneut versuchen." };
+  // Löschen läuft über den Papierkorb: Dessen Abbrüche (z. B. „Bitte zuerst die Unter-TOPs entfernen.“) nennen die Ursache.
+  return { error: error instanceof MeetingError || error instanceof TrashError ? error.message : "Die Änderung konnte nicht gespeichert werden. Bitte erneut versuchen." };
 }
 function topicValues(form: FormData) {
   return { section: form.get("section")??"public", parentId: form.get("parentId"), title: form.get("title"), description: form.get("description") ?? "", motion: form.get("motion") ?? "", presenter: form.get("presenter") ?? "", kind: form.get("kind") ?? "discussion", durationMinutes: form.get("durationMinutes") ?? 10, confidential: form.get("confidential") === "on", state: form.get("state") ?? "proposed", outcome: form.get("outcome") ?? "" };

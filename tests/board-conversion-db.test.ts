@@ -11,6 +11,7 @@ import {moveToTrash} from "../lib/trash";
 import {APPLICATION_BOARD_CARD_FIELD_KEYS} from "../lib/constants";
 import {convertLegacyBoard,listConvertibleBoards} from "../lib/board-conversion";
 import {assignBoardToYear,closeApplicationBoard,createFiscalYear,transferCards} from "../lib/fiscal-years";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 after(()=>pool.end());
 
 /** Drizzle wraps database errors; the trigger message is in `cause`. */
@@ -26,7 +27,7 @@ const rawChange=(id:number,set:ReturnType<typeof sql>,scope?:number)=>db.transac
 
 test("legacy boards convert exactly once into application boards and can then complete a fiscal year",async()=>{
  assert.match(new URL(process.env.DATABASE_URL!).pathname,/^\/orlina_workflows_test_/);
- const suffix=randomUUID(),Y=3000+Math.floor(Math.random()*5000);
+ const suffix=randomUUID(),Y=await freeFiscalYear();
  const [admin,member]=await db.insert(s.users).values([{username:`convert-admin-${suffix}`,role:"admin" as const},{username:`convert-member-${suffix}`,role:"user" as const}]).returning();
  // Boards from before migration 0101 have no fixed attachment configuration.
  const legacyBoard=async(name:string)=>(await db.insert(s.boards).values({name:`${name} ${suffix}`,ownerId:member.id,legacyFinanceFields:true}).returning())[0].id;

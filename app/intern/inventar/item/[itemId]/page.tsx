@@ -13,7 +13,7 @@ import {
   listInventoryGroupNames,
 } from "@/lib/inventory-items";
 import { listDefects, listLoans } from "@/lib/inventory-loans";
-import { listInventoryAttachments } from "@/lib/inventory-attachments";
+import { listDetachedLoanAttachments, listInventoryAttachments } from "@/lib/inventory-attachments";
 import { ItemDetail } from "@/components/inventory/ItemDetail";
 import { FileAuditList } from "@/components/FileAuditList";
 import { inventoryFileAuditView } from "@/lib/file-audit";
@@ -39,6 +39,7 @@ export default async function InventoryItemPage({
     defects,
     attachments,
     groupNames,
+    detachedFiles,
   ] = await Promise.all([
     getInventoryItemView(id),
     getInventoryOptions(board.id),
@@ -48,6 +49,7 @@ export default async function InventoryItemPage({
     listDefects(id),
     listInventoryAttachments(id),
     listInventoryGroupNames(board.id),
+    listDetachedLoanAttachments(id),
   ]);
   const fileLog = await inventoryFileAuditView(id);
   if (!view) notFound();
@@ -73,6 +75,7 @@ export default async function InventoryItemPage({
         loans={loans}
         defects={defects}
         attachments={attachments}
+        detachedFiles={detachedFiles}
         hasCert={!!user.certP12Enc}
       />
       <section className="card mx-auto mt-6 max-w-detail space-y-3 p-5">

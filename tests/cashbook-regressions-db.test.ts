@@ -17,6 +17,7 @@ import { correctCashbookEntry, saveCashbookDraft } from "../lib/cashbook/service
 import { addYearAccount, createFiscalYear, moveCashbookEntries } from "../lib/fiscal-years";
 import { extractPdfText } from "../lib/pdf-text";
 import { buildFinanceApplications } from "../lib/reports/applications";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 process.env.PDF_RENDERER = "legacy";
 after(() => pool.end());
@@ -36,7 +37,7 @@ async function fixture() {
   assert.match(process.env.UPLOAD_DIR!, /^\/(private\/)?tmp\/orlina-cashbook-test-/);
   const [admin] = await db.insert(s.users).values({ username: `cashbook-regression-${randomUUID()}`, role: "admin" }).returning();
   const [account] = await db.insert(s.accounts).values({ name: `Konto ${randomUUID()}` }).returning();
-  const year = 3000 + Math.floor(Math.random() * 5000);
+  const year = await freeFiscalYear();
   const first = await createFiscalYear(admin, year), second = await createFiscalYear(admin, year + 1);
   await addYearAccount(admin, first, account.id); await addYearAccount(admin, second, account.id);
   const book = async (value: number) => (await db.select().from(s.cashbooks).where(and(eq(s.cashbooks.accountId, account.id), eq(s.cashbooks.year, value))))[0];

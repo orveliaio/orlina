@@ -17,12 +17,12 @@ export function zip(files: { name: string; data: Buffer }[]): Buffer {
   const chunks: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
+  // Ohne Zip64 sind höchstens 65.535 Einträge und 4 GB möglich. Sollte ein Aufrufer das je
+  // erreichen, lieber klar scheitern als einen kaputten ZIP bauen.
+  const tooLarge = () => new Error("ZIP zu groß (über 4 GB oder 65.535 Dateien, Zip64 nicht unterstützt).");
+  if (files.length > 0xffff) throw tooLarge();
   for (const f of files) {
-    // 32-Bit-Offset-Schutz: ohne Zip64 sind Offsets auf 4 GB begrenzt. Sollte ein
-    // Aufrufer das je erreichen, lieber klar scheitern als einen kaputten ZIP bauen.
-    if (offset > 0xffffffff) {
-      throw new Error("ZIP zu groß (über 4 GB, Zip64 nicht unterstützt).");
-    }
+    if (offset > 0xffffffff || f.data.length > 0xffffffff) throw tooLarge();
     const nameBuf = Buffer.from(f.name, "utf8");
     const crc = crc32(f.data);
     const stored = isCompressed(f.data), method = stored ? 0 : 8;
@@ -61,6 +61,8 @@ export function zip(files: { name: string; data: Buffer }[]): Buffer {
   }
 
   const centralBuf = Buffer.concat(central);
+  // Auch der letzte Eintrag und das Verzeichnis müssen innerhalb der 32-Bit-Grenze liegen.
+  if (offset > 0xffffffff || offset + centralBuf.length > 0xffffffff) throw tooLarge();
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(files.length, 8);

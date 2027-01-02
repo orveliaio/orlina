@@ -23,9 +23,22 @@ import {
 import { P12Signer } from "@signpdf/signer-p12";
 import { pdflibAddPlaceholder } from "@signpdf/placeholder-pdf-lib";
 import { appendPdfRevision, documentHasSignatures, EncryptedPdfError } from "@/lib/pdf-incremental";
+import { CertError } from "@/lib/cert";
 import { placeVisibleBox, refreshFieldAppearances, safeFieldName, sanitizeWinAnsi } from "@/lib/pdf-edit";
 
 const SIGNATURE_LENGTH = 30000;
+const MAX_SIGNATURE_LENGTH = 200_000;
+
+/**
+ * Platz für die Signatur in Hex-Zeichen. Die Signatur enthält alle Zertifikate der .p12; eine Datei mit langer Kette
+ * passte nicht in den festen Platz und jedes Signieren scheiterte. Die Dateigröße ist eine sichere Obergrenze für
+ * die Zertifikate, dazu kommt die eigentliche Signatur. Übliche Dateien bleiben beim bisherigen Platz.
+ */
+function signatureLength(p12: Buffer): number {
+  const needed = 2 * (p12.length + 2500);
+  if (needed > MAX_SIGNATURE_LENGTH) throw new CertError("Die .p12-Datei enthält zu viele Zertifikate für eine PDF-Signatur.");
+  return Math.max(SIGNATURE_LENGTH, needed);
+}
 const SUBFILTER_ADOBE_PKCS7_DETACHED = "adbe.pkcs7.detached";
 
 /** Erzeugt einen unvorhersehbaren Platzhalter-Namen pro Signaturvorgang. */
@@ -43,6 +56,7 @@ async function embedCmsSignature(
   sigRef: PDFRef,
   byteRangePlaceholder: string,
   signer: P12Signer,
+  expectedLength: number,
 ): Promise<Buffer> {
   let pdf = Buffer.from(pdfBuffer);
   while (pdf.length > 0 && (pdf[pdf.length - 1] === 0x0a || pdf[pdf.length - 1] === 0x0d)) {
@@ -97,7 +111,7 @@ async function embedCmsSignature(
   }
   const placeholderLengthWithBrackets = placeholderEnd + 1 - placeholderPos;
   const placeholderLength = placeholderLengthWithBrackets - 2;
-  if (placeholderLength !== SIGNATURE_LENGTH || placeholderLength % 2 !== 0) {
+  if (placeholderLength !== expectedLength || placeholderLength % 2 !== 0) {
     throw new Error("Unerwartete Länge des Signatur-Platzhalters.");
   }
   for (let i = placeholderPos + 1; i < placeholderEnd; i++) {
@@ -215,7 +229,7 @@ export async function signPdf(pdf: Buffer, opts: SignOptions): Promise<Buffer> {
   // ByteRange/Contents müssen unkomprimiert im Signaturobjekt liegen → keine Object Streams.
   const withPlaceholder = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   const signer = new P12Signer(opts.p12, { passphrase: opts.passphrase });
-  return embedCmsSignature(Buffer.from(withPlaceholder), sigRef, byteRangePlaceholder, signer);
+  return embedCmsSignature(Buffer.from(withPlaceholder), sigRef, byteRangePlaceholder, signer, signatureLength(opts.p12));
 }
 
 /**
@@ -246,7 +260,7 @@ function certifySignature(doc: PDFDocument, widget: PDFDict, permission: 1 | 2 |
   for (let i = 0; i < 3; i++) byteRange.push(PDFName.of(byteRangePlaceholder));
   const signature = doc.context.obj({
     Type: "Sig", Filter: "Adobe.PPKLite", SubFilter: SUBFILTER_ADOBE_PKCS7_DETACHED, ByteRange: byteRange,
-    Contents: PDFHexString.of(String.fromCharCode(0).repeat(SIGNATURE_LENGTH)),
+    Contents: PDFHexString.of(String.fromCharCode(0).repeat(signatureLength(opts.p12))),
     Reason: PDFString.of(pdfStringContent(opts.reason ?? "Digitale Signatur")), M: PDFString.fromDate(signingTime), ContactInfo: PDFString.of(""),
     Name: PDFString.of(pdfStringContent(opts.signerName)), Location: PDFString.of(pdfStringContent(opts.location ?? "")),
     Prop_Build: { Filter: { Name: "Adobe.PPKLite" }, App: { Name: "Orlina" } },
@@ -270,7 +284,7 @@ async function addSignaturePlaceholder(doc: PDFDocument, page: PDFPage, opts: Si
   while (usedNames.has(`Signature${counter}`)) counter++;
   const signingTime = new Date();
   pdflibAddPlaceholder({pdfPage:page, reason:pdfStringContent(opts.reason ?? "Digitale Signatur"), contactInfo:"", name:pdfStringContent(opts.signerName),
-    location:pdfStringContent(opts.location ?? ""), signingTime, widgetRect, appName:"Orlina", signatureLength:SIGNATURE_LENGTH, byteRangePlaceholder});
+    location:pdfStringContent(opts.location ?? ""), signingTime, widgetRect, appName:"Orlina", signatureLength:signatureLength(opts.p12), byteRangePlaceholder});
   const fields = doc.catalog.lookup(PDFName.of("AcroForm"), PDFDict).lookup(PDFName.of("Fields"), PDFArray);
   const widget = fields.lookup(fields.size()-1, PDFDict);
   widget.set(PDFName.of("T"), PDFString.of(`Signature${counter}`));
@@ -491,5 +505,5 @@ export async function signPdfIncremental(pdf: Buffer, opts: SignOptions): Promis
     sigRef = await addSignaturePlaceholder(doc,page,opts,[box.x,box.y,box.x+box.width,box.y+box.height],byteRangePlaceholder);
   });
   if (!sigRef) throw new Error("Signatur-Platzhalter konnte nicht erstellt werden.");
-  return embedCmsSignature(prepared, sigRef, byteRangePlaceholder, new P12Signer(opts.p12,{passphrase:opts.passphrase}));
+  return embedCmsSignature(prepared, sigRef, byteRangePlaceholder, new P12Signer(opts.p12,{passphrase:opts.passphrase}), signatureLength(opts.p12));
 }

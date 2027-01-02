@@ -10,6 +10,7 @@ import { invoiceColumns, saveCardReceipt } from "@/lib/e-invoice/upload";
 import { originalFileDetails } from "@/lib/e-invoice/audit";
 import type { InvoiceSummary } from "@/lib/e-invoice/summary";
 import { doneSinceForStatus } from "@/lib/done-archive";
+import { lockColumnOrder } from "@/lib/card-move";
 import { isArchiveTriggerEnabled } from "@/lib/board-trigger-policy";
 import { cardFileFields, logFileEvent, PUBLIC_ACTOR, sha256OfStoredFile } from "@/lib/file-audit";
 import { itemCaption, replaceReceiptItemsTx, ReceiptItemError } from "@/lib/application-portal/receipt-items";
@@ -23,12 +24,16 @@ export function publicGates(archive: boolean, receipt: boolean, statusId: number
     canReceipt: !archive && receipt && board.receiptToStatusId != null && validTarget };
 }
 
-async function lockedWorkflow(tx: Tx, cardId: number) {
+async function lockedWorkflow(tx: Tx, cardId: number, moves = false) {
   // Row locks also serialize against ordinary internal card moves. Recheck
   // gates AFTER locking; advisory locks alone do not protect against moves.
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${0x5055}, ${cardId})`);
   const [identity] = await tx.select({ boardId: cards.boardId }).from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId)));
   if (!identity) throw new PublicWorkflowError("Antrag nicht gefunden.");
+  // Die Quittungseinreichung hängt die Karte ans Ende der Zielspalte: wie jede Verschiebung erst die
+  // Spaltenordnung, dann Board, dann Karte (`lib/card-move.ts`), sonst läse sie neben einer laufenden
+  // Sortierung eine veraltete letzte Position.
+  if (moves) await lockColumnOrder(tx, identity.boardId);
   const [board] = await tx.select().from(boards).where(trashAnd(activeRows.boards, eq(boards.id, identity.boardId))).for("share");
   const [card] = await tx.select().from(cards).where(trashAnd(activeRows.cards, eq(cards.id, cardId))).for("update");
   if (!card) throw new PublicWorkflowError("Antrag nicht gefunden.");
@@ -101,7 +106,7 @@ export async function storePublicAttachment(cardId: number, purpose: UploadPurpo
 
 export async function submitPublicWorkflow(cardId: number, purpose: "receipt" | "resubmission") {
   return db.transaction(async (tx) => {
-    const { card, board, gates, inReceiptSource, validTarget } = await lockedWorkflow(tx, cardId);
+    const { card, board, gates, inReceiptSource, validTarget } = await lockedWorkflow(tx, cardId, purpose === "receipt");
     if (purpose === "resubmission") {
       if (!gates.canResubmit) throw new PublicWorkflowError("Nachreichung ist aktuell nicht freigeschaltet.");
       await tx.update(cards).set({ resubmittedAt: new Date(), updatedAt: new Date() }).where(eq(cards.id, cardId));

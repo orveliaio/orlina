@@ -118,8 +118,8 @@ Dieselben Feldnamen wie im öffentlichen Formular:
 | `email` | Text | ✅ | gültige E-Mail-Adresse, max. 254 Zeichen; bleibt intern |
 | `finance_request` | Datei | Laut `requiredAttachmentFields`, im bisherigen Modul immer | PDF |
 | `student_card` | Datei | Laut `requiredAttachmentFields`, im bisherigen Modul immer | PDF, PNG, JPG |
-| `annex_a` | Datei | ❌ | PDF |
-| `annex_b` | Datei | ❌ | PDF |
+| `annex_a` | Datei | ❌ (nur, wenn laut `attachmentFields` verfügbar) | PDF |
+| `annex_b` | Datei | ❌ (nur, wenn laut `attachmentFields` verfügbar) | PDF |
 
 **Uploadlimit:** 25 MB pro Datei. Größere Dateien → `413`.
 
@@ -632,9 +632,12 @@ Antrags-PDF). Die öffentliche API bietet dafür keine Funktion: Standorte diese
 Moduls erscheinen nicht in `/locations`, und `POST /applications` lehnt sie mit
 „Finanzanträge werden ausschließlich über das Antragsportal gestellt.“ ab. Ist das
 Finanzanträge-Modul aktiv, ist die Standortliste der API deshalb leer.
-`attachmentFields` und `requiredAttachmentFields` bleiben aus Kompatibilitätsgründen
-im Schema, werden aber nicht mehr geliefert; beim Standort-Modul gilt unverändert:
-alle vier Slots sind verfügbar, Finanzantrag und Studierendenausweis sind Pflicht.
+Beim Standort-Modul sind Finanzantrag und Studierendenausweis immer Pflicht. In der Regel
+sind alle vier Slots verfügbar; dann fehlen `attachmentFields` und
+`requiredAttachmentFields` in der Standortliste. Leitet ein Standort auf ein Board, dessen
+Anhangsbereiche beim Erstellen ohne Anlage A oder B festgelegt wurden, nennt
+`attachmentFields` die verfügbaren Slots. Eine Datei in einem nicht eingerichteten Slot
+wird mit `400` und `issues` abgewiesen.
 
 Für Portal-Anträge liefert `GET /status/{token}` den bisherigen Vertrag ohne neue
 Felder: keine Positionen, keine Bankdaten, keine Fassungen und keinen Bescheid.

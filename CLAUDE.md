@@ -694,7 +694,7 @@ Zwei Schalter bleiben **dem Admin vorbehalten**:
 - **Zustand** (`condition`): `active` | `defect` | `lost`. Defekte/verlorene Stücke landen im **Archiv** (`/intern/inventar/{id}/archiv`), sind nicht entleihbar und öffentlich unsichtbar.
 - **Inventarnummern** (`inventory_numbering`) funktionieren wie die Antragsnummern der Boards (Präfix/Jahr/Code/Zähler, atomare Vergabe).
 - **Mängel** (`inventory_defects`) je Gegenstand mit Historie; `resolved_at IS NULL` = offener Mangel.
-- **Dateien** (`inventory_attachments`): Kaufbelege, Leihanträge, Leihverträge, weitere Dateien — **append-only**, werden nie automatisch gelöscht (Nachvollziehbarkeit). Optional mit einem konkreten Vorgang verknüpft (`loan_id`).
+- **Dateien** (`inventory_attachments`): Kaufbelege, Leihanträge, Leihverträge, weitere Dateien — **append-only**, werden nie automatisch gelöscht (Nachvollziehbarkeit). Optional mit einem konkreten Vorgang verknüpft (`loan_id`). Am Gegenstand selbst lassen sich nur Kaufbelege hochladen; Leihantrag und Leihvertrag gehören an den Vorgang. Unterlagen eines gelöschten Vorgangs bleiben erhalten und stehen am Gegenstand unter „Unterlagen gelöschter Leihvorgänge“ (`listDetachedLoanAttachments`), wo Schreibberechtigte sie ansehen und mit `LÖSCHEN` entfernen können.
 
 ### Leihvorgänge — kartengeführt über ein System-Board
 
@@ -865,7 +865,7 @@ Aus einem externen Security-Review bewusst so belassene Punkte — damit klar is
 - **CSP** setzt nur `frame-ancestors 'none'` (+ `X-Frame-Options`, `nosniff`); **HSTS** terminiert nginx. Eine strikte `script-src`-CSP (Nonces) ist bewusst zurückgestellt.
 - **CORS nur per exakter Allowlist:** Standardmäßig setzt keine Route CORS-Header. `CORS_ALLOWED_ORIGINS` (exakte HTTP(S)-Origins, getrennt durch Komma/Leerzeichen; Validierung in `lib/env.ts`, ungültig = kein Start) gibt ausschließlich `/api/public/v1` und `/api/v1` für diese Origins frei. `middleware.ts` läuft in der Node-Runtime und liest die Variable zur Laufzeit (kein Rebuild des Images); Logik in `lib/cors.ts`. Anfragen **mit Body** lässt die Middleware per Matcher aus (Next.js kopiert deren Body und kürzte große oder langsam gesendete Uploads); dort setzen `withBodyCors` (jede schreibende `/api/v1`-Methode) und `withPublicApi500` dieselben Header im Handler. Erlaubte Preflights erhalten 204 mit festen Methoden/Headern je API (öffentlich `GET, POST` + `Content-Type, Idempotency-Key`; Bearer-API `GET, POST, PATCH, DELETE` + `Authorization, Content-Type`), normale Antworten `Access-Control-Allow-Origin` und `Access-Control-Expose-Headers`. Bei aktiver Liste tragen alle Antworten dieser Präfixe `Vary: Origin`. Kein `*`, keine Muster, `null`-Origins nie und **nie `Access-Control-Allow-Credentials`** — beide APIs nutzen keine Cookies; Bearer-Token, Scopes, Rate-Limits und Idempotenz bleiben unverändert maßgeblich. Sessionrouten, Server Actions, Statusseiten/Downloads, SSE sowie MCP/OAuth erhalten nie CORS-Header; die MCP-Origin-Prüfung gegen `APP_BASE_URL` bleibt bestehen. Prüfung: `tests/cors.test.ts`.
 - **Upload-Validierung** prüft MIME **und** Endung (keine Magic-Bytes); beide müssen zusammenpassen, damit im Karten-ZIP und in der Nextcloud nichts Ausführbares landet. Ausgeliefert wird mit erzwungenem Content-Type + `nosniff` → kein Stored-XSS, Restrisiko nur „Müll-PDFs".
-- **Dependencies (zuletzt geprüft 29.12.2026):** Per `npm audit fix` ohne Major-Sprünge aktualisiert und als Mindestversionen festgeschrieben: `next` ^15.5.29, `node-forge` ^1.5.0, `fast-xml-parser` ^5.12.1 (quadratische CPU-Last beim Parsen hochgeladener Wordvorlagen), `sharp` ^0.35.5 (auch als Override), `@modelcontextprotocol/sdk` ^1.32.2 (transitives `hono`/`@hono/node-server` aktualisiert). `npm audit` meldet danach keine Befunde, auch nicht im Entwicklungsbaum. Am 29.12.2026 wurden nur bereits einige Tage alte korrigierte Versionen übernommen, keine Veröffentlichungen desselben Tages. `zod` ist auf Version 4 (^4.6.7); `limitArrayLength` in `lib/zod-limits.ts` weist übergroße Arrays weiterhin vor der Elementprüfung ab, REST-Karten-Bodies sind auf 1 MB begrenzt, öffentliche API und MCP begrenzen Bodies beim Lesen; Server Actions erlauben bis 150 MB. `@esbuild-kit/core-utils` verwendet über einen gezielten Override esbuild ^0.25.12; kein Drizzle-Downgrade. Der Stand ist zeitgebunden.
+- **Dependencies (zuletzt geprüft 02.01.2027):** Per `npm audit fix` ohne Major-Sprünge aktualisiert und als Mindestversionen festgeschrieben: `next` ^15.5.29, `node-forge` ^1.5.0, `fast-xml-parser` ^5.12.1 (quadratische CPU-Last beim Parsen hochgeladener Wordvorlagen), `sharp` ^0.35.5 (auch als Override), `@modelcontextprotocol/sdk` ^1.32.2 (transitives `hono`/`@hono/node-server` aktualisiert). `npm audit` meldet danach keine Befunde, auch nicht im Entwicklungsbaum. Am 29.12.2026 wurden nur bereits einige Tage alte korrigierte Versionen übernommen, keine Veröffentlichungen desselben Tages. Am 02.01.2027 kamen nach derselben Regel `minimatch` ^11.0.25 (Overrides für `webdav` und `@typescript-eslint/typescript-estree`, installiert 11.0.31), `js-yaml` 4.3.3 und `@isaacs/nonrecursive-glob-match` 1.1.14 hinzu. `zod` ist auf Version 4 (^4.6.7); `limitArrayLength` in `lib/zod-limits.ts` weist übergroße Arrays weiterhin vor der Elementprüfung ab, REST-Karten-Bodies sind auf 1 MB begrenzt, öffentliche API und MCP begrenzen Bodies beim Lesen; Server Actions erlauben bis 150 MB. `@esbuild-kit/core-utils` verwendet über einen gezielten Override esbuild ^0.25.12; kein Drizzle-Downgrade. Der Stand ist zeitgebunden.
 - **Eingangsbereinigung freier Texte** (`lib/text.ts`): `sanitizeSingleLine` für Titel/Namen, `sanitizeMultiLine` für Freitext. Entfernt NUL (das PostgreSQL ablehnt) und C0-Steuerzeichen (an denen der WinAnsi-Encoder der PDF-Bestätigung wirft) an der **Eingangsgrenze** — Formular, REST-API und öffentliche API laufen alle darüber. `winAnsiSafe` in `lib/pdf.ts` bleibt als zweite Verteidigungslinie.
 - **Öffentliche Zeitfalle ist an den Client gebunden** (`lib/antispam.ts`): Das signierte Token deckt Zeitstempel **und** eine pseudonyme Client-Kennung ab und gilt **6 Stunden**. Abgelaufen/fremd ist KEIN stiller Verwurf mehr, sondern eine sichtbare Meldung samt frischem Token — die stille Fake-Bestätigung bleibt Honeypot und „zu schnell ausgefüllt" vorbehalten (dort soll der Bot nicht lernen, woran er scheitert).
 - **Idempotenz-Schlüssel der öffentlichen API verfallen nach 30 Tagen** (`IDEMPOTENCY_TTL_DAYS`, Tages-Sweeper aus `runStartupBootstrap`). Ein Retry NACH Ablauf legt eine zweite Einreichung an — so in `docs/PUBLIC_API.md` und in der OpenAPI-Beschreibung zugesichert.
@@ -1327,7 +1327,10 @@ Bei hinterlegter eigener Rolle entfällt die Rollenfrage; andernfalls muss sie
 gewählt werden. Quellenrechte werden bei Auswahl und Speicherung erneut geprüft.
 Die Quittungsauswahl zeigt jede Datei mit fest ausgerichteter Checkbox und separatem
 „Ansehen“-Button. Die geschützte, schreibgeschützte In-App-PDF-Vorschau lässt sich
-vor der Auswahl öffnen; das Ansehen verändert die Auswahl nicht.
+vor der Auswahl öffnen; das Ansehen verändert die Auswahl nicht. Sie läuft über
+`/api/cashbook/book/[bookId]/receipt/[attachmentId]` mit den Rechten des Kassenbuchs
+(Schreibrecht und ein buchbarer Antrag), weil die buchende Person keinen Boardzugriff
+braucht. Geschäftsbedarf: höchstens 30 Quittungen je Vorgang.
 
 Beim Speichern eines antragsbezogenen Entwurfs werden das Antrags-PDF, vorhandene freigegebene Anlagen A/B und die
 ausgewählten Quittungen in den eigenen Kassenbuchbereich kopiert. Die
@@ -1648,7 +1651,8 @@ vorgelegten Anweisungen. Mehrstufiges Sortieren erfolgt vor dem Export in Orlina
 Finanzabschnitte, Summen und zugehörige davon-Positionen bleiben zusammen.
 
 Jeder XLSX-Export erhält ein neues kryptografisch zufälliges 32-stelliges Passwort
-für Blatt- und Strukturenschutz (SHA-512, zufälliges Salz, 100.000 Iterationen).
+für Blatt- und Strukturenschutz (SHA-512, zufälliges Salz, 1.000 Iterationen; bei einem
+zufälligen 192-Bit-Passwort genügt das und hält den Server nicht an).
 Das Passwort wird verworfen, weder gespeichert noch ausgegeben. Alle Zellen sind
 gesperrt; AutoFilter bleibt nutzbar. Die Datei benötigt kein Öffnungspasswort.
 Excel erlaubt das direkte Sortieren gesperrter Datenzellen nicht; deshalb wählt
@@ -1754,7 +1758,9 @@ Bestehende Statuslinks, Anhänge und Nachreichungsabläufe bleiben verfügbar.
 
 Browserformular und öffentliche API verwenden dieselbe aktive Standortauswahl und
 Einreichungsprüfung. Neue Modul-Standorte liefern zusätzlich die verfügbaren und
-erforderlichen Datei-Slots, damit das Formular nur eingerichtete Typen zeigt.
+erforderlichen Datei-Slots, damit das Formular nur eingerichtete Typen zeigt; im
+bisherigen Modul gilt das, sobald das Ziel-Board nicht alle vier Anhangsbereiche hat
+(Boards im Bestandsmodus liefern wie bisher nur `id` und `name`).
 Finanzantrag/Studierendenausweis sind nur Pflicht, wenn für das neue Antragsboard
 ausgewählt; beim bisherigen Modul bleibt der alte Vertrag bestehen. Nicht
 eingerichtete Uploads werden abgewiesen. Die Einreichung prüft Modul und Routing
@@ -2458,7 +2464,7 @@ Befunde und Stand: `docs/AUDIT_2026-12-29_ZWEITE_PRUEFUNG.md`. Diese Regeln gelt
 - **PDF-Viewer** zeichnet nur Seiten in der Nähe des sichtbaren Bereichs. Overlays einer Seite dürfen deshalb nicht voraussetzen, dass ihre Zeichenfläche existiert.
 - **Abgelaufene Anmeldung beim Speichern:** `requireUser` leitet nur Seitenaufrufe um. In einer Server Action wirft es `SessionExpiredError` (`lib/auth/session-expired.ts`), damit der eingetippte Text stehen bleibt. Eigene `catch`-Zweige zeigen deshalb `actionErrorText(error, "…")` (`components/callAction.ts`) statt eines festen Textes.
 - **Persönliche Tabellenansichten:** Tabellen, deren Sortierung oder Spalten im Browser gespeichert sind, verwenden `usePersonalViewGuard` (`components/ui/personal-view.tsx`). Wer nichts eingestellt hat, sieht die Tabelle sofort; sonst erscheint sie erst in der gespeicherten Ansicht. Nicht bis zum Laden der Skripte ausblenden.
-- **Erledigte Karten** sind nie überfällig: `closedStatusIds(board)` (`lib/application-board-roles.ts`) nennt die Done- bzw. Abschlussspalten. Der REST-Filter `overdue` prüft unverändert nur Frist und Done-Spalte.
+- **Erledigte Karten** sind nie überfällig: `closedStatusIds(board)` (`lib/application-board-roles.ts`) nennt die Done- bzw. Abschlussspalten. Der REST-Filter `overdue` folgt derselben Regel (`lib/api-query.ts`).
 - **Offene Beträge** eines Antrags sind 0, sobald er in einer Abschlussspalte steht, in der Antragsübersicht ebenso wie in den Live-Ausgaben.
 - **Herkunft einer Karte:** `cameFromPublicForm` (`lib/card-origin.ts`) statt `location_id`; Feedback und Leihanfragen haben keinen Standort.
 - **Zeitplan einer Tagesordnung:** `agendaMinutes` (`lib/meetings/agenda.ts`). Vertagte und zurückgezogene TOPs bleiben sichtbar, brauchen aber keine Zeit.
@@ -2469,6 +2475,30 @@ Befunde und Stand: `docs/AUDIT_2026-12-29_ZWEITE_PRUEFUNG.md`. Diese Regeln gelt
 - **Änderung über den Status-Link** gibt es nur, wenn ein aktiver Standort auf das Board der Karte leitet (`amendmentGate`), „Zurückziehen und neuen Antrag anlegen“ nur, wenn das Portal überhaupt Anträge annimmt.
 - **Leihboard aus dem Papierkorb:** Vorgänge laufen ohne Board weiter. Beim Wiederherstellen rücken die Karten in die Spalte des aktuellen Vorgangsstands (`alignLoanCards` in `lib/trash.ts`), weil danach wieder die Spalte über den Bestand entscheidet.
 - **Nachladen beim Verlassen einer Seite:** Safari bricht laufende Anfragen ab, sobald ein Seitenwechsel beginnt; Next.js lüde ersatzweise die alte Seite neu und verwürfe den Wechsel. `AppLiveRefresh` gibt RSC-Antworten deshalb erst vollständig weiter und wiederholt solche Abbrüche (`lib/page-leave.ts`). Wer `loading.tsx` oder `Suspense`-Streaming einführt, muss das anpassen.
+
+## Technische Leitplanken aus der Prüfung vom 02.01.2027
+
+Befunde und Stand: `docs/AUDIT_2027-01-02.md`. Diese Regeln gelten für neuen Code:
+
+- **Papierkorb:** Jede Transaktion, die einen Eintrag endgültig löscht oder wiederherstellt, nimmt zuerst `lockTrashChanges` (`lib/trash-error.ts`). Eltern und Kinder (TOP und Sitzung, Karte und Board, Datei und Karte) sperrten sich sonst gegenseitig. Ein wiederhergestelltes Leihboard verliert Karten, deren Vorgang inzwischen gelöscht wurde.
+- **Automatisches Speichern:** `useDebouncedSave(wert, speichern, verzögerung, gespeicherterStand?)`. Ein fehlgeschlagener Versuch gilt nicht als gespeichert, zeigt eine Meldung und wird bei der nächsten Änderung wiederholt; beim Verlassen der Seite und beim Ausblenden des Tabs wird sofort gespeichert. Mit `gespeicherterStand` folgt der Vergleich dem Serverstand (zweiter Tab).
+- **Anmeldung:** beginnt immer auf der App-Domain (`loginOriginRedirect`, `lib/resolutions/hosts.ts`); der Zwischenstand liegt im Cookie dieser Domain. `SESSION_CREDENTIAL_KEYS` (`lib/auth/session-identity.ts`) nennt alles, was eine Anmeldung ausmacht; wer Anmeldedaten verwirft, löscht genau diese Schlüssel. „Profil neu abgleichen“ läuft je Person nur einmal gleichzeitig.
+- **Zertifikate:** Das Zertifikat einer `.p12` ist das zum privaten Schlüssel (`signingCertificate`, `lib/cert.ts`), nie das erste der Datei. Dateien ohne passendes Zertifikat werden beim Hochladen abgewiesen, Namen bereinigt und auf 200 Zeichen gekürzt. Der Platz der Signatur richtet sich nach der Dateigröße (`signatureLength`, `lib/sign.ts`).
+- **Zertifizierte PDFs:** `applyEditsAndSign` weist Änderungen ab, die die Zertifizierung (DocMDP) eines fremden PDFs verletzten (`assertCertificationAllows`, `lib/pdf-incremental.ts`): Stufe 1 gar nichts, sonst kein Freitext.
+- **Chromium:** Fällt der geteilte Browser während eines Dokuments weg (Zeitlimit eines anderen), wird das Dokument einmal mit einem neuen Browser wiederholt (`withBrowserRetry`); erst danach greift der Rückfall auf pdf-lib.
+- **Gesperrte Karten in Server Actions:** `loadWritableCard` (`app/intern/card/[id]/actions.ts`) liefert die Meldung als `{ frozen }`; `loadCard` wirft `CardFrozenError`. Eine Aktion endet nie mit einer Fehlerseite, weil die Karte gesperrt ist.
+- **Argumente von Server Actions** sind Eingaben: Listen mit `Array.isArray` prüfen und doppelte Einträge entfernen, Objekte auf `object` prüfen, Revisionen mit `requireRevision` (`lib/meetings/service.ts`) verlangen. Ein fehlender Wert darf keine Prüfung abschalten.
+- **Öffentlicher Status:** Verliert eine Spalte die Eigenschaft „Sperrspalte“, veröffentlicht `saveLockColumnsAction` den aktuellen Status der dort wartenden, nicht gesperrten Karten. `assignCardNumberTx` sperrt die Kartenzeile.
+- **Karten bewegen außerhalb von `moveCard`** (öffentliche Quittungseinreichung, Finanzplanung der Sitzungen, Sitzung an der Karte): dieselbe Sperrreihenfolge (`lockColumnOrder` zuerst); wer dabei eine Abschlussspalte erreichen kann, prüft `bookedFinalStatusError`.
+- **Done-Spalte:** Wechselt oder entfällt sie, behalten bereits weggeräumte Karten ihren Erledigt-Zeitpunkt. Die Rückkehr aus dem Board-Archiv in eine andere Spalte und der Jahresübertrag heben „Nachgereicht“ auf.
+- **Persönliche Themen** tragen keinen Sitzungsstatus: Im Themenspeicher speichert der Server immer „vorgeschlagen“, öffentlich und ohne Ergebnis.
+- **Haushaltsjahre:** Ist ein Kassenbuch des Jahres gesperrt, nimmt das Jahr keine Antragsboards mehr an (`yearHasClosedCashbook`, `lib/finance-accounts.ts`). Der Jahresübertrag weist Karten ab, deren Einplanung im alten oder neuen Jahr in eine gesperrte Finanzübersicht fällt. Boards und Finanzübersichten lassen sich nicht sperren, solange sie auf ein Konto im Papierkorb verweisen.
+- **Kassenbuch:** Gespeicherte Antragsboards bleiben beim Speichern der Einstellungen erhalten, auch wenn sie nicht mehr wählbar sind; geprüft werden nur neu gewählte. Nur die Rückgabe trägt einen Kommentar (bereinigt, höchstens 4.000 Zeichen).
+- **Antragsportal:** Die verbindliche Einreichung sperrt nach dem Entwurf die Modulzeile (`lockApplicationModule`), damit kein Antrag während eines Modulwechsels entsteht. Öffentlich wählbar sind bei Quittungen nur die angebotenen Kostenpositionen (`receiptCandidates`).
+- **JSON-Spalten:** PostgreSQL lehnt dort NUL und halbe Surrogatpaare ab. Frei eingegebene Texte laufen durch `sanitizeSingleLine`/`sanitizeMultiLine` oder werden mit `isStorableText` (`lib/text.ts`) abgewiesen; `logFileEvent` bereinigt und kappt seine Angaben selbst. MCP-Weiterleitungsadressen bestehen aus druckbarem ASCII.
+- **MCP-Freigaben:** Der Aufräumlauf widerruft Freigaben ohne Token und ohne Code nach einem Tag und löscht widerrufene nach 30 Tagen.
+- **Grenzen in Ausgaben:** Der ZIP-Schreiber weist mehr als 65.535 Dateien oder 4 GB ab, Excel-Zellen werden auf 32.767 Zeichen gekürzt.
+- **Tests mit Haushaltsjahren** holen ihr Jahr über `freeFiscalYear()` (`tests/helpers/fiscal-year.ts`). Zufällig gewählte Jahre stießen zwischen den Testdateien regelmäßig zusammen („Das Haushaltsjahr … gibt es bereits“).
 
 ## Technische Leitplanken zur Geschwindigkeit
 

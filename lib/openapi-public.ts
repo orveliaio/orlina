@@ -878,8 +878,8 @@ Bereits ausgegebene Links unter dem bisherigen \`APP_BASE_URL\`-Origin bleiben g
             examples: [1],
           },
           name: { type: "string", examples: ["Standort A"] },
-          attachmentFields: {type:"array",items:{type:"string",enum:["finance_request","student_card","annex_a","annex_b"]},description:"Beim Finanzanträge-Modul verfügbare Datei-Slots. Fehlt die Angabe, gilt der bisherige Standort-Vertrag mit allen vier Slots."},
-          requiredAttachmentFields: {type:"array",items:{type:"string",enum:["finance_request","student_card"]},description:"Beim Finanzanträge-Modul erforderliche Datei-Slots. Fehlt die Angabe, sind finance_request und student_card Pflicht."},
+          attachmentFields: {type:"array",items:{type:"string",enum:["finance_request","student_card","annex_a","annex_b"]},description:"Verfügbare Datei-Slots, wenn das Ziel-Board nicht alle vier Anhangsbereiche hat. Fehlt die Angabe, sind alle vier Slots verfügbar."},
+          requiredAttachmentFields: {type:"array",items:{type:"string",enum:["finance_request","student_card"]},description:"Erforderliche Datei-Slots; wird zusammen mit attachmentFields geliefert. Fehlt die Angabe, sind finance_request und student_card Pflicht."},
         },
       },
       PublicLocationsResponse: {
@@ -979,7 +979,7 @@ Bereits ausgegebene Links unter dem bisherigen \`APP_BASE_URL\`-Origin bleiben g
       PublicApplicationRequest: {
         type: "object",
         required: ["locationId", "title", "applicant", "email"],
-        description:"Datei-Pflichten folgen requiredAttachmentFields aus der Standortliste. Im bisherigen Standort-Modul bleiben finance_request und student_card Pflicht. Nicht eingerichtete Slots dürfen nicht hochgeladen werden.",
+        description:"Datei-Pflichten folgen requiredAttachmentFields aus der Standortliste. Im bisherigen Standort-Modul bleiben finance_request und student_card Pflicht. Eine Datei in einem Slot, der laut attachmentFields nicht verfügbar ist, wird mit 400 abgewiesen.",
         properties: {
           email: { type: "string", format: "email", maxLength: 254, description: "Pflichtfeld. Bleibt intern; bei aktivierter Bestätigung wird ein Status-Link mit PDF versendet.", examples: ["person@example.org"] },
           locationId: {

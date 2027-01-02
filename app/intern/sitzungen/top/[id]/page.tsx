@@ -10,7 +10,7 @@ import { DeleteConfirm } from "@/components/DeleteConfirm";
 import { MeetingDocumentLink } from "@/components/meetings/DocumentLink";
 import { FileInput } from "@/components/FileInput";
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { attachments, cards } from "@/lib/db/schema";
@@ -71,7 +71,7 @@ export default async function TopicPage({params}:{params:Promise<{id:string}>}) 
       for(const file of files)if(file.kind!=="student_card"&&["application/pdf","image/png","image/jpeg"].includes(file.mime)&&isCardAttachmentVisible(file,visible))copyOptions.push({value:String(file.id),label:`${link.title}: ${file.filename}`});
     }
     if(meeting)for(const board of await visibleMeetingBoards(user,meeting.id)) {
-      const rows=await db.select({id:cards.id,title:cards.title}).from(cards).where(trashAnd(activeRows.cards, eq(cards.boardId,board.id))).limit(200);
+      const rows=await db.select({id:cards.id,title:cards.title}).from(cards).where(trashAnd(activeRows.cards, eq(cards.boardId,board.id))).orderBy(desc(cards.id)).limit(200);
       for(const row of rows)cardOptions.push({value:String(row.id),label:`${board.name}: ${row.title}`});
     }
   }
@@ -87,7 +87,7 @@ export default async function TopicPage({params}:{params:Promise<{id:string}>}) 
     <header className="mb-6 border-b border-subtle pb-5"><Breadcrumbs className="mb-2.5" items={[{label:"Sitzungsbereiche",href:"/intern/sitzungen"},...(meeting?[{label:meeting.title,href:`/intern/sitzungen/${meeting.id}`}]:[{label:"Themenspeicher",href:"/intern/sitzungen"}]),...(parent?[{label:parent.title,href:`/intern/sitzungen/top/${parent.id}`}]:[]),{label:topic.title}]}/>
       <div className="flex flex-col gap-3.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between"><div className="min-w-0 sm:flex-1 sm:basis-64">{parent&&<Link className="mb-1.5 flex w-fit max-w-full items-start gap-1.5 text-small font-medium text-secondary hover:text-primary" href={`/intern/sitzungen/top/${parent.id}`}><Icon icon={CornerLeftUp} size={14} className="mt-0.5 shrink-0"/><span className="min-w-0 [overflow-wrap:anywhere]">Unter-TOP von: {parent.title}</span></Link>}<h1 className="break-words text-2xl font-bold tracking-tight text-primary">{number?`TOP ${number}: `:""}{topic.title}</h1>
         <div aria-hidden="true" className="mt-2 flex flex-wrap items-center gap-1.5"><span className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${red?"bg-danger-50 text-red-700":topic.state==="treated"?"bg-success-50 text-success-800":"bg-brand-50 text-brand-800"}`}><span className={`h-1.5 w-1.5 rounded-full ${red?"bg-danger-600":topic.state==="treated"?"bg-success-600":"bg-brand-600"}`} aria-hidden/>{stateLabel}</span><span className={chip}>{topicKinds[topic.kind]}</span><span className={chip}><Icon icon={Clock} size={12}/>{topic.durationMinutes} Min.</span>{meeting&&<span className={chip}>{sectionLabel}</span>}{topic.confidential&&<span className="inline-flex h-6 items-center gap-1 rounded-md bg-locked-50 px-2 text-xs font-medium text-locked-800 ring-1 ring-inset ring-locked-200"><Icon icon={EyeOff} size={12}/>Vertraulich</span>}</div><p className="sr-only">{topicKinds[topic.kind]} · {topic.durationMinutes} Min. · {stateLabel}{meeting?` · ${sectionLabel}`:""}{topic.confidential?" · Vertraulich":""}</p></div>
-        {(editable||showTransfer)&&<div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end [&>*]:min-w-fit [&>*]:flex-1 sm:[&>*]:flex-none">{showTransfer&&<TopicTransferControl id={id} targets={targets} personal={!meeting} scheduled={topic.state==="scheduled"}/>}{editable&&<MeetingDialog label="TOP bearbeiten" title="Tagesordnungspunkt bearbeiten"><MeetingActionForm action={saveTopicAction.bind(null,id)}><input type="hidden" name="revision" value={meeting?.revision??0}/><TopicFields planning={!!meeting} topic={context.topic} manage={manager} parentOptions={parentOptions} inheritedConfidential={parent?.confidential}/></MeetingActionForm></MeetingDialog>}</div>}
+        {(editable||showTransfer)&&<div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end [&>*]:min-w-fit [&>*]:flex-1 sm:[&>*]:flex-none">{showTransfer&&<TopicTransferControl id={id} targets={targets} personal={!meeting} scheduled={topic.state==="scheduled"}/>}{editable&&<MeetingDialog label="TOP bearbeiten" title="Tagesordnungspunkt bearbeiten"><MeetingActionForm action={saveTopicAction.bind(null,id)}><input type="hidden" name="revision" value={meeting?.revision??0}/><TopicFields planning={!!meeting} editableState={!!meeting} topic={context.topic} manage={manager} parentOptions={parentOptions} inheritedConfidential={parent?.confidential}/></MeetingActionForm></MeetingDialog>}</div>}
       </div></header>
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
     <div className="min-w-0 space-y-6">

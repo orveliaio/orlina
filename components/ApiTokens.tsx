@@ -22,7 +22,9 @@ export type TokenRow = {
   createdAt: string; // ISO
   lastUsedAt: string | null; // ISO
   restricted: boolean;
-  boards: string[]; // Board-Namen eines eingeschränkten Tokens; leer, wenn alle davon gelöscht sind
+  boards: string[]; // Namen der zugänglichen Boards eines eingeschränkten Tokens
+  /** Boards der Beschränkung, auf die die Person nicht mehr zugreifen darf (ohne Namen). */
+  inaccessibleBoards: number;
 };
 
 export type BoardOption = { id: number; name: string };
@@ -252,10 +254,13 @@ export function ApiTokens({
                     </span>
                   </td>
                   <td className="py-2 pr-3 text-xs text-slate-600">
-                    {t.boards.length === 0 ? (
+                    {t.boards.length === 0 && t.inaccessibleBoards === 0 ? (
                       <span className="text-muted">{t.restricted ? "Keine (Boards gelöscht)" : "Alle"}</span>
                     ) : (
-                      t.boards.join(", ")
+                      <>
+                        {t.boards.join(", ")}
+                        {t.inaccessibleBoards > 0 && <span className="text-muted">{t.boards.length ? " und " : ""}{counted(t.inaccessibleBoards, "nicht mehr zugängliches Board", "nicht mehr zugängliche Boards")}</span>}
+                      </>
                     )}
                   </td>
                   <td className="py-2 pr-3">

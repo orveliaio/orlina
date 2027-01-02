@@ -22,12 +22,12 @@ import * as years from "../lib/fiscal-years";
 import { meetingAccessLevel, openMeetings } from "../lib/meetings/access";
 import { submitPublicWorkflow } from "../lib/public-workflow";
 import { actAs, loadServerActions } from "./helpers/server-actions";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const settled = async <T>(promise: Promise<T>) => { try { return { value: await promise }; } catch (error) { return { error: error as Error & { cause?: { code?: string } } }; } };
 const payment = { cardId: null, business: true, number: "G-1", receiptIds: [], amount: 1000, budgetTitle: "1200", holder: "Muster", iban: "DE89370400440532013000", bank: "Bank", purpose: "", place: "", date: "" };
-let nextYear = 2100 + Math.floor(Math.random() * 3000);
 
 /** Führt `task` aus, während eine fremde Transaktion die Sperren aus `hold` hält, und gibt sie danach frei. */
 async function whileHolding<T>(hold: (client: Client) => Promise<unknown>, task: () => Promise<T>, before?: (client: Client) => Promise<unknown>) {
@@ -48,8 +48,7 @@ async function twoYears() {
   assert.match(new URL(process.env.DATABASE_URL!).pathname, /^\/orlina_workflows_test_/);
   const [admin] = await db.insert(s.users).values({ username: `conc-${randomUUID()}`, role: "admin" }).returning();
   const [account] = await db.insert(s.accounts).values({ name: `Konto ${randomUUID()}` }).returning();
-  const first = nextYear, second = nextYear + 1;
-  nextYear += 2;
+  const first = await freeFiscalYear(), second = first + 1;
   const yearIds = [await years.createFiscalYear(admin, first), await years.createFiscalYear(admin, second)];
   for (const id of yearIds) await years.addYearAccount(admin, id, account.id);
   const books = await db.select().from(s.cashbooks).where(eq(s.cashbooks.accountId, account.id)).orderBy(s.cashbooks.year);

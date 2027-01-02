@@ -68,8 +68,12 @@ export async function signCashbookAction(id: number, revision: number, input: Sa
 catch (error) {
     return { ok: false, error: userMessage(error, "Unterschrift fehlgeschlagen.") };
 } }
+const MAX_BUSINESS_RECEIPTS = 30;
 export async function uploadBusinessReceiptAction(id: number, revision: number, _previous: CashbookActionState, data: FormData) { const user = await requireUser(); const { entry, book } = await requireCashbookEntry(user, id); await requireCashbook(user, book.id, "write"); if (entry.creatorId !== user.id || entry.state !== "draft" || !entry.data.business || entry.revision !== revision)
-    return { error: "Der Geschäftsbedarfsentwurf ist nicht bearbeitbar." }; const file = data.get("file"); if (!(file instanceof File))
+    return { error: "Der Geschäftsbedarfsentwurf ist nicht bearbeitbar." };
+  // Ohne Obergrenze wüchsen Vorgang, ZIP und Report unbegrenzt (je Datei bis 25 MB).
+  if (entry.files.filter(f => f.kind === "receipt" && !f.obsolete).length >= MAX_BUSINESS_RECEIPTS) return { error: `Je Vorgang sind höchstens ${MAX_BUSINESS_RECEIPTS} Quittungen möglich.` };
+  const file = data.get("file"); if (!(file instanceof File))
     return { error: "Bitte eine Quittung auswählen." }; const invalid = validateReceiptUpload(file); if (invalid)
     return { error: invalid }; let stored: CashbookFile[]; try { const receipt = await prepareReceipt(file); stored = await storeCashbookReceipt(book.id, id, receipt, receiptFileName(entry.data.number, entry.files.filter(f => f.kind === "receipt").length + 1, receipt.filename)); } catch (error) { return { error: error instanceof EInvoiceError ? error.message : "Die Quittung konnte nicht gespeichert werden." }; } const result = await run(async () => { await db.transaction(async (tx) => { await tx.select({id:cashbooks.id}).from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id,book.id))).for("share");await requireCashbook(user,book.id,"write");const [fresh] = await tx.select().from(cashbookEntries).where(trashAnd(activeRows.cashbookEntries, eq(cashbookEntries.id, id))).for("update"); if (!fresh || fresh.cashbookId !== book.id || fresh.state !== "draft" || fresh.revision !== revision)
     throw new Error("Der Vorgang wurde geändert."); await tx.update(cashbookEntries).set({ files: [...replaceInstructionFiles(fresh.files), ...stored], firstSignedAt: null, secondSignedAt: null, revision: revision + 1 }).where(eq(cashbookEntries.id, id)); await activity(tx, user, book.id, id, "receipt_uploaded", { filename: stored[0].filename, sha256: stored[0].sha256, ...(stored[1] ? { original: { filename: stored[1].filename, sha256: stored[1].sha256 } } : {}) }); }); }); if (result.error)

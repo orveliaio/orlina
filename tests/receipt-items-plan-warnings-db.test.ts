@@ -131,6 +131,8 @@ test("receipt items and over-planning warnings", { timeout: 240_000 }, () => wit
     const saved = (name: string) => ({ filename: name, relPath: `cards/${cardId}/${randomUUID()}.pdf`, mime: "application/pdf", size: 10, sha256: "0".repeat(64) });
     await assert.rejects(insertPublicAttachment(cardId, "receipt", saved("bon.pdf"), []), /zu welcher Kostenposition/);
     await assert.rejects(insertPublicAttachment(cardId, "receipt", saved("bon.pdf"), [otherItems[1].id]), /aktuellen Fassung/);
+    // Öffentlich wählbar sind nur die angebotenen Positionen (Kauf auf Quittung), nicht der Kauf auf Rechnung.
+    await assert.rejects(insertPublicAttachment(cardId, "receipt", saved("bon.pdf"), [grill.id]), /aktuellen Fassung/);
     const name = await insertPublicAttachment(cardId, "receipt", saved("bon.pdf"), [sausages.id, rolls.id]);
     assert.match(name, /Q1\.pdf \(zu Position 2: Würstchen, Position 3: Brötchen\)$/);
     const general = await insertPublicAttachment(cardId, "general", saved("info.pdf"), [sausages.id]);

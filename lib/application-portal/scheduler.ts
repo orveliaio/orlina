@@ -8,6 +8,7 @@ import { pool } from "@/lib/db";
 import { purgeExpiredDrafts } from "@/lib/application-portal/drafts";
 import { retryApplicationPdfs } from "@/lib/application-portal/jobs";
 import { removeOrphanedUploads } from "@/lib/orphan-uploads";
+import { logUnexpected } from "@/lib/reports/errors";
 
 export async function runDailyDraftCleanup(now = new Date()): Promise<boolean> {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(now).map((part) => [part.type, part.value]));
@@ -30,7 +31,7 @@ export function startApplicationPortalScheduler() {
     if (running) return;
     running = true;
     try { await retryApplicationPdfs(10, { minUntriedAgeMs: 15_000 }); await runDailyDraftCleanup(); }
-    catch (error) { console.error("[application-portal] Hintergrundlauf fehlgeschlagen", error instanceof Error ? error.name : "Error"); }
+    catch (error) { logUnexpected("application-portal/scheduler", error); }
     finally { running = false; }
   };
   setTimeout(() => void tick(), 30_000);

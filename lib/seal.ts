@@ -12,7 +12,7 @@ import { db } from "@/lib/db";
 import { sealCertificates, users, type SealCertificate, type User } from "@/lib/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { parseDbId } from "@/lib/ids";
-import { inspectP12, openP12 } from "@/lib/cert";
+import { inspectP12, openP12, signingCertificate } from "@/lib/cert";
 import { signPdf } from "@/lib/sign";
 
 export class SealError extends Error {}
@@ -32,12 +32,9 @@ function certificateDer(cert: forge.pki.Certificate): Buffer {
   return Buffer.from(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes(), "binary");
 }
 
+/** Das Zertifikat, mit dem gesiegelt wird: dasselbe, das Fingerabdruck, PEM und Gültigkeit veröffentlichen. */
 function leafFromP12(p12Der: Buffer, passphrase: string): forge.pki.Certificate {
-  const p12 = openP12(p12Der, passphrase);
-  const certs = (p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] ?? []).map((bag) => bag.cert).filter((cert): cert is forge.pki.Certificate => !!cert);
-  const leaf = certs.find((cert) => (cert.getExtension("basicConstraints") as { cA?: boolean } | undefined)?.cA !== true) ?? certs[0];
-  if (!leaf) throw new SealError("Die .p12 enthält kein Zertifikat.");
-  return leaf;
+  return signingCertificate(openP12(p12Der, passphrase));
 }
 
 async function store(user: User, input: { p12: Buffer; passphrase: string; source: "generated" | "uploaded" }): Promise<SealCertificate> {

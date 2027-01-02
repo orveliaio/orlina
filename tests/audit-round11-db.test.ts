@@ -15,6 +15,7 @@ import { assignBoardToYear, createFiscalYear, transferCards } from "../lib/fisca
 import { changeOwnership } from "../lib/board-ownership";
 import { moveToTrash, restoreTrashEntry } from "../lib/trash";
 import { createTopic, saveArea, saveMeeting, transferTopic } from "../lib/meetings/service";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -25,7 +26,7 @@ function assertIsolatedTestDb() {
 test("R11-BUG-06: Gesperrte Alt-Archivkarte auf umgewandeltem Antragsboard wird entarchiviert und lässt sich ins Folgejahr übertragen", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const year = 8100 + Math.floor(Math.random() * 800);
+  const year = await freeFiscalYear();
   const [admin] = await db.insert(s.users).values({ username: `r11-bug06-${suffix}`, role: "admin" }).returning();
 
   // Alt-Board (attachmentFields IS NULL) mit bereits archivierter Karte anlegen und umwandeln

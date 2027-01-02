@@ -40,7 +40,8 @@ all selected boards have been deleted. It never means unrestricted access.
   root protected-resource metadata URL).
 - Authorization server metadata: `/.well-known/oauth-authorization-server`.
 - Registration: `/oauth/register`; exact pre-registered redirects, HTTPS or local
-  loopback HTTP only; no client secret. Registration is rate- and size-limited.
+  loopback HTTP only, printable ASCII only (percent-encode anything else); no client
+  secret. Registration is rate- and size-limited.
 - Authorization: `/oauth/authorize`; explicit consent on every new connection,
   existing OIDC login, account-bound consent form expiring after ten minutes,
   Next Server Action origin/CSRF protection. Application names are self-declared;
@@ -55,7 +56,8 @@ all selected boards have been deleted. It never means unrestricted access.
   matching client/token. Account UI revocation has the same effect.
 - Expired credentials are cleaned at startup and hourly. Consumed refresh records
   remain until expiry so replay can be detected. Revoked connections remain as
-  records but are not shown as active.
+  records for 30 days and are not shown as active. A connection without any token
+  or pending code (an abandoned consent) counts as revoked after one day.
 
 MCP tokens are issued only for the canonical MCP resource and cannot authenticate
 `/api/v1`. Personal `orl_` API tokens likewise cannot authenticate `/api/mcp`.

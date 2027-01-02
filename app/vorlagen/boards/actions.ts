@@ -157,7 +157,8 @@ export async function reorderTemplateStatusesAction(
     .from(boardTemplateStatuses)
     .where(trashAnd(activeRows.boardTemplateStatuses, eq(boardTemplateStatuses.templateId, templateId)));
   const valid = new Set(rows.map((r) => r.id));
-  const ordered = orderedIds.filter((id) => valid.has(id));
+  // Vom Client: nur eine Liste bekannter Spalten, jede höchstens einmal.
+  const ordered = [...new Set(Array.isArray(orderedIds) ? orderedIds.filter((id) => valid.has(id)) : [])];
   for (const r of rows) if (!ordered.includes(r.id)) ordered.push(r.id);
   await db.transaction(async (tx) => {
     for (let i = 0; i < ordered.length; i++) {

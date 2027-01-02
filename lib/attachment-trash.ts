@@ -11,7 +11,7 @@ import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
 import { requireMutableCard } from "@/lib/card-freeze";
 import { absPath } from "@/lib/attachments";
-import { TrashError } from "@/lib/trash-error";
+import { lockTrashChanges, TrashError } from "@/lib/trash-error";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, runAuditQuery, userActor, type FileActor, type FileAuditExecutor, type FileHashes } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
 import { parseDbId } from "@/lib/ids";
@@ -123,6 +123,7 @@ export async function restoreBoardAttachment(user: User, boardId: number, id: nu
   await withConnection(async (client) => {
   try {
     await client.query("BEGIN");
+    await lockTrashChanges(client);
     // Konsistente Sperrreihenfolge: boards → trash_entries → cards (kein AB-BA mit transferCards).
     await client.query("select id from boards where id=$1 and deleted_at is null for share", [boardId]);
     const entry = (await client.query("select * from trash_entries where id=$1 and kind='attachment' and state='trashed' and context->>'boardId'=$2 for update", [id, String(boardId)])).rows[0];

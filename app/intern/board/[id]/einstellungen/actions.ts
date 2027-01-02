@@ -158,7 +158,8 @@ export async function reorderStatusesAction(
     .from(boardStatuses)
     .where(trashAnd(activeRows.boardStatuses, eq(boardStatuses.boardId, boardId)));
   const valid = new Set(rows.map((r) => r.id));
-  const ordered = orderedIds.filter((id) => valid.has(id));
+  // Vom Client: nur eine Liste bekannter Spalten, jede höchstens einmal.
+  const ordered = [...new Set(Array.isArray(orderedIds) ? orderedIds.filter((id) => valid.has(id)) : [])];
   for (const r of rows) if (!ordered.includes(r.id)) ordered.push(r.id);
   await db.transaction(async (tx) => {
     for (let i = 0; i < ordered.length; i++) {
@@ -367,10 +368,11 @@ export async function setDoneColumnAction(
         .update(boards)
         .set({ doneStatusId: null, doneSweepTime: null })
         .where(eq(boards.id, boardId));
+      // Bereits weggeräumte Karten behalten ihren Erledigt-Zeitpunkt: Die Statistik zählt sie weiter als erledigt.
       await tx
         .update(cards)
         .set({ doneSince: null })
-        .where(and(activeRows.cards, eq(cards.boardId, boardId)));
+        .where(and(activeRows.cards, eq(cards.boardId, boardId), isNull(cards.archivedAt)));
     });
     rev(boardId);
     return { success: "Done-Spalte deaktiviert." };
@@ -394,7 +396,7 @@ export async function setDoneColumnAction(
       .set({ doneStatusId: statusId, doneSweepTime: time })
       .where(eq(boards.id, boardId));
     // Karten in der Done-Spalte (ohne done_since) bekommen ihren Startzeitpunkt;
-    // Karten außerhalb verlieren ihn.
+    // Karten außerhalb verlieren ihn, bereits weggeräumte behalten ihn (Statistik).
     await tx
       .update(cards)
       .set({ doneSince: new Date() })
@@ -410,7 +412,7 @@ export async function setDoneColumnAction(
     await tx
       .update(cards)
       .set({ doneSince: null })
-      .where(and(activeRows.cards, eq(cards.boardId, boardId), ne(cards.statusId, statusId)));
+      .where(and(activeRows.cards, eq(cards.boardId, boardId), ne(cards.statusId, statusId), isNull(cards.archivedAt)));
   });
   rev(boardId);
   return { success: "Done-Spalte gespeichert." };

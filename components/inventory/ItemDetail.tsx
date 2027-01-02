@@ -147,6 +147,7 @@ export function ItemDetail({
   loans,
   defects,
   attachments,
+  detachedFiles = [],
   hasCert,
   canEdit = true,
 }: {
@@ -160,6 +161,8 @@ export function ItemDetail({
   loans: InternalInventoryLoan[];
   defects: DefectView[];
   attachments: Record<InventoryAttachmentKind, ListedAttachment[]>;
+  /** Unterlagen gelöschter Leihvorgänge (ohne Vorgang, keine Kaufbelege). */
+  detachedFiles?: ListedAttachment[];
   hasCert: boolean;
 }) {
   const router = useRouter();
@@ -425,6 +428,7 @@ export function ItemDetail({
         canEdit={canEdit}
         itemId={item.id}
         attachments={attachments}
+        detachedFiles={detachedFiles}
         hasCert={hasCert}
       />
       </div>

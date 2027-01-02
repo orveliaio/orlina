@@ -9,6 +9,7 @@ import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { activeRows } from "@/lib/trash-visibility";
 import { accessibleMeetings, canManageMeeting, requireMeeting } from "./access";
 import { touchMeeting } from "./service";
+import { lockColumnOrder } from "@/lib/card-move";
 import { berlinInputDate } from "./validation";
 import { lockFinanceMeetings, scheduleFinancialCard, finishFinancialMove, withdrawOtherFinanceTopics, WITHDRAWN_PLAN_ERROR, type FinancialMove } from "./finance-status";
 import { syncCardCashbookDocuments } from "@/lib/cashbook/documents";
@@ -44,6 +45,8 @@ export async function linkCardMeeting(user:User,cardId:number,meetingId:number|n
       for(const id of ids)await tx.select().from(meetings).where(eq(meetings.id,id)).for("update");
     }
     const [actor]=await tx.select().from(users).where(eq(users.id,user.id)).for("share");
+    // Das Einplanen kann die Karte in die Zielspalte des Bereichs verschieben: Spaltenordnung vor Board und Karte, wie `moveCard`.
+    if(target)await lockColumnOrder(tx,source.board.id);
     const [liveBoard]=await tx.select().from(boards).where(and(activeRows.boards,eq(boards.id,source.board.id))).for("share");
     if(!actor?.isActive||!liveBoard||!await canAccessBoard(actor,liveBoard,"write"))throw new Error("Kein Schreibzugriff.");
     const [card]=await tx.select().from(cards).where(and(activeRows.cards,eq(cards.id,cardId))).for("update");

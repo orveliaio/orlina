@@ -82,8 +82,21 @@ async function loadCard(cardId: number, write = true) {
   if (!card) notFound();
   const board = await getBoardById(card.boardId);
   if (!board || (write && board.inventoryBoardId != null) || !(await (write ? canEditBoard(user, board) : canAccessBoard(user, board)))) notFound();
-  if (write && card.lockedAt) throw new Error("Diese Karte ist dauerhaft gesperrt.");
+  if (write && card.lockedAt) throw new CardFrozenError();
   return { user, board, card };
+}
+
+/**
+ * Für Schreibaktionen: Eine inzwischen gesperrte Karte ist ein erwartbarer Fall (zweiter Tab, parallele Sperre).
+ * Als Ausnahme käme im Browser nur eine unkenntliche Fehlermeldung an; so erhält die Aktion den Hinweistext.
+ */
+async function loadWritableCard(cardId: number) {
+  try {
+    return await loadCard(cardId);
+  } catch (error) {
+    if (error instanceof CardFrozenError) return { frozen: error.message };
+    throw error;
+  }
 }
 
 async function visibleFields(boardId: number): Promise<Set<string>> {
@@ -125,7 +138,11 @@ export async function saveCardAction(
   cardId: number,
   values: Partial<CardValues>,
 ): Promise<{ ok: boolean; error?: string }> {
-  const { user, board, card } = await loadCard(cardId);
+  // Manipulierte RPC-Argumente: kein Objekt, keine Änderung.
+  if (values == null || typeof values !== "object" || Array.isArray(values)) return { ok: false, error: "Ungültige Eingabe." };
+  const loaded = await loadWritableCard(cardId);
+  if ("frozen" in loaded) return { ok: false, error: loaded.frozen };
+  const { user, board, card } = loaded;
   const visible = await visibleFields(board.id);
   const update: Partial<typeof cards.$inferInsert> = { updatedAt: new Date() };
   if (lockedSubmissionKeys(values, PORTAL_SUBMISSION_VALUE_KEYS).length && await isPortalCard(card.id))
@@ -354,7 +371,9 @@ export async function saveCardAction(
 }
 
 export async function saveBudgetPositionsAction(cardId: number, rows: unknown, revision: number) {
-  const { card, board } = await loadCard(cardId);
+  const loaded = await loadWritableCard(cardId);
+  if ("frozen" in loaded) return { ok: false as const, error: loaded.frozen };
+  const { card, board } = loaded;
   if (await isPortalCard(card.id)) return { ok: false as const, error: PORTAL_SUBMISSION_LOCKED_MESSAGE };
   const visible = await visibleFields(board.id);
   try {
@@ -412,7 +431,9 @@ export async function uploadAttachmentAction(
   _prev: State,
   formData: FormData,
 ): Promise<State> {
-  const { user, board, card } = await loadCard(cardId);
+  const loaded = await loadWritableCard(cardId);
+  if ("frozen" in loaded) return { error: loaded.frozen };
+  const { user, board, card } = loaded;
   // `kind` kommt vom Client: Bescheid und frühere Fassungen erzeugt nur Orlina selbst.
   if (!UPLOADABLE_KINDS.includes(kind)) return { error: "In diesen Bereich kann keine Datei hochgeladen werden." };
   if (kind === "finance_request" && await isPortalCard(card.id)) {
@@ -519,7 +540,9 @@ export async function deleteAttachmentAction(
   ) {
     return;
   }
-  const { user, board, card } = await loadCard(cardId);
+  const loaded = await loadWritableCard(cardId);
+  if ("frozen" in loaded) return;
+  const { user, board, card } = loaded;
   const [att] = await db
     .select()
     .from(attachments)
@@ -551,13 +574,13 @@ async function removeCard(cardId: number, confirmation: unknown) {
 export async function deleteCardAction(cardId: number, confirmation?: unknown): Promise<{error?:string}|void> {
   let boardId:number;
   try { boardId=await removeCard(cardId,confirmation); }
-  catch(error){if(error instanceof TrashError)return {error:error.message};throw error;}
+  catch(error){if(error instanceof TrashError||error instanceof CardFrozenError)return {error:error.message};throw error;}
   redirect(`/intern/board/${boardId}`);
 }
 /** A new, autosaved card is retained in the bin when explicitly discarded. */
 export async function discardCardAction(cardId: number, confirmation?: unknown): Promise<{error?:string}|void> {
   try { await removeCard(cardId,confirmation); }
-  catch(error){if(error instanceof TrashError)return {error:error.message};throw error;}
+  catch(error){if(error instanceof TrashError||error instanceof CardFrozenError)return {error:error.message};throw error;}
 }
 
 // ---------------------------------------------------------------------------
@@ -568,7 +591,9 @@ export async function addCommentAction(
   _prev: State,
   formData: FormData,
 ): Promise<State> {
-  const { user, card } = await loadCard(cardId);
+  const loaded = await loadWritableCard(cardId);
+  if ("frozen" in loaded) return { error: loaded.frozen };
+  const { user, card } = loaded;
   // Mehrzeilig bereinigen wie Notizen: NUL lehnt PostgreSQL ab (500), innere
   // Umbrüche bleiben erhalten.
   const body = sanitizeMultiLine(formData.get("body"));
@@ -595,7 +620,9 @@ export async function deleteCommentAction(
   cardId: number,
   commentId: number,
 ): Promise<void> {
-  const { user, board, card } = await loadCard(cardId);
+  const loaded = await loadWritableCard(cardId);
+  if ("frozen" in loaded) return;
+  const { user, board, card } = loaded;
   // Manipulierte RPC-Argumente dürfen keinen pg-Fehler/500 auslösen
   // (gleiches Muster wie deleteAttachmentAction).
   if (parseDbId(commentId) == null) return;

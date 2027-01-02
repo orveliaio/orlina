@@ -46,7 +46,7 @@ export const cardSearchParameters = [
   query(
     "overdue",
     { type: "boolean" },
-    "Deadline before today's date in Europe/Berlin, not in the board's done column and not archived. Hidden deadlines never match.",
+    "Deadline before today's date in Europe/Berlin, not archived and not finished: not in the done column of a regular board and not in one of the closing columns (payments completed, expired, rejected, withdrawn) of an application board. Hidden deadlines never match.",
   ),
   query(
     "deadlineBefore",

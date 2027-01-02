@@ -32,6 +32,14 @@ const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 const NOT_XML = /[\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /**
+ * Ob PostgreSQL den Text speichern kann: NUL lehnt es überall ab, halbe Surrogatpaare in `jsonb`. Für Eingaben,
+ * die unverändert in eine JSON-Spalte wandern (Einstellungen), statt sie erst beim Speichern scheitern zu lassen.
+ */
+export function isStorableText(raw: string): boolean {
+  return !/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(raw);
+}
+
+/**
  * Einzeiliger Text (Titel, Namen): Alle Whitespace-Folgen — auch Umbrüche und
  * Tabulatoren — werden zu einem einfachen Leerzeichen zusammengezogen, danach
  * getrimmt. Zero-Width-Zeichen fallen weg, damit ein Name, der nur aus ihnen

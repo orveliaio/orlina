@@ -12,6 +12,7 @@ import * as s from "../lib/db/schema";
 import { convertLegacyBoard } from "../lib/board-conversion";
 import { assignBoardToYear, closeApplicationBoard, createFiscalYear } from "../lib/fiscal-years";
 import { moveToTrash } from "../lib/trash";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -22,7 +23,7 @@ function assertIsolatedTestDb() {
 test("R12-BUG-01: Backfill in Migration 0150 scheitert weder an Boards im Papierkorb (trash_parent) noch an gesperrten Boards (closed_parent)", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const year = 8600 + Math.floor(Math.random() * 300);
+  const year = await freeFiscalYear();
   const [admin] = await db.insert(s.users).values({ username: `r12-0150-${suffix}`, role: "admin" }).returning();
 
   const makeLegacyWithLockedArchivedCard = async (label: string) => {

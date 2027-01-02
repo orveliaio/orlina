@@ -329,7 +329,7 @@ Board-Beschränkungen und Feldsichtbarkeiten. Die öffentliche API bleibt unver�
 `unassigned=true|false`, `archived=false|true|all`, `deadlineBefore=YYYY-MM-DD`,
 `deadlineAfter=YYYY-MM-DD`, `overdue=true|false`, `sort=position|updated|deadline`,
 `limit` und `offset`. Datumsschranken sind exklusiv. `overdue=true` bedeutet:
-Deadline vor heute (Europe/Berlin), nicht archiviert und auf normalen Boards nicht in einer wirksamen Done-Spalte. Auf Antragsboards werden alte Done-Einstellungen ignoriert.
+Deadline vor heute (Europe/Berlin), nicht archiviert und nicht erledigt. Erledigt ist auf normalen Boards die wirksame Done-Spalte, auf Antragsboards jede der Abschlussspalten „Zahlungen abgeschlossen“, „Verfallen“, „Abgelehnt“ und „Zurückgezogen“; alte Done-Einstellungen werden dort ignoriert.
 `accountId` berücksichtigt auch Haushaltspositionen. `q` sucht ohne Beachtung der
 Groß-/Kleinschreibung im Kartentitel und in sichtbaren Feldern für Nummer,
 Antragsteller, Notizen und Haushaltstitel einschließlich der Titel einzelner

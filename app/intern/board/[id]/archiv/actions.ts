@@ -68,6 +68,8 @@ export async function restoreCardAction(
           statusId: targetStatusId,
           position: (maxRow?.m ?? -1) + 1,
           doneSince: card.lockedAt ? null : doneSinceForStatus(effectiveDoneStatusId(board), targetStatusId, null),
+          // Wie in moveCard: Ein Statuswechsel hebt „Nachgereicht“ auf.
+          ...(targetStatusId !== card.statusId && !card.lockedAt ? { resubmittedAt: null } : {}),
           updatedAt: new Date(),
         })
         .where(eq(cards.id, cardId));

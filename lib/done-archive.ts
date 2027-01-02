@@ -7,6 +7,7 @@ import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { boards, cards } from "@/lib/db/schema";
 import { berlinDay } from "@/lib/dates";
+import { counted } from "@/lib/plural";
 import { berlinInputDate } from "@/lib/meetings/validation";
 
 /** Wandelt einen Berliner Kalendertag + HH:MM unabhängig von TZ des Containers in UTC um. */
@@ -92,7 +93,7 @@ export async function sweepDoneColumns(now: Date = new Date()): Promise<number> 
     archived += res.length;
   }
   if (archived > 0) {
-    console.log(`[done-archive] ${archived} erledigte Karte(n) archiviert.`);
+    console.log(`[done-archive] ${counted(archived, "erledigte Karte", "erledigte Karten")} archiviert.`);
   }
   return archived;
 }

@@ -67,7 +67,9 @@ export async function writeColumnOrder(tx: Tx, current: { id: number; position: 
  * fehlende Karten (z. B. ausgefilterte) bleiben dahinter erhalten. Ohne Angabe
  * kommt eine verschobene Karte ans Ende der Spalte.
  */
-export async function moveCard(user: User, cardId: number, statusId: number, orderedIds?: number[]): Promise<{ boardId: number; changed: boolean } | null> {
+export async function moveCard(user: User, cardId: number, statusId: number, requestedOrder?: number[]): Promise<{ boardId: number; changed: boolean } | null> {
+  // Die Reihenfolge kommt vom Client: Alles andere als eine Liste gilt als „keine Reihenfolge angegeben“.
+  const orderedIds = Array.isArray(requestedOrder) ? requestedOrder : undefined;
   if (parseDbId(cardId) == null || parseDbId(statusId) == null) return null;
   const [card] = await db.select().from(cards).where(and(activeRows.cards, eq(cards.id, cardId))).limit(1);
   if (!card) return null;

@@ -20,6 +20,7 @@ import { addYearAccount, archiveFiscalYear, closeCashbook, closeFinanceBoard, cr
 import { extractPdfText } from "../lib/pdf-text";
 import { ReportPdf } from "../lib/reports/pdf";
 import { unzipOffice } from "../lib/zip";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 const payment = { cardId: null, business: true, number: "", receiptIds: [], amount: 1000, budgetTitle: "1200", holder: "Synthetisch", iban: "DE89370400440532013000", bank: "Bank", purpose: "", place: "", date: "" };
@@ -30,7 +31,7 @@ async function fixture() {
   const name = randomUUID();
   const [admin, first, second] = await db.insert(s.users).values([{ username: `a-${name}`, role: "admin" as const }, { username: `f-${name}` }, { username: `s-${name}` }]).returning();
   const [account] = await db.insert(s.accounts).values({ name: `Konto ${name}` }).returning();
-  const year = 3000 + Math.floor(Math.random() * 5000), yearId = await createFiscalYear(admin, year);
+  const year = await freeFiscalYear(), yearId = await createFiscalYear(admin, year);
   await addYearAccount(admin, yearId, account.id);
   const [book] = await db.select().from(s.cashbooks).where(and(eq(s.cashbooks.accountId, account.id), eq(s.cashbooks.year, year)));
   const [finance] = await db.select().from(s.financeBoards).where(and(eq(s.financeBoards.accountId, account.id), eq(s.financeBoards.year, year)));

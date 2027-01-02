@@ -700,7 +700,8 @@ export async function getAvailableGroupUnits(
         eq(inventoryItems.lendable, true),
       )),
     )
-    .orderBy(asc(inventoryItems.number), asc(inventoryItems.id));
+    // Nummern nach ihrem Wert (INV-2 vor INV-10) und Umlaute an der richtigen Stelle.
+    .orderBy(asc(byText(inventoryItems.number)), asc(inventoryItems.id));
   if (!rows.length) return { units: [], available: 0 };
 
   const free = await getFreeQuantities(rows.map((r) => r.id));

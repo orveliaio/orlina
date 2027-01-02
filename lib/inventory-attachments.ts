@@ -4,7 +4,7 @@
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
 import { join } from "node:path";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   inventoryAttachments,
@@ -59,6 +59,19 @@ export async function listInventoryAttachments(
     if (grouped[k]) grouped[k].push(r);
   }
   return grouped;
+}
+
+/**
+ * Unterlagen gelöschter Leihvorgänge: Verträge und Anträge bleiben beim Löschen eines Vorgangs als Historie am
+ * Gegenstand (`loan_id` wird NULL). Ohne eigene Liste wären sie nirgends zu sehen und nicht mehr löschbar.
+ */
+export async function listDetachedLoanAttachments(itemId: number): Promise<ListedAttachment[]> {
+  if (parseDbId(itemId) == null) return [];
+  return db
+    .select(listed)
+    .from(inventoryAttachments)
+    .where(trashAnd(activeRows.inventoryAttachments, and(eq(inventoryAttachments.itemId, itemId), isNull(inventoryAttachments.loanId), ne(inventoryAttachments.kind, "receipt"))))
+    .orderBy(desc(inventoryAttachments.uploadedAt));
 }
 
 /** Dateien, die an einen konkreten Entleihvorgang/Anfrage gebunden sind. */

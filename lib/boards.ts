@@ -19,6 +19,7 @@ import {
   users,
   type InventoryBoard, fiscalYears } from "@/lib/db/schema";
 import { CARD_FIELD_KEYS, LEGACY_FINANCE_FIELD_KEYS, ATTACHMENT_FIELD_KEYS } from "@/lib/constants";
+import { YEAR_CASHBOOK_CLOSED_MESSAGE, yearHasClosedCashbook } from "@/lib/finance-accounts";
 
 /** Spaltenrollen als Indizes in die (sortierten) Vorlagenspalten. */
 export type TemplateRoleAssignment = {
@@ -144,6 +145,7 @@ export async function createBoardFromTemplate(
     if (application?.fiscalYearId != null) {
       const [year] = await tx.select().from(fiscalYears).where(eq(fiscalYears.id, application.fiscalYearId)).for("share");
       if (!year || year.archivedAt) throw new Error("Bitte ein offenes Haushaltsjahr wählen.");
+      if (await yearHasClosedCashbook(year, tx)) throw new Error(YEAR_CASHBOOK_CLOSED_MESSAGE);
     }
     const [board] = await tx
       .insert(boards)

@@ -10,7 +10,7 @@ import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { cardPlanYear, cardPlannedAccountIds, closedAccountYears } from "@/lib/finance-accounts";
 import { isFiscalYearArchived } from "@/lib/fiscal-years";
 import { parseDbId } from "@/lib/ids";
-import { TrashError } from "@/lib/trash-error";
+import { lockTrashChanges, TrashError } from "@/lib/trash-error";
 
 export type CardTrashContext = { boardId: number };
 export function cardTrashContext(value: unknown): CardTrashContext {
@@ -48,6 +48,7 @@ export async function restoreBoardCard(user: User, boardId: number, id: number, 
   await withConnection(async (client) => {
   try {
     await client.query("BEGIN");
+    await lockTrashChanges(client);
     // Konsistente Sperrreihenfolge: boards → trash_entries → cards (kein AB-BA mit transferCards).
     // Board-Schreibzugriff VOR Sperre/Existenzprüfung des Papierkorb-Eintrags verifizieren.
     await authorizeCardTrash(client, user, { boardId }, boardId);

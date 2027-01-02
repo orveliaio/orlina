@@ -7,7 +7,7 @@ import { getSession, saveSession } from "@/lib/auth/session";
 import { exchangeCode, verifyIdToken } from "@/lib/oidc";
 import { provisionUser } from "@/lib/auth/provision";
 import { env } from "@/lib/env";
-import { refreshIdentity, SESSION_TTL_SECONDS } from "@/lib/auth/session-identity";
+import { refreshIdentity, SESSION_CREDENTIAL_KEYS, SESSION_TTL_SECONDS } from "@/lib/auth/session-identity";
 import { checkSsoSession } from "@/lib/auth/sso";
 import { loginPath } from "@/lib/auth/next-path";
 import { allowRequest } from "@/lib/rate-limit";
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
     if (expired || state === oauth?.state) {
       session.oauth = undefined;
       // Waren die neuen Zugangsdaten zu groß für das Cookie, scheiterte auch dieses Speichern.
-      if (oversized) for (const key of ["userId", "sessionVersion", "idToken", "refreshToken", "accessToken", "ssoSubject", "refreshTokenHash", "authExpiresAt"] as const) delete session[key];
+      if (oversized) for (const key of SESSION_CREDENTIAL_KEYS) delete session[key];
       await saveSession(session);
     }
     const target = new URL(loginPath(oauth?.next), base);

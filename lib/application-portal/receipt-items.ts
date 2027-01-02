@@ -39,14 +39,16 @@ export async function currentItems(cardId: number, reader: Reader = db): Promise
 
 /**
  * Zuordnung innerhalb einer laufenden Transaktion ersetzen. Nur Positionen der
- * aktuellen Fassung derselben Karte; `required` verlangt mindestens eine Position,
- * sofern die Karte Positionen hat.
+ * aktuellen Fassung derselben Karte; `required` (öffentlicher Upload) verlangt mindestens
+ * eine Position, sofern die Karte Positionen hat, und lässt nur die dort angebotene Auswahl zu
+ * (`receiptCandidates`). Intern bleibt jede Position der aktuellen Fassung wählbar.
  */
 export async function replaceReceiptItemsTx(tx: Tx, cardId: number, attachmentId: number, itemIds: number[], required: boolean) {
   const items = await currentItems(cardId, tx);
   if (!items.length) { if (itemIds.length) throw new ReceiptItemError("Dieser Antrag hat keine Kostenpositionen."); return [] as ApplicationItem[]; }
   if (required && !itemIds.length) throw new ReceiptItemError("Bitte wähle aus, zu welcher Kostenposition die Quittung gehört.");
-  const chosen = itemIds.map((id) => items.find((item) => item.id === id));
+  const selectable = required ? receiptCandidates(items) : items;
+  const chosen = itemIds.map((id) => selectable.find((item) => item.id === id));
   if (chosen.some((item) => !item)) throw new ReceiptItemError("Die Kostenposition gehört nicht zur aktuellen Fassung dieses Antrags. Bitte die Seite neu laden.");
   await tx.delete(attachmentItems).where(eq(attachmentItems.attachmentId, attachmentId));
   if (itemIds.length) await tx.insert(attachmentItems).values(itemIds.map((itemId) => ({ attachmentId, itemId, cardId })));

@@ -14,6 +14,7 @@ import { getAccountBudgetCatalogs, getFinanceBudgetTitles } from "../lib/budget-
 import { cashbookCandidates } from "../lib/cashbook/projection";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
 import { projectFinanceTopics } from "../lib/meetings/finance-projection";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -27,7 +28,7 @@ async function queries(run: () => Promise<unknown>): Promise<number> {
 
 test("Buchungskandidaten, Finanz-TOPs, Eigentümer, Titelkataloge und Datei-Papierkorb laden gesammelt", async () => {
   assert.match(new URL(process.env.DATABASE_URL!).pathname, /^\/orlina_workflows_test_/);
-  const key = randomUUID(), year = 7000 + Math.floor(Math.random() * 900);
+  const key = randomUUID(), year = await freeFiscalYear();
   const [owner, second, stranger] = await db.insert(s.users).values(["owner", "second", "stranger"].map((name) => ({ username: `${name}-${key}` }))).returning();
   const accounts = await db.insert(s.accounts).values([0, 1].map((i) => ({ name: `Konto ${i}-${key}` }))).returning();
   const [open, hidden] = await db.insert(s.boards).values(["offen", "verdeckt"].map((name) => ({ name: `${name}-${key}`, ownerId: owner.id, isApplicationBoard: true, attachmentFields: name === "offen" ? ["finance_request", "receipts"] : ["finance_request"] }))).returning();

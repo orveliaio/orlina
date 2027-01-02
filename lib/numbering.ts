@@ -38,11 +38,14 @@ export async function assignCardNumberTx(
   boardId: number,
   cardId: number,
 ): Promise<string | null> {
+  // Kartenzeile sperren: Zwei gleichzeitige Vergaben für dieselbe Karte sähen sonst beide „noch keine Nummer“,
+  // die zweite verbrauchte eine weitere Nummer und überschriebe die bereits vergebene.
   const [card] = await tx
     .select({ number: cards.number })
     .from(cards)
     .where(trashAnd(activeRows.cards, eq(cards.id, cardId)))
-    .limit(1);
+    .limit(1)
+    .for("update");
   if (!card) return null; // Karte weg
   if (card.number) return card.number; // schon nummeriert
 

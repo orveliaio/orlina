@@ -5,14 +5,14 @@ import { pool, withConnection } from "@/lib/db";
 import type { PoolClient } from "pg";
 import type { User } from "@/lib/db/schema";
 import { deleteConfirmationError } from "@/lib/confirmation";
-import { absPath } from "@/lib/attachments";
+import { absPath, deleteStoredFile } from "@/lib/attachments";
 import { unlink } from "node:fs/promises";
-import { authorizeAttachmentTrash, attachmentTrashContext, prehashCardFiles } from "@/lib/attachment-trash";
+import { authorizeAttachmentTrash, attachmentTrashContext, finalizeCardFileTrash, prehashCardFiles } from "@/lib/attachment-trash";
 import { authorizeCardTrash } from "@/lib/card-trash";
 import { getVisibleFieldKeys } from "@/lib/board-fields";
 import { isCardAttachmentVisible } from "@/lib/card-attachment-visibility";
 import { MeetingError } from "@/lib/meetings/access";
-import { TrashError } from "@/lib/trash-error";
+import { lockTrashChanges, TrashError } from "@/lib/trash-error";
 import { cardFileFields, knownFileSha, logFileEvent, prehashStoredFiles, SYSTEM_ACTOR, userActor, type FileHashes } from "@/lib/file-audit";
 import { describeCardFile } from "@/lib/file-audit-display";
 export { TrashError } from "@/lib/trash-error";
@@ -268,11 +268,34 @@ async function alignLoanCards(client:PoolClient,boardId:number,tracking:NonNulla
  }
 }
 
+/**
+ * Leihkarten, deren Vorgang gelöscht wurde, während ihr Board im Papierkorb lag: Dort war die Verknüpfung gelöst,
+ * `deleteLoan` konnte die Karte also nicht mitnehmen. Ohne Vorgang ließe sie sich nie mehr entfernen und zeigte
+ * weiter Name, Kontaktadresse und Zweck des Entleihers. Liefert die Speicherpfade zum Entfernen nach dem Commit.
+ */
+async function removeOrphanLoanCards(client:PoolClient,boardId:number,cardIds:number[],user:User):Promise<string[]>{
+ if(!cardIds.length)return [];
+ const ids=(await client.query<{id:number}>("select id from cards where id=any($1) and board_id=$2 order by id for update",[cardIds,boardId])).rows.map(row=>row.id);
+ const paths:string[]=[],actor=userActor(user.id),reason="Leihvorgang wurde gelöscht, während das Aufgabentracking im Papierkorb lag";
+ for(const cardId of ids){
+  const files=(await client.query("select * from attachments where card_id=$1 order by id",[cardId])).rows;
+  for(const row of files){
+   const file={id:row.id,cardId:row.card_id,kind:row.kind,uploadPurpose:row.upload_purpose,folderId:row.folder_id,filename:row.filename,path:row.path,mime:row.mime,size:row.size};
+   paths.push(row.path,...(row.original_path?[row.original_path]:[]));
+   await logFileEvent(client,{...cardFileFields(file),action:"delete",actor,sha256:await knownFileSha(client,"attachments",file.id,file.path),details:{source:"web",reason,trackingCardId:cardId,finallyDeleted:true}});
+  }
+  paths.push(...await finalizeCardFileTrash(client,cardId,actor,{reason}));
+ }
+ if(ids.length)await client.query("delete from cards where id=any($1)",[ids]);
+ return paths;
+}
+
 export async function restoreTrashEntry(user:User,id:number,confirmation:unknown){
  if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new TrashError("Ungültiger Eintrag.");
  if(typeof confirmation!=="string"||confirmation.trim()!=="WIEDERHERSTELLEN")throw new TrashError("Bitte WIEDERHERSTELLEN genau so eingeben.");
- return withConnection(async client=>{try{
-  await client.query("BEGIN");await liveUser(client,user,true);
+ const removedFiles:string[]=[];
+ await withConnection(async client=>{try{
+  await client.query("BEGIN");await lockTrashChanges(client);await liveUser(client,user,true);
   const entry=(await client.query<TrashRow>("select * from trash_entries where id=$1 for update",[id])).rows[0];
   if(!entry||entry.state!=="trashed")throw new TrashError("Dieser Eintrag kann nicht wiederhergestellt werden.");
   if(new Date(entry.expires_at).getTime()<=Date.now())throw new TrashError("Die Wiederherstellungsfrist von 30 Tagen ist abgelaufen.");
@@ -286,6 +309,7 @@ export async function restoreTrashEntry(user:User,id:number,confirmation:unknown
   if(entry.kind==="finance"&&!row.legacy_sources&&(await client.query("select 1 from finance_boards where id<>$1 and deleted_at is null and not legacy_sources and account_id=$2 and year=$3",[row.id,row.account_id,row.year])).rowCount)throw new TrashError("Für dieses Konto und Jahr gibt es inzwischen eine andere Finanzübersicht. Bitte diese zuerst entfernen.");
   if(entry.kind==="cashbook"&&row.account_id!=null&&(await client.query("select 1 from cashbooks where id<>$1 and deleted_at is null and account_id=$2 and year=$3",[row.id,row.account_id,row.year])).rowCount)throw new TrashError("Für dieses Konto und Jahr gibt es inzwischen ein anderes Kassenbuch. Bitte dieses zuerst entfernen.");
   let trackingOwnerId:number|null=null;
+  const orphanLoanCards:number[]=[];
   if(entry.kind==="board"&&row.inventory_board_id!=null&&!context.tracking){
    const invRow=(await client.query<ResourceRow>("select owner_id from inventory_boards where id=$1 and deleted_at is null for share",[row.inventory_board_id])).rows[0];
    if(!invRow)throw new TrashError("Bitte zuerst das zugehörige Inventar wiederherstellen.");
@@ -303,7 +327,7 @@ export async function restoreTrashEntry(user:User,id:number,confirmation:unknown
    const tracking=context.tracking,inv=(await client.query<ResourceRow>("select * from inventory_boards where id=$1 and deleted_at is null for update",[tracking.inventoryId])).rows[0];
    if(!inv||inv.loan_board_id!=null)throw new TrashError("Das Inventar ist nicht verfügbar oder hat bereits ein anderes Aufgabentrackingboard. Bitte dieses zuerst entfernen.");
    trackingOwnerId=inv.owner_id??null;
-   for(const link of tracking.links){const loan=(await client.query("select card_id from inventory_loans where id=$1 for update",[link.id])).rows[0];if(loan&&loan.card_id!=null)throw new TrashError("Ein Leihvorgang wurde inzwischen einem anderen Board zugeordnet.");}
+   for(const link of tracking.links){const loan=(await client.query("select card_id from inventory_loans where id=$1 for update",[link.id])).rows[0];if(loan&&loan.card_id!=null)throw new TrashError("Ein Leihvorgang wurde inzwischen einem anderen Board zugeordnet.");if(!loan)orphanLoanCards.push(link.card_id);}
   }
   if(entry.kind==="board"&&row.inventory_board_id==null){
    const boardCards=(await client.query<{id:number}>("select id from cards where board_id=$1 and deleted_at is null order by id for update",[entry.entity_id])).rows.map(r=>r.id);
@@ -320,7 +344,7 @@ export async function restoreTrashEntry(user:User,id:number,confirmation:unknown
   // Der Bereich des Haupt-TOPs kann sich inzwischen geändert haben; Unter-TOPs im Papierkorb erhalten solche Änderungen nicht.
   if(entry.kind==="topic"&&row.parent_id!=null)await client.query("update meeting_topics t set section=p.section from meeting_topics p where t.id=$1 and p.id=t.parent_id and t.section<>p.section",[entry.entity_id]);
   if(context.boards?.length)await client.query("update boards set deleted_at=null where id=any($1) and deleted_at=$2",[context.boards,entry.deleted_at]);
-  if(context.tracking){const t=context.tracking;await client.query("update inventory_boards set loan_board_id=$1,loan_active_status_id=$2,loan_returned_status_id=$3 where id=$4",[entry.entity_id,t.activeStatusId,t.returnedStatusId,t.inventoryId]);for(const link of t.links)await client.query("update inventory_loans set card_id=$1 where id=$2 and card_id is null",[link.card_id,link.id]);await alignLoanCards(client,entry.entity_id,t);}
+  if(context.tracking){const t=context.tracking;await client.query("update inventory_boards set loan_board_id=$1,loan_active_status_id=$2,loan_returned_status_id=$3 where id=$4",[entry.entity_id,t.activeStatusId,t.returnedStatusId,t.inventoryId]);for(const link of t.links)await client.query("update inventory_loans set card_id=$1 where id=$2 and card_id is null",[link.card_id,link.id]);await alignLoanCards(client,entry.entity_id,t);removedFiles.push(...await removeOrphanLoanCards(client,entry.entity_id,orphanLoanCards,user));}
   if(context.children?.length)for(const child of context.children)await client.query("update meeting_topics set parent_id=$1,confidential=$4 where id=$2 and parent_id is null and deleted_at is null and to_jsonb(meeting_topics)=$3::jsonb and not exists(select 1 from meeting_topics c where c.parent_id=$2)",[entry.entity_id,child.id,JSON.stringify(child.snapshot),child.confidential]);
   if(isTopicScope(entry.kind))await reconcileRestoredTopics(client,{kind:entry.kind,id:entry.entity_id},context.releasedTopics??[]);
   if((entry.kind==="location"||entry.kind==="feedback")&&row.enabled)await disableIncompleteRouting(client,info.table,row);
@@ -329,6 +353,8 @@ export async function restoreTrashEntry(user:User,id:number,confirmation:unknown
   if(entry.kind==="roadmap_goal")await client.query("insert into roadmap_activity(roadmap_id,goal_id,goal_title,user_id,type,detail) values($1,$2,$3,$4,'goal_restored','Ziel aus dem Papierkorb wiederhergestellt.')",[row.roadmap_id,entry.entity_id,row.title,user.id]);
   await client.query("update trash_entries set state='restored',finished_at=now(),finished_by=$2,last_error=null where id=$1",[id,user.id]);await client.query("COMMIT");
  }catch(error){await client.query("ROLLBACK");throw error;}});
+ // Erst nach dem Commit; weiterhin verwendete Dateien bleiben.
+ for(const path of removedFiles)if(!await fileStillReferenced(path))await deleteStoredFile(path);
 }
 
 async function purgeSnapshot(client:PoolClient,entry:TrashRow){
@@ -423,7 +449,7 @@ export async function purgeTrashEntry(user:User|null,id:number,confirmation:unkn
  let paths:string[]=[];
  const candidateBoardId=boardId!==undefined?boardId:(candidate?.kind==="attachment"||candidate?.kind==="card")&&Number.isSafeInteger((candidate.context as {boardId?:unknown}|null)?.boardId)?Number((candidate.context as {boardId:number}).boardId):undefined;
  await withConnection(async client=>{try{
-  await client.query("BEGIN");if(user)await liveUser(client,user,boardId===undefined);
+  await client.query("BEGIN");await lockTrashChanges(client);if(user)await liveUser(client,user,boardId===undefined);
   // Konsistente Sperrreihenfolge: boards → trash_entries (kein AB-BA mit transferCards).
   if(candidateBoardId!==undefined)await client.query("select id from boards where id=$1 and deleted_at is null for share",[candidateBoardId]);
   const entry=boardId!==undefined

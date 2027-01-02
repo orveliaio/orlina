@@ -34,6 +34,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { clsx } from "clsx";
 import { moveCardAction } from "@/app/intern/board/actions";
+import { actionErrorText } from "@/components/callAction";
 import { priorityBadgeClass } from "@/lib/constants";
 import { todayInBerlin } from "@/lib/dates";
 import type { PriorityOption } from "@/lib/priorities";
@@ -440,7 +441,7 @@ export function KanbanBoard({
       if (--pendingMoves.current > 0 || !skippedUpdate.current) return;
       skippedUpdate.current = false;
       router.refresh();
-    }, () => failed("Der Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden. Bitte erneut laden."));
+    }, (error: unknown) => failed(actionErrorText(error, "Der Statuswechsel ist nicht erlaubt oder konnte nicht gespeichert werden. Bitte erneut laden.")));
   }
 
   const openCard = useCallback((id: number) => {

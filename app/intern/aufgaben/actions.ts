@@ -39,7 +39,7 @@ function normalizeBoards(
         ? entry.excludedStatusIds.filter((n) => Number.isSafeInteger(n) && n >= 1 && n <= 2_147_483_647).slice(0, 200)
         : [],
       fields: Array.isArray(entry.fields)
-        ? entry.fields.filter((f): f is string => typeof f === "string" && f.length > 0 && f.length <= 64).slice(0, 50)
+        ? entry.fields.filter((f): f is string => typeof f === "string" && /^[\w:-]{1,64}$/.test(f)).slice(0, 50)
         : [],
     };
     count++;

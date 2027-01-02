@@ -5,6 +5,7 @@ import {tablesToPdf,tablesToXlsx} from "@/lib/export";
 import {ExportSelectionError,parseExportSelection,selectExportTable,sortCompleteExportTable} from "@/lib/export-selection";
 import {contentDisposition} from "@/lib/attachments";
 import {formatDateTime,todayInBerlin} from "@/lib/dates";
+import {logUnexpected} from "@/lib/reports/errors";
 export async function exportDownload(request:Request,table:Table,name:string):Promise<Response>{
  try{
   const url=new URL(request.url),format=url.searchParams.get("format")??"xlsx";
@@ -15,5 +16,9 @@ export async function exportDownload(request:Request,table:Table,name:string):Pr
   const bytes=format==="pdf"?await tablesToPdf(`${name} - ${table.title}`,[selectExportTable(snapshot,selection)]):await tablesToXlsx([sortCompleteExportTable(snapshot,selection.sort)],{protect:true});
   const filename=`${name.normalize("NFKD").replace(/[^\w\s-]/g,"").trim().replace(/\s+/g,"-").slice(0,80)||"Orlina-Export"}_${todayInBerlin()}.${format}`;
   return new Response(Buffer.from(bytes),{headers:{"Content-Type":format==="pdf"?"application/pdf":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","Content-Disposition":contentDisposition(filename,"attachment"),"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
- }catch(error){return Response.json({error:error instanceof ExportSelectionError?error.message:"Der Export konnte nicht erstellt werden. Bitte die Auswahl prüfen."},{status:error instanceof ExportSelectionError?400:500});}
+ }catch(error){
+  if(error instanceof ExportSelectionError)return Response.json({error:error.message},{status:400});
+  logUnexpected("export",error);
+  return Response.json({error:"Der Export konnte nicht erstellt werden. Bitte die Auswahl prüfen."},{status:500});
+ }
 }

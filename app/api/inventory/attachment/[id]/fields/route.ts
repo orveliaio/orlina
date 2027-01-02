@@ -52,9 +52,10 @@ export async function GET(
       { fields },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  } catch (error) {
+  } catch {
+    // Kein Text der PDF-Bibliothek an den Browser: wie bei Kartenanhängen eine feste Meldung.
     return NextResponse.json(
-      { fields: [], error: error instanceof Error ? error.message : "PDF konnte nicht gelesen werden." },
+      { fields: [], error: "PDF-Formularfelder konnten nicht gelesen werden." },
       { status: 422, headers: { "Cache-Control": "private, no-store" } },
     );
   }

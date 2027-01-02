@@ -12,6 +12,7 @@ import { Icon } from "@/components/ui/Icon";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import { useDebouncedSave } from "@/components/useDebouncedSave";
+import { useServerValue } from "@/components/useServerValue";
 import { saveTaskPrefsAction } from "@/app/intern/aufgaben/actions";
 import { HOME_SECTIONS, type HomePref, type HomeSectionKey } from "@/lib/home-dashboard";
 
@@ -46,11 +47,13 @@ export function HomeDashboard({
    */
   sections: Partial<Record<HomeSectionKey, ReactNode>>;
 }) {
-  const [home, setHome] = useState<HomePref>(initial);
+  // Folgt dem gespeicherten Stand, solange hier nichts geändert wurde: Sonst überschriebe ein zweiter Tab mit
+  // seiner alten Auswahl, was im ersten inzwischen gespeichert wurde.
+  const [home, setHome] = useServerValue<HomePref>(initial);
   const [showSettings, setShowSettings] = useState(false);
   const sensors = useSortSensors();
 
-  useDebouncedSave(home, (value) => saveTaskPrefsAction({ home: value }), 500);
+  useDebouncedSave(home, (value) => saveTaskPrefsAction({ home: value }), 500, initial);
 
   const available = home.order.filter(key => key in sections);
   const noneVisible = available.every(key => !home[key]);

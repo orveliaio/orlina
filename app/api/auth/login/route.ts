@@ -3,6 +3,9 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { getSession, saveSession } from "@/lib/auth/session";
+import { SESSION_CREDENTIAL_KEYS } from "@/lib/auth/session-identity";
+import { resolveSessionUser } from "@/lib/auth";
+import { loginOriginRedirect } from "@/lib/resolutions/hosts";
 import { buildAuthorizeUrl, pkceChallenge, randomToken } from "@/lib/oidc";
 import { env } from "@/lib/env";
 import { allowRequest } from "@/lib/rate-limit";
@@ -26,6 +29,14 @@ export async function GET(req: NextRequest) {
   }
   const next = safeNextPath(req.nextUrl.searchParams.get("next")) ?? "/intern";
 
+  // Auf der Portal- oder Register-Domain aufgerufen: dort läge das Cookie mit dem Zwischenstand, der Rückweg vom
+  // SSO führt aber zur App-Domain. Location direkt setzen (NextResponse.redirect schreibt „localhost“-Ziele um).
+  const appHost = loginOriginRedirect(req.headers.get("x-forwarded-host") ?? req.headers.get("host"));
+  if (appHost) {
+    const query = next === "/intern" ? "" : `?next=${encodeURIComponent(next)}`;
+    return new NextResponse(null, { status: 307, headers: { Location: `${appHost}/api/auth/login${query}` } });
+  }
+
   const redirectUri = `${appOrigin()}/api/auth/callback`;
   const state = randomToken();
   const nonce = randomToken();
@@ -33,8 +44,22 @@ export async function GET(req: NextRequest) {
   const codeChallenge = pkceChallenge(verifier);
 
   const session = await getSession();
-  session.oauth = { state, nonce, verifier, redirectUri, next, startedAt: Date.now() };
-  await saveSession(session);
+  const oauth = { state, nonce, verifier, redirectUri, next, startedAt: Date.now() };
+  session.oauth = oauth;
+  try {
+    await saveSession(session);
+  } catch {
+    // Das Cookie fasst 4096 Byte: Zugangsdaten einer früheren Anmeldung und ein langes Rücksprungziel passen
+    // zusammen nicht hinein. Gilt die frühere Anmeldung nicht mehr, entfallen ihre Zugangsdaten, sonst das Ziel.
+    if (session.userId != null && !(await resolveSessionUser(session).catch(() => null))) for (const key of SESSION_CREDENTIAL_KEYS) delete session[key];
+    else oauth.next = "/intern";
+    try {
+      await saveSession(session);
+    } catch {
+      oauth.next = "/intern";
+      try { await saveSession(session); } catch { return NextResponse.redirect(`${appOrigin()}/login?error=callback`); }
+    }
+  }
 
   return NextResponse.redirect(
     await buildAuthorizeUrl({ redirectUri, state, nonce, codeChallenge }),

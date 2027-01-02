@@ -3,7 +3,7 @@
 "use server";
 import { activeRows } from "@/lib/trash-visibility";
 import { and as trashAnd } from "drizzle-orm";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { boards, boardStatuses } from "@/lib/db/schema";
@@ -50,6 +50,12 @@ export async function saveLockColumnsAction(boardId: number, _previous: {
         if (amendments.length)
             await tx.update(boardStatuses).set({ allowsAmendment: true }).where(and(eq(boardStatuses.boardId, boardId), inArray(boardStatuses.id, amendments)));
         await tx.update(boards).set({ completedStatusId: completed, expiredStatusId: expired, rejectedStatusId: rejected, withdrawnStatusId: withdrawn, resubmitStatusId: resubmit, receiptToStatusId: target, receiptFromStatusId: null }).where(eq(boards.id, boardId));
+        // Ist eine Spalte keine Sperrspalte mehr, wartet dort nichts mehr auf eine Bestätigung. Ungesperrte Karten
+        // zeigten öffentlich sonst weiter den alten Status (bis zur nächsten Änderung an der Karte), ohne dass
+        // intern noch ein Hinweis darauf erschien; auch Archivierung und Quittungs-Zug blieben so lange aus.
+        await tx.execute(sql`UPDATE cards SET public_status_id = status_id
+          WHERE board_id = ${boardId} AND deleted_at IS NULL AND locked_at IS NULL AND public_status_id IS DISTINCT FROM status_id
+            AND NOT EXISTS (SELECT 1 FROM board_statuses s WHERE s.id = cards.status_id AND s.is_lock_column)`);
         return { success: "Gespeichert." };
     });
     // Auch bei einem Fehler holt die Antwort den neuen Stand in das offene Formular: Nach einem Konflikt

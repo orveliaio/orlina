@@ -4,6 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
+import { counted } from "@/lib/plural";
 import {
   FiscalYearError, addYearAccount, archiveFiscalYear, assignBoardToYear, closeApplicationBoard, closeCashbook,
   closeFinanceBoard, createFiscalYear, deleteFiscalYear, grantArchiveAccess, moveCashbookEntries, removeYearAccount, removeYearBoard, revokeArchiveAccess, transferCards,
@@ -77,7 +78,7 @@ export async function transferCardsAction(yearId: number, _previous: YearState, 
   const cardIds = data.getAll("cardId").map(Number);
   const targetBoardId = num(data, "targetBoardId"), targetStatusId = num(data, "targetStatusId");
   if (!cardIds.length || !targetBoardId || !targetStatusId) return { error: "Bitte Karten, Zielboard und Zielspalte auswählen." };
-  return run(yearId, async () => ({ success: `${cardIds.length} Karte(n) übertragen.`, hints: await transferCards(user, cardIds, targetBoardId, targetStatusId) }));
+  return run(yearId, async () => ({ success: `${counted(cardIds.length, "Karte", "Karten")} übertragen.`, hints: await transferCards(user, cardIds, targetBoardId, targetStatusId) }));
 }
 
 export async function moveCashbookEntriesAction(yearId: number, targetCashbookId: number, _previous: YearState, data: FormData): Promise<YearState> {

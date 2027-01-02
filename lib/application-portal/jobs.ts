@@ -18,6 +18,7 @@ import { activeRows } from "@/lib/trash-visibility";
 import { versionItems, versionPayload } from "@/lib/application-portal/versions";
 import { cardFileFields, logFileEvent, SYSTEM_ACTOR } from "@/lib/file-audit";
 import { processState } from "@/lib/process-state";
+import { logUnexpected } from "@/lib/reports/errors";
 
 const running = processState("application-pdf-jobs", () => new Set<number>());
 
@@ -103,7 +104,7 @@ export async function processApplicationPdf(versionId: number): Promise<boolean>
     if (savedPath) await deleteStoredFile(savedPath);
     const message = error instanceof Error ? error.message.slice(0, 300) : "Unbekannter Fehler";
     await db.update(applicationPdfJobs).set({ attempts: sql`${applicationPdfJobs.attempts} + 1`, lastAttemptAt: new Date(), lastError: message }).where(eq(applicationPdfJobs.versionId, versionId)).catch(() => undefined);
-    console.error("[application-portal] PDF-Erzeugung fehlgeschlagen", error instanceof Error ? error.name : "Error");
+    logUnexpected("application-portal/pdf", error);
     return false;
   } finally {
     running.delete(versionId);

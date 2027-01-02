@@ -22,6 +22,7 @@ import {
 import { emailAddressSchema } from "@/lib/email-validation";
 import { queueConfirmation } from "@/lib/email";
 import { db } from "@/lib/db";
+import { byText } from "@/lib/db/sort";
 import {
   attachments,
   boardStatuses,
@@ -228,7 +229,7 @@ export async function getLoanItems(
     .from(inventoryLoanItems)
     .innerJoin(inventoryItems, trashAnd(activeRows.inventoryItems, eq(inventoryItems.id, inventoryLoanItems.itemId)))
     .where(eq(inventoryLoanItems.loanId, loanId))
-    .orderBy(showNumber ? inventoryItems.number : inventoryItems.name, inventoryItems.id);
+    .orderBy(byText(showNumber ? inventoryItems.number : inventoryItems.name), inventoryItems.id);
   return showNumber ? rows : rows.map((row) => ({ ...row, number: null }));
 }
 
@@ -309,7 +310,7 @@ export async function getAddableGroupUnits(
         eq(inventoryItems.lendable, true),
       )),
     )
-    .orderBy(showNumber ? inventoryItems.number : inventoryItems.name, inventoryItems.id);
+    .orderBy(byText(showNumber ? inventoryItems.number : inventoryItems.name), inventoryItems.id);
   if (!candidates.length) return [];
 
   const free = await getFreeQuantities(

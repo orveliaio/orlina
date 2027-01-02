@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { allowFormRequest } from "@/lib/rate-limit";
 import { AUSWEIS_MIME } from "@/lib/constants";
 import { validateUpload } from "@/lib/attachments";
+import { logUnexpected } from "@/lib/reports/errors";
 import {
   getLoanByToken,
   isLoanContractOpen,
@@ -57,7 +58,8 @@ export async function uploadSignedContractAction(
     await addSignedLoanContract(loan.id, loan.itemId, file);
   } catch (e) {
     if (e instanceof LoanContractError) return { error: e.message };
-    throw e;
+    logUnexpected("inventory-contract-upload", e);
+    return { error: "Die Datei konnte nicht gespeichert werden. Bitte versuche es erneut." };
   }
   // Nur anhängen — den Status stellt der Entleiher bewusst per „Vertrag
   // einsenden" weiter (submitContractAction), nicht schon beim Hochladen.
@@ -92,7 +94,14 @@ export async function submitContractAction(
   if (uploaded.length === 0) {
     return { error: "Bitte lade zuerst deine unterschriebenen Dokumente hoch." };
   }
-  if (!(await submitLoanContract(loan.id))) {
+  let submitted: boolean;
+  try {
+    submitted = await submitLoanContract(loan.id);
+  } catch (e) {
+    logUnexpected("inventory-contract-submit", e);
+    return { error: "Das Einsenden konnte nicht abgeschlossen werden. Bitte lade die Seite neu und prüfe den Stand." };
+  }
+  if (!submitted) {
     return { error: "Der Vorgang wurde zwischenzeitlich geändert. Bitte lade die Seite neu." };
   }
   revalidatePath(`/inventar/status/${token}`);
@@ -111,6 +120,7 @@ export async function withdrawRequestAction(token: string): Promise<void> {
   if (!(await allowFormRequest("inventory-request"))) return;
   const loan = await getLoanByToken(token);
   if (!loan) return;
-  await withdrawLoan(loan.id);
+  // Die Aktion meldet nichts zurück: Ein Fehler wird protokolliert, die Seite zeigt danach den unveränderten Stand.
+  try { await withdrawLoan(loan.id); } catch (e) { logUnexpected("inventory-withdraw", e); }
   revalidatePath(`/inventar/status/${token}`);
 }

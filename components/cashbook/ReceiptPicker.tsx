@@ -9,7 +9,9 @@ import type { InvoiceSummary } from "@/lib/e-invoice/summary";
 
 type Receipt = { id: number; filename: string; invoice?: InvoiceSummary | null };
 
-export function ReceiptPicker({ receipts, selectedIds, onChange, hasApplication }: {
+export function ReceiptPicker({ bookId, receipts, selectedIds, onChange, hasApplication }: {
+    /** Die Vorschau läuft über das Kassenbuch: Eigene Boardrechte sind bei Kassenbüchern mit Konto nicht nötig. */
+    bookId: number;
     receipts: Receipt[];
     selectedIds: number[];
     onChange: (ids: number[]) => void;
@@ -33,6 +35,6 @@ export function ReceiptPicker({ receipts, selectedIds, onChange, hasApplication 
                 <button type="button" className="btn-secondary btn-sm shrink-0" aria-label={`${receipt.filename} ansehen`} onClick={() => setPreview(receipt)}>Ansehen</button>
             </li>)}
         </ul> : <p className="px-4 py-4 text-sm text-slate-500">{hasApplication ? "An diesem Antrag sind noch keine auswählbaren Quittungen hinterlegt. Bitte im Quittungsbereich des Antrags ergänzen." : "Bitte zuerst einen Antrag auswählen."}</p>}
-        {preview && <PdfViewerModal open onClose={() => setPreview(null)} src={`/api/attachment/${preview.id}`} filename={preview.filename} mime="application/pdf" attachmentId={preview.id} editable={false} hasCert={false}/>}
+        {preview && <PdfViewerModal open onClose={() => setPreview(null)} src={`/api/cashbook/book/${bookId}/receipt/${preview.id}`} filename={preview.filename} mime="application/pdf" attachmentId={preview.id} editable={false} hasCert={false}/>}
     </section>;
 }

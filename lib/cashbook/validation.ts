@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
-import { sanitizeSingleLine } from "@/lib/text";
+import { isStorableText, sanitizeSingleLine } from "@/lib/text";
 import { z } from "zod";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import type { CashbookPayment } from "@/lib/cashbook-types";
@@ -33,5 +33,7 @@ export function validateIncome(value: unknown, correction = false): CashbookPaym
     }
     return { cardId: null, business: false, number: "", receiptIds: [], iban: "", bank: "", place: "", date: "", ...result.data };
 }
-export const cashbookConfigSchema = z.object({ bookingNumbering:z.object({prefix:z.string().trim().min(1).max(30).refine(value=>!/[\x00-\x1f\x7f]/.test(value)),digits:z.number().int().min(1).max(12),year:z.string().regex(/^(?:[1-9]\d{3})?$/).optional(),code:z.string().trim().max(30).refine(value=>!/[\x00-\x1f\x7f/\\]/.test(value)).optional()}).strict().default({prefix:"B",digits:4}), speakerId: z.number().int().positive().nullable(), financeId: z.number().int().positive().nullable(), officeId: z.number().int().positive().nullable(), numbering: z.object({ prefix: z.string().max(40), year: z.string().max(40), code: z.string().max(40), separator: z.string().max(5), padding: z.number().int().min(0).max(12) }).strict(), sourceBoardIds: z.array(z.number().int().positive()).max(100), templatePath: z.null().optional().default(null), mapping: z.record(z.string().refine(key => ["amount", "holder", "iban", "bank", "purpose", "budgetTitle", "number", "speakerPlaceDate", "financePlaceDate"].includes(key)), z.string().max(500)).optional().default({}), purposeTemplate: z.string().max(4000).refine(validPurpose) }).strict();
+/** Freie Angaben der Einstellungen landen in einer JSON-Spalte: NUL und halbe Surrogatpaare ließen das Speichern scheitern. */
+const stored = (max: number) => z.string().max(max).refine(isStorableText);
+export const cashbookConfigSchema = z.object({ bookingNumbering:z.object({prefix:z.string().trim().min(1).max(30).refine(value=>!/[\x00-\x1f\x7f]/.test(value)).refine(isStorableText),digits:z.number().int().min(1).max(12),year:z.string().regex(/^(?:[1-9]\d{3})?$/).optional(),code:z.string().trim().max(30).refine(value=>!/[\x00-\x1f\x7f/\\]/.test(value)).refine(isStorableText).optional()}).strict().default({prefix:"B",digits:4}), speakerId: z.number().int().positive().nullable(), financeId: z.number().int().positive().nullable(), officeId: z.number().int().positive().nullable(), numbering: z.object({ prefix: stored(40), year: stored(40), code: stored(40), separator: stored(5), padding: z.number().int().min(0).max(12) }).strict(), sourceBoardIds: z.array(z.number().int().positive()).max(100), templatePath: z.null().optional().default(null), mapping: z.record(z.string().refine(key => ["amount", "holder", "iban", "bank", "purpose", "budgetTitle", "number", "speakerPlaceDate", "financePlaceDate"].includes(key)), stored(500)).optional().default({}), purposeTemplate: stored(4000).refine(validPurpose) }).strict();
 export * from "./checks";

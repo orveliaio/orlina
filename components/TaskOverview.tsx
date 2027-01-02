@@ -8,7 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { PartialList } from "@/components/ui/PartialList";
 import { EmptyState } from "@/components/ui/EmptyState";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   DndContext,
   closestCenter,
@@ -23,6 +23,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { SORT_ACCESSIBILITY, useSortSensors } from "@/components/ui/sortable";
 import { useDebouncedSave } from "@/components/useDebouncedSave";
+import { useServerValue } from "@/components/useServerValue";
 import { formatCents } from "@/lib/money";
 import { todayInBerlin } from "@/lib/dates";
 import { priorityBadgeClass } from "@/lib/constants";
@@ -84,10 +85,12 @@ export function TaskOverview({
 }) {
   // Lokaler Zustand nur für die eigenen Schlüssel (boards/boardOrder) — home
   // gehört dem HomeDashboard und wird per JSONB-Merge unangetastet gelassen.
-  const [prefs, setPrefs] = useState<TaskPrefs>(() => ({
+  // Folgt dem gespeicherten Stand, solange hier nichts geändert wurde (zweiter Tab, anderes Gerät).
+  const stored = useMemo<TaskPrefs>(() => ({
     boards: initialPrefs?.boards,
     boardOrder: initialPrefs?.boardOrder,
-  }));
+  }), [initialPrefs]);
+  const [prefs, setPrefs] = useServerValue<TaskPrefs>(stored);
   const [showSettings, setShowSettings] = useState(false);
   const prioById = new Map(priorities.map((p) => [p.id, p]));
   const today = todayInBerlin();
@@ -103,7 +106,7 @@ export function TaskOverview({
   ];
 
   // Hintergrund-Speichern (debounced), ohne Reload.
-  useDebouncedSave(prefs, saveTaskPrefsAction, 600);
+  useDebouncedSave(prefs, saveTaskPrefsAction, 600, stored);
 
   const setBoard = (boardId: number, next: EffPref) =>
     setPrefs((prev) => ({

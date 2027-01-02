@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
-  applicationDrafts, applicationItems, cardBudgetPlans, type ApplicationItem, applicationPdfJobs, applicationReplacements, applicationVersions, attachments, boards, cardActivity, cards, locations,
+  applicationDrafts, applicationFormModules, applicationItems, cardBudgetPlans, type ApplicationItem, applicationPdfJobs, applicationReplacements, applicationVersions, attachments, boards, cardActivity, cards, locations,
   type ApplicationDraft, type Board, type Card,
 } from "@/lib/db/schema";
 import { absPath, deleteStoredFile, saveAntragBuffer, slotFileName } from "@/lib/attachments";
@@ -34,6 +34,7 @@ import { carryOverAllocations } from "@/lib/application-portal/item-plan";
 import { carryOverReceiptItemsTx } from "@/lib/application-portal/receipt-items";
 import { isDeadlock, withdrawCardTx } from "@/lib/application-portal/withdrawal";
 import { cardPlanYear, closedAccountYear } from "@/lib/finance-accounts";
+import { logUnexpected } from "@/lib/reports/errors";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class SubmissionError extends Error {}
@@ -176,7 +177,7 @@ export type SubmitInput = { revision: number; dataHash: string; declarationVersi
 
 /** Folgearbeit nach dem Commit; ein Fehler darf die gespeicherte Einreichung nicht als gescheitert erscheinen lassen. */
 async function followUp(work: () => Promise<unknown>) {
-  try { await work(); } catch (error) { console.error("[application-portal] Folgearbeit fehlgeschlagen", error instanceof Error ? error.name : "Error"); }
+  try { await work(); } catch (error) { logUnexpected("application-portal/after-submit", error); }
 }
 
 /**
@@ -213,6 +214,15 @@ export async function submitDraft(token: string, input: SubmitInput, afterCommit
   return { statusToken, cardId };
 }
 
+/**
+ * Hält den Modulstand bis zum Commit fest. Der Modulwechsel sperrt dieselbe Zeile: Ohne diese Sperre konnte eine
+ * gerade laufende Einreichung noch durchgehen, nachdem das Modul bereits deaktiviert war. Wie im bisherigen
+ * Formular (`submitPublicApplication`) vor Board, Standort und Karte.
+ */
+async function lockApplicationModule(tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) {
+  await tx.select({ id: applicationFormModules.id }).from(applicationFormModules).where(eq(applicationFormModules.id, 1)).for("share");
+}
+
 async function submitNew(draft: ApplicationDraft, data: DraftData, location: PortalLocation, settings: { declarationText: string; declarationVersion: number }, hash: string) {
   const reserved = await db.execute(sql`SELECT nextval(pg_get_serial_sequence('cards','id'))::integer AS id`);
   const cardId = Number(reserved.rows[0].id);
@@ -224,6 +234,7 @@ async function submitNew(draft: ApplicationDraft, data: DraftData, location: Por
         const outcome = await db.transaction(async (tx) => {
           const [fresh] = await tx.select({ id: applicationDrafts.id }).from(applicationDrafts).where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, draft.revision))).for("update");
           if (!fresh) throw new SubmissionError("Dieser Entwurf wurde inzwischen geändert oder bereits eingereicht.");
+          await lockApplicationModule(tx);
           // Konsistente Sperrreihenfolge: boards (aufsteigend) → locations → cards (wie Admin-Routing & public-application-submission).
           let oldBoardId: number | null = null;
           if (draft.mode === "replacement") {
@@ -290,6 +301,7 @@ async function submitAmendment(draft: ApplicationDraft, data: DraftData, locatio
     const outcome = await db.transaction(async (tx) => {
       const [fresh] = await tx.select({ id: applicationDrafts.id }).from(applicationDrafts).where(and(eq(applicationDrafts.id, draft.id), eq(applicationDrafts.revision, draft.revision))).for("update");
       if (!fresh) throw new SubmissionError("Dieser Entwurf wurde inzwischen geändert oder bereits eingereicht.");
+      await lockApplicationModule(tx);
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${0x41504c}, ${cardId})`);
       // Erst das Board, dann Standort und Karte sperren (wie in submitNew).
       const [identity] = await tx.select({ boardId: cards.boardId }).from(cards).where(and(activeRows.cards, eq(cards.id, cardId)));

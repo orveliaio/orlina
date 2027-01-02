@@ -151,6 +151,14 @@ export function inventoryFileFields(file: InventoryAttachmentLike): Pick<FileAud
 }
 
 /**
+ * Einzelheiten als JSON für die jsonb-Spalte. PostgreSQL weist dort NUL und halbe Surrogatpaare ab; ein solcher
+ * Dateiname ließe sonst die ganze Dateiaktion scheitern. Texte werden außerdem begrenzt.
+ */
+const detailsJson = (details: Record<string, unknown> | undefined) =>
+  JSON.stringify(details ?? {}, (_key, value) =>
+    typeof value === "string" ? value.replace(/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").slice(0, 2000).replace(/[\uD800-\uDBFF]$/, "") : value);
+
+/**
  * Schreibt genau eine Protokollzeile. MUSS innerhalb der Transaktion der
  * Datei-Änderung aufgerufen werden. Karte/Gegenstand werden nur referenziert,
  * solange sie existieren; Datei-, Vorgangs- und Nutzer-ID bleiben einfache Zahlen.
@@ -175,7 +183,7 @@ export async function logFileEvent(exec: FileAuditExecutor, event: FileAuditEven
       (select coalesce(nullif(name,''),username) from users where id=${actorUserId}::int),
       ${event.filename ?? null}, ${event.kind ?? null}, ${event.uploadPurpose ?? null}, ${folderId}::int,
       coalesce(${event.folderName ?? null}::text,(select name from attachment_folders where id=${folderId}::int and card_id=${cardId}::int)),
-      ${event.size ?? null}::bigint, ${event.mime ?? null}, ${sha}, ${event.storagePath ?? null}, ${JSON.stringify(event.details ?? {})}::jsonb`);
+      ${event.size ?? null}::bigint, ${event.mime ?? null}, ${sha}, ${event.storagePath ?? null}, ${detailsJson(event.details)}::jsonb`);
 }
 
 const cardVisibility = (visibleFields: ReadonlySet<string>) => (file: { kind: string; uploadPurpose: string | null; fileTable: string }) =>

@@ -41,8 +41,10 @@ export function tokenHash(value: string) {
 const secret = () => randomBytes(32).toString("base64url");
 export function validRedirect(value: string): boolean {
   try {
-    // `new URL` maskiert Steuer- und Leerzeichen; gespeichert und verglichen wird aber der Rohtext.
-    if (/[\u0000-\u0020\u007f]/.test(value)) return false;
+    // `new URL` maskiert Steuer-, Leer- und Sonderzeichen; gespeichert und verglichen wird aber der Rohtext.
+    // Nur druckbares ASCII (RFC 3986): Ein halbes Surrogatpaar nähme `new URL` an, PostgreSQL wiese es in der
+    // jsonb-Spalte aber ab, und die Registrierung endete mit Fehler 500.
+    if (!/^[\x21-\x7e]+$/.test(value)) return false;
     const u = new URL(value);
     return (
       !u.username &&
@@ -375,7 +377,17 @@ export async function pruneMcpCredentials() {
   await db
     .delete(mcpCodes)
     .where(lt(mcpCodes.expiresAt, new Date(Date.now() - 86400_000)));
-  // Registrierungen ohne je erteilte Freigabe: Sie sind ohne Anmeldung möglich und
+  // Freigaben ohne jedes verbliebene Token (Code nie eingelöst oder Refresh-Token abgelaufen) sind nicht mehr
+  // nutzbar: Sie gelten als widerrufen, damit sie weder als Verbindung erscheinen noch auf die 50er-Grenze zählen.
+  await db.execute(sql`
+    UPDATE mcp_grants g SET revoked_at = now()
+    WHERE g.revoked_at IS NULL AND g.created_at < now() - interval '1 day'
+      AND NOT EXISTS (SELECT 1 FROM mcp_tokens WHERE grant_id = g.id)
+      AND NOT EXISTS (SELECT 1 FROM mcp_codes WHERE grant_id = g.id)`);
+  // Widerrufene Freigaben hielten ihre Registrierung sonst für immer fest; mit Zustimmen und Widerrufen ließ
+  // sich die Obergrenze der Registrierungen dauerhaft füllen.
+  await db.execute(sql`DELETE FROM mcp_grants WHERE revoked_at < now() - interval '30 days'`);
+  // Registrierungen ohne Freigabe: Sie sind ohne Anmeldung möglich und
   // würden sonst die Obergrenze dauerhaft füllen.
   await db.execute(sql`
     DELETE FROM mcp_clients client

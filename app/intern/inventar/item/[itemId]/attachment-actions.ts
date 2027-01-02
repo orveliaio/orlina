@@ -22,7 +22,6 @@ import {
   addInventoryAttachment,
   deleteInventoryAttachment,
   getInventoryAttachmentById,
-  INVENTORY_ATTACHMENT_KINDS,
   type InventoryAttachmentKind,
 } from "@/lib/inventory-attachments";
 import type { InventoryItem } from "@/lib/db/schema";
@@ -48,7 +47,9 @@ export async function uploadInventoryAttachmentAction(
 ): Promise<AttachmentState> {
   const itemId = Number(formData.get("itemId"));
   const kind = String(formData.get("kind")) as InventoryAttachmentKind;
-  if (!INVENTORY_ATTACHMENT_KINDS.includes(kind)) {
+  // Am Gegenstand gibt es nur Kaufbelege. Verträge, Anträge und Ausweise gehören zu einem Leihvorgang; ohne ihn
+  // wären sie auf keiner Seite zu sehen und ließen sich nicht mehr löschen.
+  if (kind !== "receipt") {
     return { error: "Ungültige Dateiart." };
   }
 
@@ -62,9 +63,8 @@ export async function uploadInventoryAttachmentAction(
 
   const file = formData.get("file");
   if (!(file instanceof File)) return { error: "Keine Datei ausgewählt." };
-  // Kaufbelege dürfen auch Foto-Scans sein (PDF/PNG/JPG); Verträge/Anträge PDF.
-  const allowed = kind === "receipt" ? AUSWEIS_MIME : PDF_MIME;
-  const err = validateUpload(file, allowed);
+  // Kaufbelege dürfen auch Foto-Scans sein (PDF/PNG/JPG).
+  const err = validateUpload(file, AUSWEIS_MIME);
   if (err) return { error: err };
 
   try {

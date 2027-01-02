@@ -75,6 +75,55 @@ async function withDeadline<T>(work: Promise<T>, ms: number, label: string): Pro
   }
 }
 
+/**
+ * Der geteilte Browser ist während des Renderns weggefallen: Ein parallel laufendes Dokument lief ins Zeitlimit
+ * (dann wird genau diese Instanz beendet) oder Chromium ist abgestürzt. Das eigene Dokument ist daran nicht schuld.
+ */
+class BrowserLost extends Error {
+  constructor(readonly original: unknown) {
+    super("Chromium wurde während der PDF-Erzeugung beendet.");
+    this.name = "BrowserLost";
+  }
+}
+
+/** Ein unbeteiligtes Dokument wird einmal mit einem frischen Browser wiederholt; scheitert auch das, greift der pdf-lib-Ersatz. */
+async function withBrowserRetry<T>(render: () => Promise<T>): Promise<T> {
+  try {
+    return await render();
+  } catch (error) {
+    if (!(error instanceof BrowserLost)) throw error;
+  }
+  try {
+    return await render();
+  } catch (error) {
+    if (error instanceof BrowserLost) throw new PdfRendererUnavailable(error.original);
+    throw error;
+  }
+}
+
+/**
+ * Ob der Fehler vom Wegfall des Browsers stammt. Beim Zeitlimit eines anderen Dokuments ist der geteilte Eintrag
+ * bereits geleert; Playwright meldet die Trennung dagegen erst kurz nach dem „… has been closed“ der laufenden
+ * Aufrufe. Der Wiederholungsversuch darf diese Instanz nicht noch einmal erhalten.
+ */
+function browserGone(browser: Browser, browserPromise: Promise<Browser>, error: unknown): boolean {
+  const gone = !browser.isConnected() || shared.browser !== browserPromise || (error instanceof Error && /has been closed|Target closed|Browser closed/i.test(error.message));
+  if (gone && shared.browser === browserPromise) {
+    shared.browser = null;
+    void browser.close().catch(() => undefined);
+  }
+  return gone;
+}
+
+async function openContext(browser: Browser, browserPromise: Promise<Browser>) {
+  try {
+    return await browser.newContext({ offline: true, locale: "de-DE", timezoneId: "Europe/Berlin" });
+  } catch (error) {
+    if (browserGone(browser, browserPromise, error)) throw new BrowserLost(error);
+    throw error;
+  }
+}
+
 async function closeContextSafely(
   browserPromise: Promise<Browser>,
   browser: Browser,
@@ -239,16 +288,24 @@ function extractMeasuredBoxes(
  * serverseitig nachzutragende AcroForm-Felder (z. B. zweites Ort-/Datumsfeld)
  * sowie einheitliche Signaturbereiche.
  */
-export async function renderPdfWithBoxes(
+export function renderPdfWithBoxes(
   html: string,
   selectors: readonly string[],
   options: RenderOptions = {},
+): Promise<{ pdf: Uint8Array; boxes: Record<string, MeasuredPdfBox | null> }> {
+  return withBrowserRetry(() => renderWithBoxesOnce(html, selectors, options));
+}
+
+async function renderWithBoxesOnce(
+  html: string,
+  selectors: readonly string[],
+  options: RenderOptions,
 ): Promise<{ pdf: Uint8Array; boxes: Record<string, MeasuredPdfBox | null> }> {
   await acquire();
   try {
     const browserPromise = getBrowser();
     const browser = await browserPromise;
-    const context = await browser.newContext({ offline: true, locale: "de-DE", timezoneId: "Europe/Berlin" });
+    const context = await openContext(browser, browserPromise);
     let timedOut = false;
     try {
       const renderWork = (async () => {
@@ -308,6 +365,7 @@ export async function renderPdfWithBoxes(
       })();
       return await withDeadline(renderWork, RENDER_TIMEOUT_MS, "PDF-Rendering").catch((error) => {
         if (error instanceof Error && error.message.includes("Zeitlimit")) timedOut = true;
+        else if (browserGone(browser, browserPromise, error)) throw new BrowserLost(error);
         throw error;
       });
     } finally {
@@ -319,12 +377,16 @@ export async function renderPdfWithBoxes(
 }
 
 /** Rendert ein vollständiges HTML-Dokument zu PDF-Bytes. */
-export async function renderPdf(html: string, options: RenderOptions = {}): Promise<Uint8Array> {
+export function renderPdf(html: string, options: RenderOptions = {}): Promise<Uint8Array> {
+  return withBrowserRetry(() => renderOnce(html, options));
+}
+
+async function renderOnce(html: string, options: RenderOptions): Promise<Uint8Array> {
   await acquire();
   try {
     const browserPromise = getBrowser();
     const browser = await browserPromise;
-    const context = await browser.newContext({ offline: true, locale: "de-DE", timezoneId: "Europe/Berlin" });
+    const context = await openContext(browser, browserPromise);
     let timedOut = false;
     try {
       const renderWork = (async () => {
@@ -355,6 +417,7 @@ export async function renderPdf(html: string, options: RenderOptions = {}): Prom
       })();
       return await withDeadline(renderWork, RENDER_TIMEOUT_MS, "PDF-Rendering").catch((error) => {
         if (error instanceof Error && error.message.includes("Zeitlimit")) timedOut = true;
+        else if (browserGone(browser, browserPromise, error)) throw new BrowserLost(error);
         throw error;
       });
     } finally {

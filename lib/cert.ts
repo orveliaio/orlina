@@ -4,6 +4,7 @@
 import { createHash, hash } from "node:crypto";
 import forge from "node-forge";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { sanitizeSingleLine } from "@/lib/text";
 
 export class CertError extends Error {
   constructor(message: string) {
@@ -28,15 +29,32 @@ function cn(
   return Number(f.valueTagClass) === Number(forge.asn1.Type.BMPSTRING) ? Buffer.from(f.value, "latin1").swap16().toString("utf16le") : f.value;
 }
 
-/** Leaf-/Unterzeichner-Zertifikat: bevorzugt Nicht-CA, sonst das erste. */
-function pickLeaf(certs: forge.pki.Certificate[]): forge.pki.Certificate {
-  const leaf = certs.find((c) => {
-    const bc = c.getExtension("basicConstraints") as
-      | { cA?: boolean }
-      | undefined;
-    return !bc || bc.cA !== true;
-  });
-  return leaf ?? certs[0];
+/** Namen aus der hochgeladenen Datei werden gespeichert und angezeigt: ohne Steuerzeichen (NUL) und begrenzt. */
+const displayName = (value: string | null) => (value == null ? null : sanitizeSingleLine(value).slice(0, 200) || null);
+
+/**
+ * Das Zertifikat, mit dem tatsächlich signiert wird. @signpdf nimmt den ersten privaten Schlüssel und das (letzte)
+ * Zertifikat mit demselben öffentlichen Schlüssel; dieselbe Regel gilt deshalb für Anzeige, Gültigkeitsprüfung und
+ * Siegel-Fingerabdruck. Vorher wurde „das erste Nicht-CA-Zertifikat“ gezeigt und geprüft: Stand die Kette vor dem
+ * eigenen Zertifikat, galt ein anderes als das signierende, und eine Datei ohne passenden oder mit einem
+ * Nicht-RSA-Schlüssel wurde angenommen, obwohl danach jede Signatur scheiterte.
+ */
+export function signingCertificate(p12: forge.pkcs12.Pkcs12Pfx): forge.pki.Certificate {
+  const keyBags = p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag] ?? [];
+  if (!keyBags.length) throw new CertError("Die .p12 enthält keinen kompatiblen privaten Schlüssel (pkcs8ShroudedKeyBag erwartet).");
+  const key = keyBags[0].key as Partial<forge.pki.rsa.PrivateKey> | null | undefined;
+  if (!key?.n || !key.e) throw new CertError("Der private Schlüssel der .p12 wird nicht unterstützt. Signiert werden kann nur mit einem RSA-Schlüssel.");
+  const bags = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] ?? [];
+  if (!bags.length) throw new CertError("Die .p12 enthält kein Zertifikat.");
+  // Ein Zertifikat mit anderem Schlüsselverfahren liest node-forge nicht; @signpdf bräche daran bei jeder Signatur ab.
+  if (bags.some((bag) => !bag.cert)) throw new CertError("Die .p12 enthält ein Zertifikat, das nicht unterstützt wird (nur RSA).");
+  let match: forge.pki.Certificate | undefined;
+  for (const bag of bags) {
+    const publicKey = bag.cert!.publicKey as Partial<forge.pki.rsa.PublicKey>;
+    if (publicKey?.n && publicKey.e && key.n.compareTo(publicKey.n) === 0 && key.e.compareTo(publicKey.e) === 0) match = bag.cert!;
+  }
+  if (!match) throw new CertError("Die .p12 enthält kein Zertifikat, das zum privaten Schlüssel passt.");
+  return match;
 }
 
 /**
@@ -182,30 +200,17 @@ export function inspectP12(p12Der: Buffer, passphrase: string): CertInfo {
     );
   }
 
-  // @signpdf benötigt einen pkcs8ShroudedKeyBag (OpenSSL-Standard für .p12).
-  const keyBags = p12.getBags({
-    bagType: forge.pki.oids.pkcs8ShroudedKeyBag,
-  });
-  const hasKey =
-    (keyBags[forge.pki.oids.pkcs8ShroudedKeyBag] ?? []).length > 0;
-  if (!hasKey) {
-    throw new CertError(
-      "Die .p12 enthält keinen kompatiblen privaten Schlüssel (pkcs8ShroudedKeyBag erwartet).",
-    );
+  const signer = signingCertificate(p12);
+  const { notBefore, notAfter } = signer.validity;
+  // Ein unlesbares Datum ergäbe „Invalid Date“: Jeder Vergleich damit ist falsch, das Zertifikat gälte nie als abgelaufen.
+  if (!(notBefore instanceof Date) || !(notAfter instanceof Date) || Number.isNaN(notBefore.getTime()) || Number.isNaN(notAfter.getTime())) {
+    throw new CertError("Die Gültigkeit des Zertifikats ist nicht lesbar.");
   }
-
-  const certBags = p12.getBags({ bagType: forge.pki.oids.certBag });
-  const certs = (certBags[forge.pki.oids.certBag] ?? [])
-    .map((b) => b.cert)
-    .filter((c): c is forge.pki.Certificate => !!c);
-  if (!certs.length) throw new CertError("Die .p12 enthält kein Zertifikat.");
-
-  const signer = pickLeaf(certs);
   return {
-    subjectCN: cn(signer.subject.attributes),
-    issuerCN: cn(signer.issuer.attributes),
-    notBefore: signer.validity.notBefore,
-    notAfter: signer.validity.notAfter,
+    subjectCN: displayName(cn(signer.subject.attributes)),
+    issuerCN: displayName(cn(signer.issuer.attributes)),
+    notBefore,
+    notAfter,
   };
 }
 

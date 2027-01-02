@@ -10,6 +10,7 @@ import { pool } from "@/lib/db";
 import { absPath } from "@/lib/attachments";
 import { TRASH_RETENTION_MS } from "@/lib/trash-retention";
 import { unreferencedFiles } from "@/lib/trash";
+import { counted } from "@/lib/plural";
 
 /** Ordner mit personenbezogenen Uploads und die Tabelle, deren ID der Unterordner trägt. */
 const FOLDERS = [["cards", "cards"], ["inventory", "inventory_items"]] as const;
@@ -32,6 +33,6 @@ export async function removeOrphanedUploads(now = new Date()): Promise<number> {
       }
     }
   }
-  if (removed) console.log(`[uploads] ${removed} Datei(en) ohne Datenbankeintrag entfernt.`);
+  if (removed) console.log(`[uploads] ${counted(removed, "Datei", "Dateien")} ohne Datenbankeintrag entfernt.`);
   return removed;
 }

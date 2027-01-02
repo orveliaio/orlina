@@ -13,6 +13,8 @@ import {berlinInputDate} from "./validation";
 import {doneSinceForStatus} from "@/lib/done-archive";
 import {applyStatusTriggerAssignments} from "@/lib/trigger-assignments";
 import {archiveAfterCommit} from "@/lib/archive";
+import {lockColumnOrder} from "@/lib/card-move";
+import {bookedFinalStatusError} from "@/lib/card-final-status";
 type Tx=Parameters<Parameters<typeof db.transaction>[0]>[0];
 export const WITHDRAWN_PLAN_ERROR="Dieser Antrag wurde zurückgezogen und kann nicht mehr eingeplant werden.";
 export type FinancialMove={cardId:number;targetId:number;moved:boolean};
@@ -45,6 +47,9 @@ export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meetin
  // Über die Sitzungsauswahl der Karte entstehen Finanz-TOPs auch in Bereichen mit einem anderen oder ohne
  // Antragsboard. Maßgeblich ist deshalb das Board der Karte; nur das Board des Bereichs hat eine Zielspalte.
  const [source]=await tx.select({boardId:cards.boardId}).from(cards).where(and(activeRows.cards,eq(cards.id,cardId)));
+ // Wie `moveCard`: erst die Spaltenordnung des Boards, dann Board und Karte. Aufrufer, die Board oder Karte schon
+ // vorher sperren, nehmen diese Sperre selbst zuerst (hier dann ohne Wirkung).
+ if(source!=null&&area?.financeBoardId===source.boardId&&area.financeTargetStatusId!=null)await lockColumnOrder(tx,source.boardId);
  const [board]=source==null?[]:await tx.select().from(boards).where(and(activeRows.boards,eq(boards.id,source.boardId))).for("share");
  if(!board||board.inventoryBoardId!=null||!await canAccessBoard(user,board,"write"))throw new MeetingError("Zum Einplanen ist Schreibzugriff auf das Antragsboard der Karte erforderlich.");
  const [target]=area?.financeBoardId!==board.id||area.financeTargetStatusId==null?[]:await tx.select().from(boardStatuses).where(and(activeRows.boardStatuses,eq(boardStatuses.id,area.financeTargetStatusId),eq(boardStatuses.boardId,board.id))).for("share");
@@ -69,6 +74,7 @@ export async function scheduleFinancialCard(tx:Tx,user:User,cardId:number,meetin
   }
  }
  const moved=target!=null&&card.statusId!==target.id;
+ if(moved){const finalError=await bookedFinalStatusError(card.id,board,target.id,tx);if(finalError)throw new MeetingError(finalError);}
  const [last]=moved?await tx.select({position:sql<number>`coalesce(max(${cards.position}),-1)+1`}).from(cards).where(trashAnd(activeRows.cards, and(eq(cards.boardId,board.id),eq(cards.statusId,target.id),isNull(cards.archivedAt)))):[];
  const [field]=await tx.select({visible:boardCardFields.visible}).from(boardCardFields).where(and(eq(boardCardFields.boardId,board.id),eq(boardCardFields.fieldKey,"meeting")));
  await tx.update(cards).set({...(moved?{statusId:target.id,position:last.position,...(card.lockedAt?{}:{resubmittedAt:null}),doneSince:doneSinceForStatus(effectiveDoneStatusId(board),target.id,card.doneSince)}:{}),...(!card.lockedAt&&field?.visible?{meeting:berlinInputDate(meeting.startsAt).slice(0,10)}:{}),updatedAt:new Date()}).where(eq(cards.id,card.id));

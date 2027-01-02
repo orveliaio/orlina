@@ -17,6 +17,7 @@ import { canAccessInventoryBoard, getAccessibleInventoryBoards } from "../lib/in
 import { accessibleMeetings, areaAccessLevel, openMeetings } from "../lib/meetings/access";
 import { systemUserId } from "../lib/system-user";
 import { moveToTrash } from "../lib/trash";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -31,7 +32,7 @@ async function queries(run: () => Promise<unknown>): Promise<number> {
 
 test("Übersichtslisten entsprechen der Einzelprüfung und brauchen unabhängig von der Menge gleich viele Abfragen", async () => {
   assert.match(new URL(process.env.DATABASE_URL!).pathname, /^\/orlina_workflows_test_/);
-  const key = randomUUID(), year = 6000 + Math.floor(Math.random() * 900);
+  const key = randomUUID(), year = await freeFiscalYear();
   const [admin, owner, grantee, member, office, inactive, stranger] = await db.insert(s.users).values(
     ["admin", "owner", "grantee", "member", "office", "inactive", "stranger"].map((name) => ({ username: `${name}-${key}`, role: name === "admin" ? "admin" as const : "user" as const, isActive: name !== "inactive" }))).returning();
   const [group, trashedGroup] = await db.insert(s.groups).values([{ name: `g-${key}` }, { name: `t-${key}` }]).returning();

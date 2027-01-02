@@ -10,6 +10,7 @@ import * as s from "../lib/db/schema";
 import { getAccessibleFinanceBoards, canManageFinanceBoard } from "../lib/finance";
 import { addYearAccount, createFiscalYear } from "../lib/fiscal-years";
 import { systemUserId } from "../lib/system-user";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -23,7 +24,7 @@ test("only admins create financial overviews (via a fiscal year); live read acce
   const [top] = await db.insert(s.financeTemplateItems).values({ templateId: template.id, title: "Parent", kind: "expense", haushaltstitel: "1000", plannedAmount: 10000, position: 0 }).returning();
   await db.insert(s.financeTemplateItems).values({ templateId: template.id, parentId: top.id, title: "Child", kind: "expense", haushaltstitel: "1100", plannedAmount: 2500, position: 1 });
   const [account] = await db.insert(s.accounts).values({ name: `finance-create-account-${randomUUID()}` }).returning();
-  const year = 3000 + Math.floor(Math.random() * 5000);
+  const year = await freeFiscalYear();
 
   await db.insert(s.financeBoardAccess).values([{ financeBoardId: board.id, userId: reader.id, accessLevel: "read" }, { financeBoardId: board.id, userId: writer.id, accessLevel: "write" }, { financeBoardId: board.id, groupId: group.id, accessLevel: "read" }]);
   await db.insert(s.userGroups).values({ groupId: group.id, userId: groupReader.id });

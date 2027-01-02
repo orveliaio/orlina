@@ -21,6 +21,7 @@ import { buildFinanceApplications } from "../lib/reports/applications";
 import { setCashbookMeeting } from "../lib/cashbook/documents";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
 import { moveCashbookEntries } from "../lib/fiscal-years";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -58,7 +59,7 @@ test("R13-SEC-03: uploadResultProtocol lehnt PDF-Polyglot mit ausführbarer Endu
 test("R13-SEC-04: buildFinanceApplications rasterisiert kein eingeschleustes SVGZ über sharp bei student_card", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const year = 8900 + Math.floor(Math.random() * 200);
+  const year = await freeFiscalYear();
   const [admin] = await db.insert(s.users).values({ username: `r13-svgz-${suffix}`, role: "admin" }).returning();
   const [account] = await db.insert(s.accounts).values({ name: `R13 Konto ${suffix}` }).returning();
   const boardId = await createBoardFromTemplate(admin.id, `R13 Board ${suffix}`, null, null, {
@@ -162,7 +163,7 @@ test("R13-SEC-05: budgetPlanWarnings gibt keine Hinweise für fremde, nicht für
 test("R13-SEC-06: setCashbookMeeting verweigert Änderung nach Übertrag eines Vorgangs in ein anderes Kassenbuch", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const year1 = 8300 + Math.floor(Math.random() * 200);
+  const year1 = await freeFiscalYear();
   const year2 = year1 + 1;
   const [admin, writerA] = await db
     .insert(s.users)

@@ -7,11 +7,12 @@
 // Anweisungsvorlage), damit Korrekturen überall gleich greifen.
 
 import { applyPdfEdits, type FieldEdit, type TextEdit } from "@/lib/pdf-edit";
-import { decryptUserCert, inspectP12 } from "@/lib/cert";
+import { CertError, decryptUserCert, inspectP12 } from "@/lib/cert";
 import { readSignature } from "@/lib/signature";
 import { signPdf, type SignPlacement } from "@/lib/sign";
 import { assertPdfWithinLimits, PdfLimitError } from "@/lib/pdf-guard";
-import { EncryptedPdfError } from "@/lib/pdf-incremental";
+import { assertCertificationAllows, CertifiedPdfError, EncryptedPdfError } from "@/lib/pdf-incremental";
+import { logUnexpected } from "@/lib/reports/errors";
 import type { User } from "@/lib/db/schema";
 
 export type EditSignInput = {
@@ -87,8 +88,9 @@ export async function applyEditsAndSign(
   let failedFields: string[] = [];
   try {
     await assertPdfWithinLimits(pdf);
+    await assertCertificationAllows(pdf, { text: edits.texts.length > 0, fields: edits.fields.length > 0, signature: !!input.signature });
   } catch (e) {
-    return { ok: false, error: e instanceof PdfLimitError ? e.message : "Die PDF-Datei konnte nicht gelesen werden." };
+    return { ok: false, error: e instanceof PdfLimitError || e instanceof CertifiedPdfError ? e.message : "Die PDF-Datei konnte nicht gelesen werden." };
   }
   if (hasEdits) {
     try {
@@ -97,7 +99,7 @@ export async function applyEditsAndSign(
       failedFields = res.failed;
     } catch (e) {
       if (e instanceof EncryptedPdfError) return { ok: false, error: e.message };
-      console.error("[pdf-edit] applyPdfEdits failed:", e);
+      logUnexpected("pdf-edit", e);
       return { ok: false, error: "Die Bearbeitung konnte nicht angewendet werden." };
     }
   }
@@ -108,7 +110,7 @@ export async function applyEditsAndSign(
     try {
       cert = decryptUserCert(user);
     } catch (e) {
-      console.error("[pdf-sign] cert decrypt failed:", e);
+      logUnexpected("pdf-sign-cert", e);
       return {
         ok: false,
         error:
@@ -132,7 +134,7 @@ export async function applyEditsAndSign(
         return { ok: false, error: "Dein Signatur-Zertifikat ist abgelaufen." };
       }
     } catch (e) {
-      console.error("[pdf-sign] cert inspect failed:", e);
+      logUnexpected("pdf-sign", e);
       return {
         ok: false,
         error:
@@ -167,8 +169,9 @@ export async function applyEditsAndSign(
       });
       signed = true;
     } catch (e) {
-      if (e instanceof EncryptedPdfError) return { ok: false, error: e.message };
-      console.error("[pdf-sign] signPdf failed:", e);
+      if (e instanceof EncryptedPdfError || e instanceof CertError) return { ok: false, error: e.message };
+      // Nur Ort, Fehlerart und Code: Das Fehlerobjekt kann Inhalte des Dokuments tragen.
+      logUnexpected("pdf-sign", e);
       return {
         ok: false,
         error: "Signieren fehlgeschlagen — Zertifikat oder Passwort prüfen.",

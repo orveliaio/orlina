@@ -34,6 +34,7 @@ import { linkCardMeeting } from "../lib/meetings/card-links";
 import { bindMeetingBoard, saveArea } from "../lib/meetings/service";
 import { addRegisterAccess, createResolution } from "../lib/resolutions/service";
 import { actAs, loadServerActions } from "./helpers/server-actions";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -336,7 +337,7 @@ test("R17-B5: Parallele createDraft-Aufrufe überschreiten das Tageslimit nicht"
 test("R17-D1/D2: Gesperrte Finanzübersichten blockieren Board-Jahreswechsel und Papierkorb; closed_parent schützt E-Mail-Regeln", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const year1 = 7600 + Math.floor(Math.random() * 200);
+  const year1 = await freeFiscalYear();
   const year2 = year1 + 1;
   const [admin] = await db.insert(s.users).values({ username: `r17-fy-${suffix}`, role: "admin" as const }).returning();
   const [acc] = await db.insert(s.accounts).values({ name: `FY Konto ${suffix}` }).returning();

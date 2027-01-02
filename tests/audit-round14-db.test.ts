@@ -21,6 +21,7 @@ import { generateDecision } from "../lib/application-portal/review";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
 import { cashbookDocumentState, syncCashbookDocuments } from "../lib/cashbook/documents";
 import { systemUserId } from "../lib/system-user";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -31,7 +32,7 @@ function assertIsolatedTestDb() {
 test("R14-SEC-02: Antragsboard eines Haushaltsjahres ohne zugeordnete Konten ist fail-closed (keine Cross-Account-Einplanung oder Warnung)", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const year = 9100 + Math.floor(Math.random() * 200);
+  const year = await freeFiscalYear();
   const [admin] = await db.insert(s.users).values({ username: `r14-fy-admin-${suffix}`, role: "admin" }).returning();
   const [writer] = await db.insert(s.users).values({ username: `r14-fy-writer-${suffix}`, role: "user" }).returning();
   const [foreignAccount] = await db.insert(s.accounts).values({ name: `R14 Fremdkonto ${suffix}` }).returning();

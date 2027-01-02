@@ -18,6 +18,7 @@ import { createCashbook } from "../lib/cashbook/service";
 import { loadFinanceData } from "../lib/finance-data";
 import { addYearAccount, closeApplicationBoard, closeCashbook, closeFinanceBoard, createFiscalYear, transferCards } from "../lib/fiscal-years";
 import { moveToTrash } from "../lib/trash";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -55,7 +56,7 @@ async function applicationBoard(ownerId: number, fiscalYearId: number, name: str
 
 test("former overviews: final columns end the forecast, an unreadable cashbook is reported and blocks closing", async () => {
   isolated();
-  const admin = await addUser("admin"), year = 3000 + Math.floor(Math.random() * 5000);
+  const admin = await addUser("admin"), year = await freeFiscalYear();
   const [account] = await db.insert(s.accounts).values({ name: `Konto ${randomUUID()}` }).returning();
   const [finance] = await db.insert(s.financeBoards).values({ name: "Bisherige Übersicht", ownerId: admin.id }).returning();
   await db.insert(s.financePlanItems).values({ financeBoardId: finance.id, kind: "expense", haushaltstitel: "1200", title: "Material", plannedAmount: 100000 });
@@ -99,7 +100,7 @@ test("former overviews: final columns end the forecast, an unreadable cashbook i
 
 test("former overviews without a cashbook ignore rejected and withdrawn applications in the forecast", async () => {
   isolated();
-  const admin = await addUser("admin"), year = 3000 + Math.floor(Math.random() * 5000);
+  const admin = await addUser("admin"), year = await freeFiscalYear();
   const [account] = await db.insert(s.accounts).values({ name: `Konto ${randomUUID()}` }).returning();
   const board = await applicationBoard(admin.id, await createFiscalYear(admin, year), "Anträge");
   const [finance] = await db.insert(s.financeBoards).values({ name: "Ohne Kassenbuch", ownerId: admin.id }).returning();
@@ -119,7 +120,7 @@ test("former overviews without a cashbook ignore rejected and withdrawn applicat
 
 test("closing a board names public forms that still lead to it; transferred cards keep their recycle bin", async () => {
   isolated();
-  const admin = await addUser("admin"), year = 3000 + Math.floor(Math.random() * 5000);
+  const admin = await addUser("admin"), year = await freeFiscalYear();
   const first = await createFiscalYear(admin, year), second = await createFiscalYear(admin, year + 1);
   const from = await applicationBoard(admin.id, first, "Altes Board"), to = await applicationBoard(admin.id, second, "Neues Board");
   for (const boardId of [from.id, to.id]) await db.insert(s.boardCardFields).values({ boardId, fieldKey: "other_pdfs", visible: true }).onConflictDoUpdate({ target: [s.boardCardFields.boardId, s.boardCardFields.fieldKey], set: { visible: true } });

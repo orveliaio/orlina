@@ -18,6 +18,7 @@ import { decisionFingerprint } from "../lib/application-portal/versions";
 import { closeApplicationBoard, closeCashbook, CLOSE_WORD } from "../lib/fiscal-years";
 import { moveToTrash, restoreTrashEntry } from "../lib/trash";
 import { defaultCashbookConfig } from "../lib/cashbook-types";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 
@@ -110,7 +111,7 @@ test("R5-SEC-02: lockApplicationCard verweigert Sperre bei manipuliertem Beschei
 test("R5-BUG-03: closeCashbook blockiert bei offenen cashbook_supplement_archives", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const yearNum = 8100 + Math.floor(Math.random() * 350);
+  const yearNum = await freeFiscalYear();
   const [admin] = await db.insert(s.users).values({ username: `r5-cb-${suffix}`, role: "admin" }).returning();
   const [account] = await db.insert(s.accounts).values({ name: `R5 Konto ${suffix}`, iban: "DE89370400440532013000" }).returning();
   const [fy] = await db.insert(s.fiscalYears).values({ year: yearNum, createdBy: admin.id }).returning();
@@ -168,7 +169,7 @@ test("R5-BUG-03: closeCashbook blockiert bei offenen cashbook_supplement_archive
 test("R5-BUG-04: restoreTrashEntry deaktiviert Standort, dessen Ziel-Board zwischenzeitlich gesperrt wurde", async () => {
   assertIsolatedTestDb();
   const suffix = randomUUID();
-  const yearNum = 8500 + Math.floor(Math.random() * 350);
+  const yearNum = await freeFiscalYear();
   const [admin] = await db.insert(s.users).values({ username: `r5-tr-${suffix}`, role: "admin" }).returning();
   const [fy] = await db.insert(s.fiscalYears).values({ year: yearNum, createdBy: admin.id }).returning();
   const [template] = await db.insert(s.boardTemplates).values({ name: `R5 Trash ${suffix}` }).returning();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import { createHash } from "node:crypto";
-import { PDFDict, PDFDocument, PDFName, PDFObject, PDFRawStream } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFRawStream } from "pdf-lib";
 
 /**
  * Fingerabdruck eines indirekten PDF-Objekts ohne `value.toString()`, weil pdf-lib für
@@ -29,6 +29,46 @@ export function documentHasSignatures(doc: PDFDocument): boolean {
   return doc.context.enumerateIndirectObjects().some(([, value]) => value instanceof PDFDict
     && (value.get(PDFName.of("Type")) === PDFName.of("Sig") || value.has(PDFName.of("ByteRange")))
     && value.has(PDFName.of("Contents")));
+}
+
+/** Ein zertifiziertes PDF erlaubt nur die von der ausstellenden Stelle festgelegten Änderungen. */
+export class CertifiedPdfError extends Error {
+  constructor(message: string) { super(message); this.name = "CertifiedPdfError"; }
+}
+
+/**
+ * Zertifizierungsstufe (DocMDP) eines PDFs: 1 = keine Änderungen, 2 = Formulare ausfüllen und signieren,
+ * 3 = zusätzlich Anmerkungen; null = nicht zertifiziert. Ohne Angabe gilt nach ISO 32000-1 §12.8.2.2 Stufe 2.
+ */
+export function certificationLevel(doc: PDFDocument): 1 | 2 | 3 | null {
+  try {
+    const signature = doc.catalog.lookupMaybe(PDFName.of("Perms"), PDFDict)?.lookupMaybe(PDFName.of("DocMDP"), PDFDict);
+    if (!signature) return null;
+    const references = signature.lookupMaybe(PDFName.of("Reference"), PDFArray);
+    for (let i = 0; i < Math.min(references?.size() ?? 0, 16); i++) {
+      const reference = references!.lookupMaybe(i, PDFDict);
+      if (reference?.lookupMaybe(PDFName.of("TransformMethod"), PDFName) !== PDFName.of("DocMDP")) continue;
+      const level = reference.lookupMaybe(PDFName.of("TransformParams"), PDFDict)?.lookupMaybe(PDFName.of("P"), PDFNumber)?.asNumber();
+      return level === 1 || level === 3 ? level : 2;
+    }
+    return 2;
+  } catch {
+    // Ein beschädigter Eintrag: vorsichtshalber wie die strengste Stufe behandeln.
+    return 1;
+  }
+}
+
+/**
+ * Weist Änderungen ab, die die Zertifizierung eines fremden PDFs ungültig machten. Freitext legt neue
+ * Formularfelder an; das erlaubt keine Stufe.
+ */
+export async function assertCertificationAllows(pdf: Buffer, change: { text: boolean; fields: boolean; signature: boolean }): Promise<void> {
+  // Ohne Signatur gibt es keine Zertifizierung; deren /ByteRange steht immer unkomprimiert in der Datei.
+  if (!pdf.includes("/ByteRange")) return;
+  const level = certificationLevel(await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false }));
+  if (level === null) return;
+  if (level === 1) throw new CertifiedPdfError("Dieses PDF ist zertifiziert und erlaubt keine Änderungen. Es lässt sich weder bearbeiten noch zusätzlich signieren.");
+  if (change.text) throw new CertifiedPdfError("Dieses PDF ist zertifiziert. Freitext ist darin nicht erlaubt; vorhandene Formularfelder lassen sich ausfüllen und das Dokument signieren.");
 }
 
 /** Append changed objects without rewriting bytes covered by existing signatures. */

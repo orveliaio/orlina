@@ -68,3 +68,18 @@ export function planResolutionHostRedirect(host: string | null, pathname: string
   }
   return null;
 }
+
+/**
+ * Anmeldung auf der Portal- oder Register-Domain begonnen: Der Rückweg vom SSO führt immer zur App-Domain
+ * (APP_BASE_URL), das Cookie mit dem Zwischenstand läge aber auf dem aufgerufenen Host, und jede so begonnene
+ * Anmeldung scheiterte mit „abgelaufen“. Liefert die App-Origin, auf der die Anmeldung neu zu beginnen ist.
+ * Nur für die bekannten eigenen Hosts, damit ein falsch durchgereichter Host-Header keine Schleife auslöst.
+ */
+export function loginOriginRedirect(host: string | null): string | null {
+  const app = origin(process.env.APP_BASE_URL);
+  if (!app || !host) return null;
+  const requestHost = host.split(",")[0].trim().toLowerCase();
+  if (requestHost === app.host.toLowerCase()) return null;
+  const known = [origin(process.env.PUBLIC_BASE_URL), origin(process.env.RESOLUTIONS_BASE_URL)].some((own) => own?.host.toLowerCase() === requestHost);
+  return known ? app.origin : null;
+}

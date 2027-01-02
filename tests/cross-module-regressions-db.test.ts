@@ -28,6 +28,7 @@ import { withdrawApplication } from "../lib/application-portal/withdrawal";
 import { fillApprovedAmounts, generateDecision } from "../lib/application-portal/review";
 import { withFormModule } from "./helpers/form-module";
 import { actAs, loadServerActions } from "./helpers/server-actions";
+import { freeFiscalYear } from "./helpers/fiscal-year";
 
 after(() => pool.end());
 const key = () => randomUUID().slice(0, 8);
@@ -142,7 +143,7 @@ test("ungültige IDs ergeben „nicht gefunden“ statt eines Datenbankfehlers",
 });
 
 test("ein altes Antragsboard nennt übertragene Karten, die noch auf ihre Sperre warten", async () => {
-  const admin = await person("admin"), x = key(), first = 3000 + Math.floor(Math.random() * 5000);
+  const admin = await person("admin"), x = key(), first = await freeFiscalYear();
   const oldYear = await years.createFiscalYear(admin, first), newYear = await years.createFiscalYear(admin, first + 1);
   const options = { attachmentFields: ["receipts" as const] };
   const oldBoard = await createBoardFromTemplate(admin.id, `Alt ${x}`, null, null, { ...options, fiscalYearId: oldYear });

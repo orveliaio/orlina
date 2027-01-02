@@ -37,11 +37,14 @@ function fmt(d: Date | string): string {
 export function ItemAttachments({
   itemId,
   attachments,
+  detachedFiles = [],
   hasCert = false,
   canEdit = true,
 }: {
   itemId: number;
   attachments: Record<InventoryAttachmentKind, ListedAttachment[]>;
+  /** Unterlagen gelöschter Leihvorgänge: bleiben als Historie am Gegenstand und sind nur hier zu sehen. */
+  detachedFiles?: ListedAttachment[];
   hasCert?: boolean;
   canEdit?: boolean;
 }) {
@@ -59,6 +62,26 @@ export function ItemAttachments({
           hasCert={hasCert}
         />
       ))}
+      {detachedFiles.length > 0 && (
+        <div>
+          <p className="label">Unterlagen gelöschter Leihvorgänge</p>
+          <p className="mb-2 text-xs text-muted">Diese Dateien gehörten zu Leihvorgängen, die inzwischen gelöscht wurden.</p>
+          <ul className="space-y-1">
+            {detachedFiles.map((f) => (
+              <li key={f.id} className="flex items-center justify-between gap-2 rounded-lg border border-subtle px-3.5 py-2 text-sm">
+                <span className="min-w-0">
+                  <AttachmentLink id={f.id} filename={f.filename} mime={f.mime} src={`/api/inventory/attachment/${f.id}`} editable={false} className="block truncate text-brand-600 hover:underline" />
+                  <span className="text-xs text-muted">{INVENTORY_ATTACHMENT_LABELS[f.kind as InventoryAttachmentKind] ?? "Datei"}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-3 text-xs text-muted">
+                  {fmt(f.uploadedAt)}
+                  {canEdit && <DeleteConfirm action={deleteInventoryAttachmentConfirmedAction.bind(null, f.id)} wordInModal recycleBin={false} compact buttonLabel="löschen" buttonClassName="text-slate-400 hover:text-red-600" title="Inventardatei endgültig löschen" message="Diese Datei wird endgültig entfernt. Diese Aktion kann nicht rückgängig gemacht werden." />}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

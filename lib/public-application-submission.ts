@@ -28,6 +28,7 @@ import {
 } from "@/lib/constants";
 import {
   deleteStoredFile,
+  displayFileName,
   resolveMime,
   saveAntragBuffer,
   slotFileName,
@@ -206,11 +207,17 @@ export async function listPublicLocations(options:{includeFinance?:boolean;reade
  const result:PublicApplicationLocation[]=[];
  for(const row of rows){
   if(row.module==='finance'&&!options.includeFinance)continue;
-  const allowed=row.module==='finance'&&row.attachmentFields!=null?APPLICATION_FILE_SLOTS.filter(slot=>row.attachmentFields!.includes(slot.field)):APPLICATION_FILE_SLOTS;
-  const required=['applicant','submitter_email',...allowed.filter(slot=>slot.required).map(slot=>slot.field)];
+  // Boards mit festen Anhangsbereichen (seit Migration 0101) nehmen nur diese an; der Datenbank-Trigger wiese
+  // jede andere Datei ab. Das gilt auch im bisherigen Standort-Modul: Die Anlagen A/B können dort fehlen.
+  const restricted=row.attachmentFields!=null;
+  const allowed=restricted?APPLICATION_FILE_SLOTS.filter(slot=>row.attachmentFields!.includes(slot.field)):APPLICATION_FILE_SLOTS;
+  // Das bisherige Modul verlangt immer Finanzantrag und Studierendenausweis.
+  const requiredSlots=(row.module==='finance'?allowed:APPLICATION_FILE_SLOTS).filter(slot=>slot.required);
+  if(!requiredSlots.every(slot=>allowed.includes(slot)))continue;
+  const required=['applicant','submitter_email',...requiredSlots.map(slot=>slot.field)];
   const visible=fieldRows.filter(field=>field.boardId===row.boardId);
-  if((row.module==='finance'||row.attachmentFields!=null)&&!required.every(key=>visible.some(field=>field.key===key)))continue;
-  result.push({id:row.id,name:row.name,...(row.module==='finance'?{attachmentFields:allowed.map(slot=>slot.field),requiredAttachmentFields:allowed.filter(slot=>slot.required).map(slot=>slot.field)}:{})});
+  if((row.module==='finance'||restricted)&&!required.every(key=>visible.some(field=>field.key===key)))continue;
+  result.push({id:row.id,name:row.name,...(row.module==='finance'||allowed.length<APPLICATION_FILE_SLOTS.length?{attachmentFields:allowed.map(slot=>slot.field),requiredAttachmentFields:requiredSlots.map(slot=>slot.field)}:{})});
  }
  return result;
 }
@@ -271,7 +278,8 @@ async function readUploads(files: Record<string, unknown>): Promise<PreparedUplo
     prepared.push({
       kind: p.slot.kind,
       field: p.slot.field,
-      originalName: p.file.name,
+      // Der Name kommt ungeprüft vom Client: ohne Steuerzeichen und begrenzt, bevor er in Dateiname und Dateiprotokoll eingeht.
+      originalName: displayFileName(p.file.name),
       mime: resolveMime(p.file),
       size: p.file.size,
       bytes,
@@ -354,7 +362,7 @@ export async function submitPublicApplication<T = never>(
     location?.targetBoardId && location?.targetStatusId
       ? (
           await db
-            .select({ id: boardStatuses.id, isApplicationBoard:boards.isApplicationBoard })
+            .select({ id: boardStatuses.id, isApplicationBoard:boards.isApplicationBoard, attachmentFields:boards.attachmentFields })
             .from(boardStatuses)
             .innerJoin(boards, trashAnd(activeRows.boards, eq(boards.id, boardStatuses.boardId)))
             .where(
@@ -405,6 +413,14 @@ export async function submitPublicApplication<T = never>(
   // --- 3. Dateien ---------------------------------------------------------
   const prepared = await readUploads(raw.files);
   if (!Array.isArray(prepared)) return prepared;
+  // Feste Anhangsbereiche des Ziel-Boards (unveränderlich je Board; das Ziel selbst wird in der Transaktion erneut
+  // geprüft). Ohne diese Prüfung wies erst der Datenbank-Trigger die Datei ab, und die Einreichung endete mit 500.
+  const configuredSlots = routedStatus.attachmentFields;
+  const unavailable = configuredSlots == null ? undefined : prepared.find((upload) => !configuredSlots.includes(upload.field));
+  if (unavailable) {
+    const message = "Dieser Dateibereich ist für den gewählten Standort nicht eingerichtet.";
+    return { ok: false, reason: "file", message: `${unavailable.kind}: ${message}`, issues: [{ field: unavailable.field, message }] };
+  }
 
 
   // --- 4. Zielposition + Standardkonto ------------------------------------

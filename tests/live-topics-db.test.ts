@@ -70,13 +70,17 @@ test("eine Änderung erreicht den Stream als Bereich ohne Tabellen, IDs oder Inh
   await new Promise((resolve) => setTimeout(resolve, 1000));
   seen.length = 0; text = "";
   const [card] = await db.insert(s.cards).values({ boardId: board.id, statusId: status.id, title: name, applicant: name, token: name }).returning();
-  await pool.query("insert into email_outbox(kind,recipient,payload) values ('status','fixture@example.invalid','{}')");
+  const { rows: [mail] } = await pool.query<{ id: number }>("insert into email_outbox(kind,recipient,payload) values ('status','fixture@example.invalid','{}') returning id");
   await until(() => text.includes("data: "));
   assert.deepEqual(seen, [["cards", "mail"]]);
   assert.equal(text.trim(), "data: cards,mail");
   await db.update(s.boards).set({ name: `${name}-neu` }).where(eq(s.boards.id, board.id));
   await until(() => seen.length === 2);
   assert.deepEqual(seen[1], ["all"]);
+  // Nichts zurücklassen: Andere Suiten zählen die Versandaufträge der ganzen Datenbank.
+  await pool.query("delete from email_outbox where id=$1", [mail.id]);
   await db.delete(s.cards).where(eq(s.cards.id, card.id));
+  await db.delete(s.boards).where(eq(s.boards.id, board.id));
+  await db.delete(s.users).where(eq(s.users.id, user.id));
   stop(); abort.abort(); await reading;
 });

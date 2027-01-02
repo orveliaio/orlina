@@ -26,7 +26,13 @@ import { agendaTopics } from "./agenda";
 import { agendaSettingsInput, berlinInputDate, meetingInput, parseBerlinDate, topicInput, topicStates } from "./validation";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/** Revision aus einem direkten Aufruf: Ein fehlender Wert schaltete die Prüfung auf gleichzeitige Bearbeitung sonst ab. */
+export function requireRevision(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new MeetingError("Bitte neu laden.");
+  return value;
+}
 export async function touchMeeting(tx: Tx, id: number, revision?: number, openOnly = true) {
+  if (revision !== undefined) requireRevision(revision);
   // Area settings lock the area before updating its meetings. Use the same order
   // here, including financial planning, which also reads the area under a lock.
   const [meeting] = await tx.select({ areaId: meetings.areaId }).from(meetings).where(trashAnd(activeRows.meetings, eq(meetings.id, id)));
@@ -228,7 +234,8 @@ export async function createTopic(user: User, meetingId: number | null, raw: unk
     } else if (values.confidential && !canManageMeeting(user, meeting)) throw new MeetingError("Vertrauliche TOPs verwaltet nur die Sitzungsverwaltung.");
     if (cardId != null && !writer) throw new MeetingError("Kartenverknüpfungen erfordern Schreibzugriff auf die Tagesordnung.");
   }
-  if(meetingId==null)values={...values,section:"public"};
+  // Im Themenspeicher ist der Status abgeleitet (Sitzungsausprägungen), ein Ergebnis gibt es dort nicht.
+  if(meetingId==null)values={...values,section:"public",state:"proposed",outcome:""};
   await validateParent(user,meetingId,values.parentId);
   if(values.parentId!=null&&values.state==="proposed")values={...values,state:"scheduled"};
   if (cardId != null) await readableCard(user, cardId);
@@ -249,7 +256,9 @@ export async function saveTopic(user: User, id: number, raw: unknown, revision: 
   if(topic.isFinanceTopic&&parsed.data.parentId!=null)throw new MeetingError("Der Finanzanträge-TOP muss ein Haupt-TOP bleiben.");
   if(topic.isFinanceItem&&parsed.data.parentId!==topic.parentId)throw new MeetingError("Eingeplante Finanzanträge bleiben ihrem Finanzanträge-TOP zugeordnet. Zum Neuplanen bitte den Unter-TOP entfernen und erneut einplanen.");
   if (meeting && parsed.data.confidential && !canManageMeeting(user, meeting)) throw new MeetingError("Vertrauliche TOPs verwaltet nur die Sitzungsverwaltung.");
-  if (!meeting) parsed.data.section = "public";
+  // Den Status eines persönlichen Themas pflegt `syncPersonalCompletion`: Von Hand auf „Behandelt“ gestellt,
+  // ließe es sich nie mehr vorschlagen, zurückgestellt ein zweites Mal.
+  if (!meeting) Object.assign(parsed.data, { section: "public", state: topic.state, outcome: topic.outcome });
   const parent=await validateParent(user,topic.meetingId,parsed.data.parentId,id,topic.parentId);
   const oldParent=topic.parentId==null?null:(await requireTopic(user,topic.parentId)).topic;
   if((topic.confidential||oldParent?.confidential)&&!parsed.data.confidential&&!parent?.confidential&&!disclose)throw new MeetingError("Bitte die Freigabe der Inhalte und Unterlagen bestätigen.");
@@ -338,7 +347,8 @@ async function syncPersonalCompletion(tx:Tx,origin:number|null){
   await tx.update(meetingTopics).set({state:treated?"treated":"proposed",...(active.length?{resolvedAt:null}:{})}).where(eq(meetingTopics.id,origin));
 }
 export async function setTopicStatus(user:User,id:number,state:string,revision:number,section?:"opening"|"public"|"non_public"){
-  if(!Object.prototype.hasOwnProperty.call(topicStates,state))throw new MeetingError("Ungültiger TOP-Status.");
+  requireRevision(revision);
+  if(typeof state!=="string"||!Object.prototype.hasOwnProperty.call(topicStates,state))throw new MeetingError("Ungültiger TOP-Status.");
   const {topic,meeting}=await requireTopic(user,id,true);
   if(!meeting)throw new MeetingError("Dieses Thema ist noch keiner Sitzung zugeordnet.");
   if(topic.isMiscellaneous&&section!==undefined&&section!=="public")throw new MeetingError("Sonstiges bleibt im öffentlichen Teil.");
@@ -356,7 +366,8 @@ export async function setTopicStatus(user:User,id:number,state:string,revision:n
 export async function reorderTopics(user: User, meetingId: number, ids: number[], revision: number) {
   const meeting = await requireMeeting(user, meetingId, "write");
   if (meeting.state === "closed") throw new MeetingError("Die Sitzung ist abgeschlossen.");
-  if (ids.length > 1000 || ids.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) throw new MeetingError("Ungültige Reihenfolge.");
+  requireRevision(revision);
+  if (!Array.isArray(ids) || ids.length > 1000 || ids.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) throw new MeetingError("Ungültige Reihenfolge.");
   await db.transaction(async tx => {
     await touchMeeting(tx, meetingId, revision);
     const rows = await tx.select().from(meetingTopics).where(trashAnd(activeRows.meetingTopics, eq(meetingTopics.meetingId, meetingId))).orderBy(asc(meetingTopics.position), asc(meetingTopics.id));

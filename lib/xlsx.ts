@@ -83,6 +83,14 @@ function uniqueSheetNames(sheets: XlsxSheet[]): string[] {
   });
 }
 
+/** Excel nimmt je Zelle höchstens 32.767 Zeichen an; längere Texte lösten beim Öffnen den Reparaturdialog aus. */
+const MAX_CELL_CHARS = 32_767;
+function cellText(value: string): string {
+  if (value.length <= MAX_CELL_CHARS) return value;
+  // Kein halbes Surrogatpaar am Schnitt stehen lassen.
+  return `${value.slice(0, MAX_CELL_CHARS - 1).replace(/[\ud800-\udbff]$/, "")}…`;
+}
+
 // cellXfs-Indizes: 0 default | 1 Kopfzeile (fett, App-Tabellenkopf #F1F0EC,
 // Schrift sekundär, Linie unten) | 2 Geld | 3 Abschnitt-Text | 4 Abschnitt-Geld
 // | 5 Summe-Text | 6 Summe-Geld | 7 Oberpunkt-Text | 8 Oberpunkt-Geld
@@ -159,7 +167,7 @@ function sheetXml(sheet: XlsxSheet, verifier?:PasswordVerifier): string {
         out.push(`<c r="${ref}"${sAttr}><v>${v}</v></c>`);
       } else {
         out.push(
-          `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${esc(String(v))}</t></is></c>`,
+          `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${esc(cellText(String(v)))}</t></is></c>`,
         );
       }
     });

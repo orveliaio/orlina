@@ -8,7 +8,7 @@
 import { activeRows } from "@/lib/trash-visibility";
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { boards, cards, cardBudgetPlans, cardBudgetPositions, cardMeetingLinks, cashbooks, financeBoards, fiscalYears, meetings } from "@/lib/db/schema";
+import { boards, cards, cardBudgetPlans, cardBudgetPositions, cardMeetingLinks, cashbooks, financeBoards, fiscalYearAccounts, fiscalYears, meetings } from "@/lib/db/schema";
 import { berlinYearMonth } from "@/lib/dates";
 
 type Reader = Pick<typeof db, "select">;
@@ -144,4 +144,21 @@ export async function cashbookAccountYearTaken(accountId: number, year: number, 
   const rows = await reader.select({ id: cashbooks.id }).from(cashbooks)
     .where(and(activeRows.cashbooks, isNotNull(cashbooks.accountId), eq(cashbooks.accountId, accountId), eq(cashbooks.year, year), ...(exceptId ? [ne(cashbooks.id, exceptId)] : [])));
   return rows.length > 0;
+}
+
+export const YEAR_CASHBOOK_CLOSED_MESSAGE = "In diesem Haushaltsjahr ist bereits ein Kassenbuch gesperrt. Dafür mussten alle Antragsboards des Jahres gesperrt sein; ein weiteres offenes Antragsboard ist dort nicht mehr möglich.";
+
+/**
+ * Ob im Haushaltsjahr schon ein Kassenbuch gesperrt ist. Der Abschluss verlangt die Reihenfolge Antragsboards,
+ * Kassenbücher, Finanzübersichten: Ein danach angelegtes oder zugeordnetes offenes Board unterliefe sie, seine
+ * Einplanungen ließen sich in diesem Jahr nie mehr auszahlen. Aufrufer halten die Jahreszeile gesperrt.
+ */
+export async function yearHasClosedCashbook(year: { id: number; year: number }, reader: Reader = db): Promise<boolean> {
+  const [closed] = await reader
+    .select({ id: cashbooks.id })
+    .from(cashbooks)
+    .innerJoin(fiscalYearAccounts, and(eq(fiscalYearAccounts.accountId, cashbooks.accountId), eq(fiscalYearAccounts.fiscalYearId, year.id)))
+    .where(and(activeRows.cashbooks, eq(cashbooks.year, year.year), isNotNull(cashbooks.closedAt)))
+    .limit(1);
+  return !!closed;
 }
