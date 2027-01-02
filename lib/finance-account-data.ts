@@ -6,6 +6,7 @@
 // with planned amounts on the account for this year or payments in this year's
 // cashbook of the account. Payments count by cashbook year; planned amounts by
 // the card's plan year (linked meeting, otherwise creation year).
+import { addTitleAmount } from "@/lib/finance-plan";
 import { filterAsync } from "@/lib/filter-async";
 import { noForecastStatusIds } from "@/lib/application-board-roles";
 import { asResourceViewer } from "@/lib/system-user";
@@ -36,7 +37,6 @@ export type AccountFinanceProjection = {
 
 export type IncomeProjection = { received: Map<string, number>; openingBalance: number | null; openingBalanceTitle: string | null };
 type Row = { amount: number; budgetTitle: string; accountId?: number | null };
-const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value);
 
 type Reader = Pick<typeof db, "select">;
 
@@ -68,13 +68,13 @@ export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader 
   for (const entry of entries) {
     const inYear = entry.cashbookId === readableYearBook?.id;
     // Einnahmen sind keine Ausgaben: nur die des Jahres-Kassenbuchs, getrennt je Einnahmetitel.
-    if (entry.kind === "income") { if (inYear) add(received, entry.data.budgetTitle, entry.data.amount); continue; }
-    if (inYear) { add(actual, entry.data.budgetTitle, entry.data.amount); add(live, entry.data.budgetTitle, entry.data.amount); }
+    if (entry.kind === "income") { if (inYear) addTitleAmount(received, entry.data.budgetTitle, entry.data.amount); continue; }
+    if (inYear) { addTitleAmount(actual, entry.data.budgetTitle, entry.data.amount); addTitleAmount(live, entry.data.budgetTitle, entry.data.amount); }
     if (entry.data.cardId == null) continue;
     for (const [target, include] of [[paidAll, true], [paidYear, inYear]] as const) {
       if (!include) continue;
       const titles = target.get(entry.data.cardId) ?? new Map<string, number>();
-      add(titles, entry.data.budgetTitle, entry.data.amount);
+      addTitleAmount(titles, entry.data.budgetTitle, entry.data.amount);
       target.set(entry.data.cardId, titles);
     }
   }
@@ -110,14 +110,14 @@ export async function accountFinanceProjection(fb: FinanceBoard, reader: Reader 
     if (!plannedInYear && !booked) continue;
     const planned = new Map<string, number>();
     // Gesperrte Übersichten bleiben, wie sie abgeschlossen wurden: Zahlungen und Einplanungen des Folgejahres (übertragene Anträge) zählen dort nicht mit.
-    if (plannedInYear || !fb.closedAt) for (const row of onAccount) add(planned, row.budgetTitle, row.amount);
+    if (plannedInYear || !fb.closedAt) for (const row of onAccount) addTitleAmount(planned, row.budgetTitle, row.amount);
     // Amounts show right away; only cashbook selection requires a locked card (lib/cashbook/eligibility.ts).
     const paid = (fb.closedAt ? paidYear : paidAll).get(id) ?? new Map<string, number>();
     // Open applications count at least their plan per title; overpayments and
     // payments of completed, expired, rejected or withdrawn applications stay as booked.
     const open = !fb.closedAt && plannedInYear && visible && !card!.withdrawnAt && !!board && !noForecastStatusIds(board).includes(card!.statusId);
     if (open) {
-      for (const [title, value] of planned) { const missing = value - (paid.get(title) ?? 0); if (missing > 0) add(live, title, missing); }
+      for (const [title, value] of planned) { const missing = value - (paid.get(title) ?? 0); if (missing > 0) addTitleAmount(live, title, missing); }
     }
     const titles = [...new Set([...planned.keys(), ...paid.keys()])];
     const breakdown = titles.map(title => ({ title, approved: planned.get(title) ?? 0, paid: paid.get(title) ?? 0,

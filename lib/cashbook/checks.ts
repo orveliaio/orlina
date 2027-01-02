@@ -3,7 +3,7 @@
 // Bewusst ohne zod: Dieses Modul landet auch im Browser. Die Prüfschemas stehen in validation.ts.
 import { formatCents } from "@/lib/money";
 import { purposeFields, type CashbookPayment } from "@/lib/cashbook-types";
-export function validDate(value: string) { const d = new Date(value + "T12:00:00Z"); return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value; }
+export { isCalendarDate as validDate } from "@/lib/dates";
 export function validIban(value: string) { const s = value.replace(/\s/g, "").toUpperCase(); if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s))
     return false; const digits = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, c => String(c.charCodeAt(0) - 55)); let r = 0; for (const d of digits)
     r = (r * 10 + Number(d)) % 97; return r === 1; }

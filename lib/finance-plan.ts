@@ -71,6 +71,12 @@ export type ExpenseView = {
   spentTotal: number; // dedupliziert (jeder Haushaltstitel einmal)
 };
 
+/** Match legacy title codes before offsetting payments against plans. */
+export function addTitleAmount(totals: Map<string, number>, title: string, cents: number): void {
+  const code = title.trim();
+  totals.set(code, (totals.get(code) ?? 0) + cents);
+}
+
 /**
  * Baut die Ausgaben-Zeilen je Haushaltstitel. Ausgaben werden der Titelnummer
  * zugeordnet; davon-Positionen haben keine eigene Nummer und damit keine eigenen
@@ -86,7 +92,7 @@ export function buildRows(
 ): ExpenseView {
   // Titelnummern ohne äußere Leerzeichen vergleichen (Bestand kann welche enthalten).
   const spentOf = new Map<string, number>();
-  for (const [title, spent] of spentByTitle) spentOf.set(title.trim(), (spentOf.get(title.trim()) ?? 0) + spent);
+  for (const [title, spent] of spentByTitle) addTitleAmount(spentOf, title, spent);
   const used = new Set<string>();
   const rows: ExpenseRow[] = tops.map((top) => {
     const code = top.haushaltstitel.trim();

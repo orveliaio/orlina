@@ -165,51 +165,13 @@ function expenseTable(title: string, view: FinanceData["live"]): Table {
   };
 }
 
-// Requests remain one row each. A title display is never an allocation key.
-function antraegeTable(data: FinanceData): Table {
-  const rows: Row[] = [];
-  let totApproved = 0;
-  let totActual = 0;
-  for (const c of [...data.cardRows.flatMap(c=>c.breakdown?c.breakdown.map(row=>({...c,budgetTitle:row.title,approvedAmount:row.outstanding,actualAmount:row.paid})): [c])].sort((a, b) => (a.budgetTitle ?? "").localeCompare(b.budgetTitle ?? "", "de", { numeric: true }))) {
-      totApproved += c.approvedAmount ?? 0;
-      totActual += c.actualAmount ?? 0;
-      rows.push({
-        cells: [
-          c.number ?? null,
-          dash(c.budgetTitle),
-          c.title,
-          c.applicant || null,
-          dash(c.instructionDate),
-          dash(c.transferDate),
-          eur(c.approvedAmount),
-          eur(c.actualAmount),
-        ],
-      });
-  }
-  rows.push({
-    cells: ["", "", "Summe", "", "", "", eur(totApproved), eur(totActual)],
-    style: "total",
-  });
-
-  return {
-    title: "Anträge nach Haushaltstitel",
-    columns: [
-      { header: "Antragsnr.", width: 1.9 },
-      HT,
-      { header: "Titel", width: 3.2 },
-      { header: "Antragsteller", width: 2.4 },
-      { header: "Anweisung", width: 1.4, date: "date" },
-      { header: "Überweisung", width: 1.4, date: "date" },
-      { header: data.cardRows.some(c=>c.breakdown)?"Noch offen (maximal) (€)":"Genehmigt (€)", width: 1.6, money: true },
-      { header: data.cardRows.some(c=>c.breakdown)?"Gezahlt (€)":"Getätigt (€)", width: 1.6, money: true },
-    ],
-    rows,
-  };
-}
-
-// View 4b: Anträge — flache Liste, sortiert nach Antragsnummer (leere ans Ende).
-function antraegeByNumberTable(data: FinanceData): Table {
-  const sorted = [...data.cardRows.flatMap(c=>c.breakdown?c.breakdown.map(row=>({...c,budgetTitle:row.title,approvedAmount:row.outstanding,actualAmount:row.paid})): [c])].sort((a, b) => {
+// Keep legacy requests whole. Only an explicit breakdown has per-title payments.
+function antraegeTable(data: FinanceData, byNumber: boolean): Table {
+  const withPayments = data.accountModel || data.income || data.cashbookUnreadable || data.cardRows.some(c => c.breakdown);
+  const sorted = data.cardRows.flatMap(c => c.breakdown?.length
+    ? c.breakdown.map(row => ({ ...c, budgetTitle: row.title, approvedAmount: row.outstanding, actualAmount: row.paid }))
+    : [c]).sort((a, b) => {
+    if (!byNumber) return (a.budgetTitle ?? "").localeCompare(b.budgetTitle ?? "", "de", { numeric: true });
     const an = (a.number ?? "").trim();
     const bn = (b.number ?? "").trim();
     if (!an || !bn) return an === bn ? 0 : an ? -1 : 1; // leere Nummern ans Ende
@@ -241,7 +203,7 @@ function antraegeByNumberTable(data: FinanceData): Table {
   });
 
   return {
-    title: "Anträge nach Antragsnummer",
+    title: byNumber ? VIEW_TITLES.antraege_nr : VIEW_TITLES.antraege,
     columns: [
       { header: "Antragsnr.", width: 1.9 },
       HT,
@@ -249,8 +211,8 @@ function antraegeByNumberTable(data: FinanceData): Table {
       { header: "Antragsteller", width: 2.4 },
       { header: "Anweisung", width: 1.4, date: "date" },
       { header: "Überweisung", width: 1.4, date: "date" },
-      { header: data.cardRows.some(c=>c.breakdown)?"Noch offen (maximal) (€)":"Genehmigt (€)", width: 1.6, money: true },
-      { header: data.cardRows.some(c=>c.breakdown)?"Gezahlt (€)":"Getätigt (€)", width: 1.6, money: true },
+      { header: withPayments ? "Noch offen (maximal) (€)" : "Genehmigt (€)", width: 1.6, money: true },
+      { header: withPayments ? "Gezahlt (€)" : "Getätigt (€)", width: 1.6, money: true },
     ],
     rows,
   };
@@ -289,9 +251,9 @@ export function buildFinanceTable(view: string, data: FinanceData): Table {
     case "actual":
       return expenseTable("Tatsächliche Ausgaben", data.actual);
     case "antraege":
-      return antraegeTable(data);
+      return antraegeTable(data, false);
     case "antraege_nr":
-      return antraegeByNumberTable(data);
+      return antraegeTable(data, true);
     default:
       return planTable(data);
   }

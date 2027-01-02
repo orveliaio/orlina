@@ -594,6 +594,10 @@ und `cards.budget_title` sind dann NULL; die drei Kartenbeträge sind atomar mit
 Positionen gespeicherte Gesamtsummen. Es gibt keine zweite Kontozuordnung.
 Je Betragsart gilt: ausschließlich vorhandene Werte summieren, alle leer → NULL,
 echte Null → 0; Positionswerte und Gesamtsummen maximal 2.000.000.000 Cent.
+Die Euro-Eingabe prüft die gesamte Schreibweise vor dem Umrechnen. Zulässig sind
+bis zu zwei Nachkommastellen, korrekt gruppierte Tausender (Punkt oder Leerzeichen)
+und höchstens ein €-Zeichen am Anfang oder Ende. Ein einzelner Punkt vor ein oder
+zwei Nachkommastellen gilt als Dezimalpunkt. Die REST-API verwendet ganzzahlige Cent.
 Die Live-Ausgabe verwendet je Position tatsächlich, sonst genehmigt, sonst 0.
 Pro Finanzübersicht und Quell-Board kann optional eine **Spalte für Verfallen**
 (`finance_board_sources.expired_status_id`) gewählt werden. Karten, die aktuell
@@ -635,6 +639,9 @@ bleiben wie bisher ohne Plan-Zuordnung. Antragslistenexporte sind flach, sortier
 Nummer oder Titelanzeige; keine irreführenden Zwischensummen nach Titelkombinationen.
 Archivpfad, Kanban-Suche und Aufgabenübersicht verwenden bei
 Bedarf eine separate Titel-/Kontenanzeige; niemals als Schlüssel für die Auswertung.
+Beide Antragslistenexporte behalten auch Anträge ohne Einzelaufschlüsselung bei.
+Ohne Kassenbuch zeigen Liste und Export „Genehmigt“ und „Getätigt“, mit
+Zahlungsabgleich „Noch offen (maximal)“ und „Gezahlt“.
 
 Quittungsquellen stehen in `board_statuses.is_receipt_trigger`; die Altspalte
 `boards.receipt_from_status_id` wird nur migrationsbedingt aufbewahrt und nicht mehr
@@ -690,6 +697,10 @@ Zwei Schalter bleiben **dem Admin vorbehalten**:
 - **Dateien** (`inventory_attachments`): Kaufbelege, Leihanträge, Leihverträge, weitere Dateien — **append-only**, werden nie automatisch gelöscht (Nachvollziehbarkeit). Optional mit einem konkreten Vorgang verknüpft (`loan_id`).
 
 ### Leihvorgänge — kartengeführt über ein System-Board
+
+Öffentliche und interne Leihanfragen verwenden wie Sitzungen die Ortszeit
+Europe/Berlin. Ungültige Kalendertage und beim Wechsel zur Sommerzeit
+übersprungene Uhrzeiten werden abgewiesen.
 
 > **Kernidee:** Ein Leihvorgang hat keinen eigenen Statusautomaten. Jedes Inventar bekommt ein **automatisch angelegtes Kanban-Board** („System-Board", `boards.inventory_board_id`), auf dem jeder Vorgang als Karte liegt — und **die Spalte der Karte definiert den Vorgangsstatus** (`syncLoanFromCard` in `lib/inventory-loans.ts`). Das Gremium arbeitet also im gewohnten Kanban, das Inventar zieht automatisch nach.
 
@@ -1608,6 +1619,9 @@ aus dem Kassenbuch, keine zusätzlichen internen Angaben der Quellkarte. Fehlt d
 Quellkarte, bleibt der Antrag anhand der archivierten Buchungsnummer zugeordnet.
 Nur konfigurierte Quellkarten ersetzen tatsächliche Ausgaben durch ihre Planung
 in der Live-Prognose; Buchungen außerhalb dieser Quellen bleiben tatsächlich.
+Beim Abgleich von Planung und Zahlungen sowie bei Planwarnungen werden äußere
+Leerzeichen einzelner Titelnummern ignoriert. Zeichen im Inneren, Kontogrenzen
+und gespeicherte Originalwerte bleiben erhalten.
 
 ## Einheitlicher Unterschriftsablauf im Kassenbuch
 
@@ -1689,6 +1703,11 @@ ordnet Filter, Sortierung, Datenumfang und Spalten. Tabellenköpfe und Auswahl
 werden auf Folgeseiten wiederholt. Dezente Zeilenhintergründe und Trennlinien,
 rechtsbündige Geldbeträge, hervorgehobene Summen und eingerückte Unterpositionen
 verbessern die Lesbarkeit. IBANs werden nur für die Darstellung gruppiert.
+Die Exportsuche erkennt auch gruppierte IBANs sowie Datum und Uhrzeit in der
+PDF-Schreibweise. Die Suche nach Rohwerten und Datumsangaben ohne führende
+Nullen bleibt möglich. Excel verwendet für Zeitpunkte den Berliner Kalendertag
+und berücksichtigt die [Besonderheit des Excel-Datumssystems von 1900](https://learn.microsoft.com/en-us/troubleshoot/microsoft-365-apps/excel/wrongly-assumes-1900-is-leap-year).
+Frühere Datumswerte bleiben als Text erhalten.
 
 Normale mehrzeilige Einträge bleiben beim Seitenwechsel zusammen; große
 Einzelzeilen haben ausdrücklich markierte Fortsetzungen. Lange Freitexte in
@@ -1859,6 +1878,10 @@ Kassenbuch und Finanzübersicht eines Jahreskontos lassen sich nicht einzeln lö
 Prüfung: `tests/fiscal-years-db.test.ts` (Ablauf, Reihenfolge, Sperren auf DB-Ebene, Übertrag, Archivrechte), `tests/fiscal-year-account-removal-db.test.ts` (Konten und Antragsboards nur im leeren Zustand entfernen), `tests/fiscal-year-system-owner-db.test.ts` (System-Eigentum, Jahr löschen), `tests/board-conversion-db.test.ts` (Umwandlung alter Boards).
 
 ## 30-day recycle bin (migration 0106)
+
+Migration `0153_trash_budget_positions` ordnet Haushaltspositionen beim endgültigen
+Löschen über `card_id` der freigegebenen Karte zu. Ihre UUIDs werden dabei nicht
+in numerische Papierkorb-IDs umgewandelt. Die Migration ändert keine Bestandsdaten.
 
 Alle Löschaktionen mit Worteingabe `LÖSCHEN` verwenden `lib/trash.ts`: Boards und Leih-System-Boards, Finanzübersichten, Inventare, Kassenbücher, Gruppen, Konten, Prioritäten, Standorte beider Formularmodule, Feedback-Bereiche, Board-/Finanz-/Sitzungsbereichsvorlagen, Sitzungen sowie persönliche Themen und TOPs. Klickbestätigungen ohne Worteingabe behalten ihr bisheriges Verhalten. Antragsboards und Kassenbücher dürfen ausschließlich aktive Admins löschen; für andere Typen bleiben die bisherigen Eigentümer-/Vorlagenverwaltungsrechte erforderlich. Auch Legacy-Server-Actions prüfen das tatsächlich eingegebene Wort. Kassenbuch-Löschen steht Admins in der Verwaltung und bei entsprechendem Zugriff in den Einstellungen zur Verfügung.
 
@@ -2114,6 +2137,8 @@ und Datenbank-Trigger erlauben ausschließlich Buchungstage vom 01.01. bis 31.12
 dieses Jahres. Das Erfassungsdatum ist unabhängig: Auch am 02.01.2027 ist der
 30.12.2026 im Kassenbuch 2026 zulässig. Die In-App-Kalender begrenzen die Navigation
 und deaktivieren „Heute“, wenn es außerhalb des Kassenbuchjahrs liegt.
+Der gemeinsame `DatePicker` bestimmt „Heute“ und den Startmonat nach Berliner
+Zeit, unabhängig von der Zeitzone des Browsers.
 Der optionale Jahresbestandteil der Buchungs-/Geschäftsbedarfsnummer wird aus dem
 Kassenbuchjahr übernommen; bestehende Nummern bleiben unverändert.
 Migration `0116_cashbook_calendar_year` leitet das Jahr vorhandener Bücher zuerst

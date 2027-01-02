@@ -19,7 +19,7 @@ import { normalizeItemAllocations } from "@/lib/application-portal/item-plan";
 import { accountFinanceBoardId, cardPlanYear } from "@/lib/finance-accounts";
 import { accountFinanceProjection } from "@/lib/finance-account-data";
 import { canAccessFinanceBoard, getFinanceBoardById } from "@/lib/finance";
-import { effectivePlannedAmount } from "@/lib/finance-plan";
+import { addTitleAmount, effectivePlannedAmount } from "@/lib/finance-plan";
 
 /**
  * `overbooked`: gebuchte Ausgaben + noch offene neue Einplanung übersteigen den Ansatz
@@ -44,7 +44,6 @@ export type BudgetPlanWarning = {
 const LEVEL_ORDER: Record<BudgetPlanWarning["level"], number> = { overbooked: 0, overplanned: 1, reserve: 2 };
 
 type Row = { amount: number; budgetTitle: string; accountId?: number | null };
-const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value);
 
 /** Wirksamer Ansatz je Titelnummer (nur Ausgaben); Altbestände mit eigener Nummer am Unterpunkt nur ohne Haupttitel. */
 async function titleBudgets(financeBoardId: number) {
@@ -108,8 +107,8 @@ export async function budgetPlanWarnings(user: User, cardId: number, input: unkn
     const showAmounts = await canAccessFinanceBoard(user, fb);
     const paid = projection.paidByCard.get(cardId) ?? new Map<string, number>();
     const oldPlanned = new Map<string, number>(), newPlanned = new Map<string, number>();
-    for (const row of old) if (row.accountId === accountId && row.budgetTitle) add(oldPlanned, row.budgetTitle, row.amount);
-    for (const row of next) if (row.accountId === accountId && row.budgetTitle) add(newPlanned, row.budgetTitle, row.amount);
+    for (const row of old) if (row.accountId === accountId && row.budgetTitle) addTitleAmount(oldPlanned, row.budgetTitle, row.amount);
+    for (const row of next) if (row.accountId === accountId && row.budgetTitle) addTitleAmount(newPlanned, row.budgetTitle, row.amount);
     for (const [title, plannedNow] of newPlanned) {
       const budget = budgets.get(title);
       if (!budget) continue;

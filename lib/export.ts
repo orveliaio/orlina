@@ -5,7 +5,8 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { withPdfFallback } from "@/lib/pdf-render/chromium";
 import { chunkPdf, stampRunningElements, uniquifyFontSubsets } from "@/lib/pdf-render/compose";
 import { PDF_COLORS, esc, formatDateTimeDe, htmlDocument, pdfRgb } from "@/lib/pdf-render/document";
-import { formatAmount } from "@/lib/money";
+import { cellLabel } from "@/lib/export-columns";
+import { berlinDay, isCalendarDate } from "@/lib/dates";
 import { buildXlsx } from "@/lib/xlsx";
 
 export type Cell = string | number | null;
@@ -39,12 +40,18 @@ function normRow(r: Row): { cells: Cell[]; style?: RowStyle } {
 }
 
 // --- Excel (.xlsx) ----------------------------------------------------------
-function excelDate(value:Cell,dateType:"date"|"datetime"):Cell{
-  if(value==null||value==="")return null;
-  const date=new Date(String(value));if(Number.isNaN(date.getTime()))return value;
-  if(dateType==="date")return Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate())/86400000+25569;
-  const parts=Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(date).map(part=>[part.type,part.value]));
-  return Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second))/86400000+25569;
+const excelTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+function excelDate(value: Cell, dateType: "date" | "datetime"): Cell {
+  if (value == null || value === "") return null;
+  const date = new Date(String(value));
+  if (!Number.isFinite(date.getTime())) return value;
+  const day = dateType === "date" && isCalendarDate(value) ? value : berlinDay(date);
+  if (day < "1900-01-01") return value;
+  const time = dateType === "date" ? "00:00:00" : excelTime.format(date);
+  // Excel reserves serial 60 for the nonexistent 29 February 1900.
+  return Date.parse(`${day}T${time}Z`) / 86_400_000 + (day < "1900-03-01" ? 25568 : 25569);
 }
 export async function tablesToXlsx(tables: Table[], options:{protect?:boolean}={}): Promise<Uint8Array> {
   // Hinweise und Einschränkungen stehen wie im PDF bei der Tabelle, in Excel auf einem eigenen Blatt.
@@ -104,21 +111,6 @@ function wrap(text: string, font: import("pdf-lib").PDFFont, size: number, width
 export async function tablesToPdf(docTitle: string, tables: Table[]): Promise<Uint8Array> {
   for (const table of tables) if (!table.columns.length) throw new Error("Mindestens eine Exportspalte ist erforderlich.");
   return withPdfFallback(() => chromiumTablesToPdf(docTitle, tables), () => legacyTablesToPdf(docTitle, tables), "Tabellenexport");
-}
-
-/** Display value of a cell (money, dates, IBAN groups), shared by both renderers. */
-function cellLabel(value: Cell | undefined, column: Column): string {
-  if (value == null) return "";
-  if (column.money && typeof value === "number") return formatAmount(value);
-  if (value && column.date) {
-    const date = new Date(String(value));
-    if (!Number.isNaN(date.getTime())) return column.date === "datetime"
-      ? date.toLocaleString("de-DE",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Berlin"})
-      : date.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"Europe/Berlin"});
-  }
-  const text = String(value);
-  if ((column.key === "iban" || column.header === "IBAN") && /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(text.replace(/\s/g,""))) return text.replace(/\s/g,"").match(/.{1,4}/g)!.join(" ");
-  return text;
 }
 
 function tableFormat(columnCount: number): { format: "A4" | "A3"; landscape: boolean } {
@@ -272,20 +264,7 @@ async function legacyTablesToPdf(docTitle: string, tables: Table[]): Promise<Uin
     const [width,height] = table.columns.length > 6 ? [1190.55,841.89] : table.columns.length > 4 ? [841.89,595.28] : [595.28,841.89];
     const inner = width - 2 * margin, size = table.columns.length > 6 ? 9 : 10;
     const leading = size + 4, headerSize = 8.5;
-    const rowLabel = (value: Cell | undefined, column: Column) => {
-      if (value == null) return "";
-      if (column.money && typeof value === "number") return formatAmount(value);
-      if (value && column.date) {
-        const date = new Date(String(value));
-        if (!Number.isNaN(date.getTime())) return column.date === "datetime"
-          ? date.toLocaleString("de-DE",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Berlin"})
-          : date.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"Europe/Berlin"});
-      }
-      const text = String(value);
-      if ((column.key === "iban" || column.header === "IBAN") && /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(text.replace(/\s/g,""))) return text.replace(/\s/g,"").match(/.{1,4}/g)!.join(" ");
-      return text;
-    };
-    const displayRows = table.rows.map(raw=>table.columns.map((column,index)=>rowLabel(normRow(raw).cells[index],column)));
+    const displayRows = table.rows.map(raw=>table.columns.map((column,index)=>cellLabel(normRow(raw).cells[index],column)));
     const minimums = table.columns.map((column,index) => Math.max(
       42,
       ...pdfSafe(column.header).split(/\s+/).map(word=>bold.widthOfTextAtSize(word,headerSize)+2*padding),

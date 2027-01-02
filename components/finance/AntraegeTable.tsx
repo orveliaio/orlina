@@ -45,8 +45,8 @@ const COLUMNS: {
 const Dash = () => <span className="text-disabled">—</span>;
 
 /** ISO-Datum (JJJJ-MM-TT) deutsch anzeigen; andere Werte unverändert. */
-function showDate(v: string | null) {
-  if (!v) return <Dash />;
+function dateLabel(v: string | null) {
+  if (!v) return "";
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
   return m ? `${m[3]}.${m[2]}.${m[1]}` : v;
 }
@@ -67,16 +67,21 @@ export function AntraegeTable({ rows, exports = [] }: { rows: AntragRow[]; expor
   const [sortKey, setSortKey] = useState<SortKey>("number");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
 
-  const columns = useMemo(
-    () => COLUMNS.filter((c) => !c.optional || rows.some((r) => r[c.key] != null && r[c.key] !== "")),
-    [rows],
-  );
+  const columns = useMemo(() => {
+    const withPayments = rows.some(row => row.breakdown);
+    return COLUMNS.filter(c => !c.optional || rows.some(r => r[c.key] != null && r[c.key] !== ""))
+      .map(column => {
+        if (!withPayments && column.key === "approvedAmount") return { ...column, label: "Genehmigt" };
+        if (!withPayments && column.key === "actualAmount") return { ...column, label: "Getätigt" };
+        return column;
+      });
+  }, [rows]);
 
   const visible = useMemo(() => {
     const term = q.trim().toLowerCase();
     const filtered = term
       ? rows.filter((c) =>
-          [c.number, c.budgetTitle, c.title, c.applicant, c.instructionDate, c.transferDate]
+          [c.number, c.budgetTitle, c.title, c.applicant, c.instructionDate, c.transferDate, dateLabel(c.instructionDate), dateLabel(c.transferDate)]
             .some((v) => (v ?? "").toLowerCase().includes(term)),
         )
       : rows;
@@ -99,9 +104,10 @@ export function AntraegeTable({ rows, exports = [] }: { rows: AntragRow[]; expor
   const totals = useMemo(() => {
     let open = 0, paid = 0, hasOpen = false, hasPaid = false;
     for (const c of visible) {
-      if (c.breakdown) {
+      if (c.breakdown?.length) {
         for (const r of c.breakdown) { open += r.outstanding; paid += r.paid; }
-        if (c.breakdown.length) { hasOpen = true; hasPaid = true; }
+        hasOpen = true;
+        hasPaid = true;
       } else {
         if (c.approvedAmount != null) { open += c.approvedAmount; hasOpen = true; }
         if (c.actualAmount != null) { paid += c.actualAmount; hasPaid = true; }
@@ -197,19 +203,19 @@ export function AntraegeTable({ rows, exports = [] }: { rows: AntragRow[]; expor
                   number: c.number ? (
                     <Link href={href} className="whitespace-nowrap font-medium tabular-nums text-primary hover:text-link hover:underline">{c.number}</Link>
                   ) : <Dash />,
-                  budgetTitle: c.breakdown
+                  budgetTitle: c.breakdown?.length
                     ? <Lines values={c.breakdown.map((r) => r.title || "—")} />
                     : c.budgetTitle ? <span className="tabular-nums">{c.budgetTitle}</span> : <Dash />,
                   title: (
                     <Link href={href} className="font-medium text-primary hover:text-link hover:underline">{c.title}</Link>
                   ),
                   applicant: c.applicant || <Dash />,
-                  instructionDate: showDate(c.instructionDate),
-                  transferDate: showDate(c.transferDate),
-                  approvedAmount: c.breakdown
+                  instructionDate: dateLabel(c.instructionDate) || <Dash />,
+                  transferDate: dateLabel(c.transferDate) || <Dash />,
+                  approvedAmount: c.breakdown?.length
                     ? <Lines values={c.breakdown.map((r) => formatCents(r.outstanding))} />
                     : c.approvedAmount != null ? formatCents(c.approvedAmount) : <Dash />,
-                  actualAmount: c.breakdown
+                  actualAmount: c.breakdown?.length
                     ? <Lines values={c.breakdown.map((r) => formatCents(r.paid))} />
                     : c.actualAmount != null ? formatCents(c.actualAmount) : <Dash />,
                 };

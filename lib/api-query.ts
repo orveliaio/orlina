@@ -28,6 +28,7 @@ import {
 } from "@/lib/db/schema";
 import { canAccessBoard, getAccessibleBoards, getBoardById } from "@/lib/authz";
 import { getAssigneeIdsForCards } from "@/lib/assignees";
+import { isCalendarDate } from "@/lib/dates";
 import { sanitizeSingleLine } from "@/lib/text";
 import {
   apiError,
@@ -41,14 +42,7 @@ const int = z
   .regex(/^\d+$/)
   .transform(Number)
   .pipe(z.number().int().min(1).max(2147483647));
-const date = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine(
-    (v) =>
-      !Number.isNaN(Date.parse(v)) &&
-      new Date(v).toISOString().slice(0, 10) === v,
-  );
+const date = z.string().refine(isCalendarDate);
 export const cardQuerySchema = z
   .object({
     q: z.string().max(1000).transform(sanitizeSingleLine).pipe(z.string().max(200)).optional(),
@@ -174,12 +168,21 @@ export async function queryApiCards(
     conditions.push(
       or(
         ilike(cards.title, pattern),
+        and(
+          fieldVisible("budget_title"),
+          or(
+            ilike(cards.budgetTitle, pattern),
+            and(
+              eq(cards.budgetMode, "positions"),
+              sql`exists (select 1 from card_budget_positions bp where bp.card_id = ${cards.id} and bp.budget_title ilike ${pattern})`,
+            ),
+          ),
+        ),
         ...(
           [
             ["number", cards.number],
             ["applicant", cards.applicant],
             ["notes", cards.notes],
-            ["budget_title", cards.budgetTitle],
           ] as const
         ).map(([key, column]) =>
           and(fieldVisible(key), ilike(column, pattern)),

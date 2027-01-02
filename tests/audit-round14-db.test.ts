@@ -164,7 +164,7 @@ test("R14-BUG-01: Parallele syncCashbookDocuments-Aufrufe warten auf Fertigstell
   const [admin] = await db.insert(s.users).values({ username: `r14-cb-${suffix}`, role: "admin" }).returning();
   const [book] = await db
     .insert(s.cashbooks)
-    .values({ name: `R14 Sync Book ${suffix}`, ownerId: admin.id, config: defaultCashbookConfig })
+    .values({ name: `R14 Sync Book ${suffix}`, year: 2026, ownerId: admin.id, config: defaultCashbookConfig })
     .returning();
   const [entry] = await db
     .insert(s.cashbookEntries)

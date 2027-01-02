@@ -167,7 +167,8 @@ unberührt.
 
 - Alle Bodies und Antworten sind `application/json`.
 - Geldbeträge sind **Integer in Cent** (`requestedAmountCents`, `approvedAmountCents`, `actualAmountCents`).
-- Datumsfelder sind Strings im Format `YYYY-MM-DD` (oder `null`).
+- Datumsfelder sind gültige Kalendertage im Format `YYYY-MM-DD` mit Jahren
+  von 0001 bis 9999 (oder `null`).
 - Zeitstempel (`createdAt`, `updatedAt`) sind ISO-8601.
 - Unbekannte Body-Felder werden mit `400` abgelehnt (Tippfehler-Schutz).
 - IDs sind positive int32-Werte. Ungültige Pfad-IDs ergeben `404`, ungültige
@@ -329,9 +330,10 @@ Board-Beschränkungen und Feldsichtbarkeiten. Die öffentliche API bleibt unver�
 `deadlineAfter=YYYY-MM-DD`, `overdue=true|false`, `sort=position|updated|deadline`,
 `limit` und `offset`. Datumsschranken sind exklusiv. `overdue=true` bedeutet:
 Deadline vor heute (Europe/Berlin), nicht archiviert und auf normalen Boards nicht in einer wirksamen Done-Spalte. Auf Antragsboards werden alte Done-Einstellungen ignoriert.
-`accountId` berücksichtigt auch Haushaltspositionen. `q` sucht einen wörtlichen,
-case-insensitiven Teilstring in Titel und sichtbarer Nummer, Antragsteller, Notizen
-und Haushaltstitel; `%` und `_` sind keine Wildcards. Verborgene Felder können auch
+`accountId` berücksichtigt auch Haushaltspositionen. `q` sucht ohne Beachtung der
+Groß-/Kleinschreibung im Kartentitel und in sichtbaren Feldern für Nummer,
+Antragsteller, Notizen und Haushaltstitel einschließlich der Titel einzelner
+Haushaltspositionen. `%` und `_` gelten als wörtliche Zeichen. Verborgene Felder können auch
 über Filter oder Deadline-Sortierung nicht erschlossen werden. Unbekannte oder
 ungültige Suchparameter ergeben 400; ein unerlaubter expliziter Boardfilter 404.
 

@@ -6,6 +6,14 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { pool } from "../lib/db";
 import { cardWriteSchema } from "../lib/api-cards";
+import { cardQuerySchema } from "../lib/api-query";
+
+test("card writes and deadline filters agree on valid calendar years and leap dates", () => {
+  for (const [value, valid] of [["0000-01-01", false], ["2027-02-29", false], ["2028-02-29", true]] as const) {
+    assert.equal(cardWriteSchema.safeParse({ deadline: value }).success, valid);
+    assert.equal(cardQuerySchema.safeParse({ deadlineBefore: value }).success, valid);
+  }
+});
 
 /**
  * Regressionstest zur fehlenden Eingangsbereinigung der REST-API.

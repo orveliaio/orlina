@@ -11,6 +11,7 @@ import { noForecastStatusIds } from "@/lib/application-board-roles";
 import { cashbookPermission } from "./access";
 import { effectiveCashbookEntries } from "./projection";
 import type { AntragRow } from "@/lib/finance-data";
+import { addTitleAmount } from "@/lib/finance-plan";
 
 export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number[],fallbackAccounts:number[]) {
     const [book]=fb.cashbookId?await db.select().from(cashbooks).where(trashAnd(activeRows.cashbooks, eq(cashbooks.id,fb.cashbookId))):[];
@@ -23,13 +24,18 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
     // Einnahmen zählen nie als Ausgaben; sie werden getrennt je Einnahmetitel summiert.
     const posted=effective.filter(entry=>entry.kind!=="income");
     const received=new Map<string,number>();
-    for(const entry of effective)if(entry.kind==="income")received.set(entry.data.budgetTitle,(received.get(entry.data.budgetTitle)??0)+entry.data.amount);
+    for (const entry of effective) if (entry.kind === "income") addTitleAmount(received, entry.data.budgetTitle, entry.data.amount);
     const actual=new Map<string,number>(),live=new Map<string,number>();
     const paidByCard=new Map<number,Map<string,number>>();
     for(const entry of posted){
         const title=entry.data.budgetTitle;
-        actual.set(title,(actual.get(title)??0)+entry.data.amount);live.set(title,(live.get(title)??0)+entry.data.amount);
-        if(entry.data.cardId!=null){const paid=paidByCard.get(entry.data.cardId)??new Map<string,number>();paid.set(title,(paid.get(title)??0)+entry.data.amount);paidByCard.set(entry.data.cardId,paid);}
+        addTitleAmount(actual, title, entry.data.amount);
+        addTitleAmount(live, title, entry.data.amount);
+        if (entry.data.cardId != null) {
+            const paid = paidByCard.get(entry.data.cardId) ?? new Map<string, number>();
+            addTitleAmount(paid, title, entry.data.amount);
+            paidByCard.set(entry.data.cardId, paid);
+        }
     }
     const linkedIds=[...paidByCard.keys()];
     const sources=sourceIds.length?await db.select({source:financeBoardSources,board:boards}).from(financeBoardSources).innerJoin(boards,trashAnd(activeRows.boards, eq(boards.id,financeBoardSources.boardId))).where(and(eq(financeBoardSources.financeBoardId,fb.id),inArray(financeBoardSources.boardId,sourceIds))):[];
@@ -53,9 +59,9 @@ export async function cashbookFinanceProjection(fb:FinanceBoard,sourceIds:number
         const eligible=!!config&&selectedRows.length>0;
         if(!eligible&&!paid.size)continue;
         const approved=new Map<string,number>();
-        for(const row of paid.size ? budgetRows : selectedRows)if(row.budgetTitle)approved.set(row.budgetTitle,(approved.get(row.budgetTitle)??0)+row.amount);
+        for (const row of paid.size ? budgetRows : selectedRows) if (row.budgetTitle) addTitleAmount(approved, row.budgetTitle, row.amount);
         const forecast=new Map<string,number>();
-        for(const row of selectedRows)if(row.budgetTitle)forecast.set(row.budgetTitle,(forecast.get(row.budgetTitle)??0)+row.amount);
+        for (const row of selectedRows) if (row.budgetTitle) addTitleAmount(forecast, row.budgetTitle, row.amount);
         // Live starts from all posted payments. Open applications on configured sources
         // raise each planned title to its plan when less has been paid so far; payments
         // above the plan stay visible. Completed, expired, rejected and withdrawn

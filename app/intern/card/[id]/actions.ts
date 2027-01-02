@@ -53,6 +53,7 @@ import {
   deadlineActivityDetail,
 } from "@/lib/activity";
 import { setCardAssignees } from "@/lib/assignees";
+import { isCalendarDate } from "@/lib/dates";
 import { parseEuroToCents } from "@/lib/money";
 import {
   CARD_ATTACHMENT_FIELD,
@@ -94,15 +95,6 @@ async function visibleFields(boardId: number): Promise<Set<string>> {
   const board = await getBoardById(boardId);
   if (board && (board.attachmentFields == null || board.attachmentFields.includes("receipts"))) visible.add("receipts");
   return visible;
-}
-
-const dateRe = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Echtes Datum (nicht nur Format) — weist z. B. 2026-99-99 / 2026-13-01 ab. */
-function isValidDate(s: string): boolean {
-  if (!dateRe.test(s)) return false;
-  const d = new Date(s + "T00:00:00Z");
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
 export type CardValues = {
@@ -199,18 +191,18 @@ export async function saveCardAction(
   // und meldet „Gespeichert"). Stattdessen Fehler zurückgeben — analog zum
   // Finanz-Plan-Editor.
   if (visible.has("deadline") && "deadline" in values) {
-    if (values.deadline && !isValidDate(values.deadline))
+    if (values.deadline && !isCalendarDate(values.deadline))
       return { ok: false, error: "Deadline ist kein gültiges Datum (JJJJ-MM-TT)." };
     update.deadline = values.deadline || null;
   }
   if (visible.has("event_date") && "eventDate" in values) {
-    if (values.eventDate && !isValidDate(values.eventDate))
+    if (values.eventDate && !isCalendarDate(values.eventDate))
       return { ok: false, error: "Veranstaltungsdatum ist kein gültiges Datum (JJJJ-MM-TT)." };
     update.eventDate = values.eventDate || null;
   }
   if (board.isApplicationBoard && "meeting" in values) return {ok:false,error:"Bitte eine Sitzung aus dem Sitzungsbereich verknüpfen."};
   if (visible.has("meeting") && "meeting" in values) {
-    if (values.meeting && !isValidDate(values.meeting))
+    if (values.meeting && !isCalendarDate(values.meeting))
       return { ok: false, error: "Sitzungsdatum ist kein gültiges Datum (JJJJ-MM-TT)." };
     update.meeting = values.meeting || null;
   }
@@ -222,7 +214,7 @@ export async function saveCardAction(
     visible.has("instruction_date") &&
     "instructionDate" in values
   ) {
-    if (values.instructionDate && !isValidDate(values.instructionDate))
+    if (values.instructionDate && !isCalendarDate(values.instructionDate))
       return {
         ok: false,
         error: "Anweisungsdatum ist kein gültiges Datum (JJJJ-MM-TT).",
@@ -233,7 +225,7 @@ export async function saveCardAction(
     visible.has("transfer_date") &&
     "transferDate" in values
   ) {
-    if (values.transferDate && !isValidDate(values.transferDate))
+    if (values.transferDate && !isCalendarDate(values.transferDate))
       return {
         ok: false,
         error: "Überweisungsdatum ist kein gültiges Datum (JJJJ-MM-TT).",

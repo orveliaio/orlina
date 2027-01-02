@@ -12,6 +12,7 @@ import * as s from "../lib/db/schema";
 import { env } from "../lib/env";
 import { moveToTrash,purgeTrashEntry,restoreTrashEntry,sweepTrash } from "../lib/trash";
 import { boardCardTrash,restoreBoardCard } from "../lib/card-trash";
+import { writeBudgetPositions } from "../lib/card-budget-db";
 import { stageAttachmentTrash,restoreBoardAttachment } from "../lib/attachment-trash";
 import { activeRows } from "../lib/trash-visibility";
 import { getApplicationStatusByToken } from "../lib/public-status";
@@ -20,6 +21,41 @@ import { GET,DELETE } from "../app/api/v1/cards/[id]/route";
 import { callMcpTool } from "../lib/mcp-tools";
 import { purgeTestResource } from "./helpers/trash-cleanup";
 after(()=>pool.end());
+test("restore preserves UUID budget positions and final card and board deletion remove only their own rows", async () => {
+  assert.match(new URL(process.env.DATABASE_URL!).pathname, /^\/orlina_workflows_test_/);
+  const [owner] = await db.insert(s.users).values({ username: randomUUID(), role: "admin" }).returning();
+  const [board] = await db.insert(s.boards).values({ name: randomUUID(), ownerId: owner.id }).returning();
+  const [account] = await db.insert(s.accounts).values({ name: randomUUID() }).returning();
+  try {
+    const [status] = await db.insert(s.boardStatuses).values({ boardId: board.id, name: "Open" }).returning();
+    const cards = await db.insert(s.cards).values(["A", "B"].map(title => ({
+      boardId: board.id, statusId: status.id, title, applicant: "Test", token: randomUUID(),
+    }))).returning();
+    for (const card of cards) {
+      const positions = ["100", "200"].map(budgetTitle => ({
+        id: randomUUID(), budgetTitle, description: null, accountId: account.id, requestedAmount: 100,
+      }));
+      await db.transaction(tx => writeBudgetPositions(tx, card, positions, card.budgetRevision,
+        new Set(["budget_title", "account", "requested_amount"])));
+    }
+    const rows = () => db.select().from(s.cardBudgetPositions)
+      .where(eq(s.cardBudgetPositions.accountId, account.id)).orderBy(s.cardBudgetPositions.id);
+    const before = await rows();
+    assert.equal(before.length, 4);
+    const remove = () => moveToTrash(owner, "card", cards[0].id, "LÖSCHEN");
+    await restoreBoardCard(owner, board.id, await remove(), "WIEDERHERSTELLEN");
+    assert.deepEqual(await rows(), before);
+    await purgeTrashEntry(owner, await remove(), "ENDGÜLTIG", new Date(), board.id, "card");
+    assert.deepEqual(await rows(), before.filter(row => row.cardId === cards[1].id));
+    await purgeTestResource("board", board.id);
+    assert.deepEqual(await rows(), []);
+  } finally {
+    await purgeTestResource("board", board.id);
+    await db.delete(s.accounts).where(eq(s.accounts.id, account.id));
+    await db.delete(s.users).where(eq(s.users.id, owner.id));
+  }
+});
+
 test("card bin retains complete contents, hides all normal/public/API reads and protects scoped restore/purge and 30-day expiry",async()=>{
  assert.match(new URL(process.env.DATABASE_URL!).pathname,/^\/orlina_workflows_test_/);assert.match(env.UPLOAD_DIR,/^\/private\/tmp\/orlina-cashbook-test-/);await mkdir(env.UPLOAD_DIR,{recursive:true});
  const people=await db.insert(s.users).values(["owner","writer","reader","admin"].map(role=>({username:randomUUID(),role:role==="admin"?"admin" as const:"user" as const}))).returning();const[owner,writer,reader,admin]=people;

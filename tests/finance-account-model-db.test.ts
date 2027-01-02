@@ -74,7 +74,7 @@ test("account-based finance overviews collect plans and bookings of one account 
  const posted=(cashbookId:number,cardId:number|null,number:string,budgetTitle:string,amount:number)=>({cashbookId,creatorId:owner.id,role:"speaker" as const,state:"posted" as const,authorizedAt:new Date(),data:{...payment,cardId,number,budgetTitle,amount}});
  await db.insert(s.cashbookEntries).values([
   posted(book2026,local.id,"S-1","1200",4000),
-  posted(book2027,local.id,"S-1","1200",3000),
+  posted(book2027,local.id,"S-1"," 1200 ",3000),
   posted(book2026,overpaid.id,"S-3","1200",15000),
   posted(book2026,lapsed.id,"S-4","1300",2000),
   posted(book2026,null,"G-001","1300",1000),
@@ -102,6 +102,7 @@ test("account-based finance overviews collect plans and bookings of one account 
  assert.equal(rows.get("G-1")!.breakdown!.find(r=>r.title==="1300")!.approved,5000,"only rows on this account");
  assert.equal(rows.get("G-1")!.breakdown!.some(r=>r.title==="1200"),false);
  assert.equal(rows.get("S-1")!.breakdown!.find(r=>r.title==="1200")!.paid,7000,"paid across all cashbooks of the account");
+ assert.equal(rows.get("S-1")!.breakdown!.length,1,"legacy spacing must not split a payment across titles");
  assert.equal(rows.get("S-1")!.breakdown!.find(r=>r.title==="1200")!.outstanding,3000);
  assert.equal(data.actual.rows.find(r=>r.haushaltstitel==="1200")!.spent,19000,"actual: only this year's cashbook");
  assert.equal(data.actual.rows.find(r=>r.haushaltstitel==="1300")!.spent,3000);

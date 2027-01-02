@@ -71,7 +71,7 @@ test("irreversible card freeze, two signatures, returns, office processing, corr
     const [receipt] = await db.insert(s.attachments).values({ cardId: card.id, kind: "other", uploadPurpose: "receipt", filename: "AN-001_Q1.pdf", path: "receipt.pdf", mime: "application/pdf", size: receiptBytes.length, uploadedBy: owner.id }).returning();
     await assert.rejects(db.update(s.attachments).set({ filename: "Changed.pdf" }).where(eq(s.attachments.id, receipt.id)));
     await assert.rejects(db.insert(s.attachments).values({ cardId: card.id, kind: "other", filename: "General.pdf", path: "receipt.pdf", mime: "application/pdf", size: 1 }));
-    const bookId = await createCashbook(owner, "Test cashbook");
+    const bookId = await createCashbook(owner, "Test cashbook", 2026);
     await assert.rejects(createCashbook(second, "Forbidden"));
     await saveCashbookGrant(owner, bookId, "user", second.id, "write");
     await saveCashbookGrant(owner, bookId, "user", reader.id, "read");
@@ -108,7 +108,7 @@ test("irreversible card freeze, two signatures, returns, office processing, corr
     assert.equal((await lstat(join(folder,archivedApplication.path))).isSymbolicLink(),false);
     const parallel=await Promise.all([saveCashbookDraft(owner,bookId,null,0,payment,"speaker"),saveCashbookDraft(owner,bookId,null,0,payment,"speaker")]);
     for(const otherId of parallel){const files=(await db.select().from(s.cashbookEntries).where(eq(s.cashbookEntries.id,otherId)))[0].files;assert.deepEqual(files.map(f=>f.path),archived.map(f=>f.path),"same book reuses its own verified copies");}
-    const separateBookId=await createCashbook(owner,"Separate archive");
+    const separateBookId=await createCashbook(owner,"Separate archive",2026);
     await saveCashbookConfig(owner,separateBookId,0,{...config,financeId:null});
     await db.update(s.cashbooks).set({financeBoardId:catalogId}).where(eq(s.cashbooks.id,separateBookId));
     const separateEntryId=await saveCashbookDraft(owner,separateBookId,null,0,payment,"speaker");

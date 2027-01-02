@@ -21,6 +21,8 @@ explicit-save appearance consistency are covered by `pdf-widget-compat.test.ts`.
 per-file errors/retry, explicit purposes, disabled submit while uploading,
 retained results after live gate revocation, required per-position accounts,
 budget totals, retained drafts and confirmed removal at 1400 and 390 pixels.
+It also checks the Berlin date at New Year in a New York browser and searches
+legacy finance requests by their displayed German dates.
 It uses local server-action doubles only; no real uploads or archives.
 Run with the same `PLAYWRIGHT_MODULE` and `CHROME_PATH` options below.
 

@@ -9,6 +9,7 @@ import { PublicGate } from "../../components/PublicGate";
 import { ArchiveTriggerForm } from "../../components/board/ArchiveTriggerForm";
 import { TriggerAssignmentForm } from "../../components/board/TriggerAssignmentForm";
 import { AntraegeTable } from "../../components/finance/AntraegeTable";
+import { DatePicker } from "../../components/DatePicker";
 import type { BudgetPosition } from "../../lib/card-budget";
 function Fixture() {
   const [active, setActive] = useState(true);
@@ -37,7 +38,11 @@ function Fixture() {
     <section aria-label="Budget" className="card p-4"><BudgetPositionsEditor key={budgetMount} cardId={1} initial={loadedBudget.rows} revision={loadedBudget.revision} accounts={[{ id: 1, name: "Konto A" }, { id: 2, name: "Konto B" }]} visible={["budget_title", "account", "requested_amount", "approved_amount", "actual_amount"]} active={active} onActive={setActive} /></section>
     <BudgetPlanEditor accounts={[{id:1,name:"Standard"}]} budgetCatalogs={{"1":[{value:"1200",label:"1200 — Material"},{value:"1300",label:"1300 — Reisen"}]}} defaultAccountId={1} locked={false} cardId={1} initial={[]} revision={0} readOnly={false} />
     <section aria-label="Read-only plan"><BudgetPlanEditor accounts={[{id:1,name:"Standard"}]} defaultAccountId={1} locked={false} cardId={2} initial={[{amount:12345,budgetTitle:"Legacy-safe"}]} revision={1} readOnly /></section>
-    <AntraegeTable rows={[{ id: 1, number: "A01", title: "Zwei Positionen", applicant: "Test", budgetTitle: "12345, 12344", instructionDate: null, transferDate: null, approvedAmount: 35000, actualAmount: 31000, accountId: null }]} />
+    <AntraegeTable rows={[{ id: 1, number: "A01", title: "Zwei Positionen", applicant: "Test", budgetTitle: "12345, 12344", instructionDate: "2026-03-05", transferDate: null, approvedAmount: 35000, actualAmount: 31000, accountId: null }]} />
+    <section aria-label="Kassenbuch">
+      <AntraegeTable rows={[{ id: 2, number: "A02", title: "Ohne Einzelpositionen", applicant: "Test", budgetTitle: "1300", instructionDate: null, transferDate: null, approvedAmount: 4200, actualAmount: 0, accountId: 1, breakdown: [] }]} />
+    </section>
+    <DatePicker ariaLabel="Buchungstag" name="bookingDate" minDate="2027-01-01" maxDate="2027-12-31" />
   </main>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);

@@ -52,6 +52,35 @@ test("amounts with a decimal comma accept dots only as thousands separators", ()
   for (const invalid of ["12.5,00", "1.2.3,45", ".123,00", "1234.567,00"]) assert.equal(parseEuroToCents(invalid), null, invalid);
 });
 
+test("euro input never joins unrelated digits or strips punctuation from cents", () => {
+  for (const invalid of ["1,2.3", "1,5.", "45,.12", "3.000,00.", "1€2", "€12€", "4,9 9", "1 00", "1\n2", "20.000.000,01"]) {
+    assert.equal(parseEuroToCents(invalid), null, invalid);
+  }
+  for (const value of ["€ 1 234,56", "1\u00a0234,56 €", "1\u202f234.56", "1.234,56€", "1234.56"]) {
+    assert.equal(parseEuroToCents(value), 123456, value);
+  }
+  assert.equal(parseEuroToCents("20.000.000,00 €"), 2_000_000_000);
+  assert.equal(parseEuroToCents("1.234"), 123400);
+  assert.equal(parseEuroToCents("0,00"), 0);
+});
+
+test("both request exports retain empty breakdowns and distinguish approvals from outstanding amounts", () => {
+  const card = { number: "A1", title: "Test", approvedAmount: 1200, actualAmount: 500, budgetTitle: "1100, 1200" };
+  for (const view of ["antraege", "antraege_nr"]) {
+    const table = (row: unknown) => buildFinanceTable(view, { cardRows: [row] } as FinanceData);
+    const legacy = table(card);
+    assert.equal(legacy.columns[6].header, "Genehmigt (€)");
+    assert.equal(legacy.rows.length, 2, "one request and its total");
+    const empty = table({ ...card, budgetTitle: "", approvedAmount: 0, actualAmount: 0, breakdown: [] });
+    assert.equal(empty.rows.length, 2);
+    assert.equal(empty.columns[6].header, "Noch offen (maximal) (€)");
+    const detailed = table({ ...card, breakdown: [
+      { title: "1100", outstanding: 100, paid: 500 }, { title: "1200", outstanding: 600, paid: 0 },
+    ] });
+    assert.deepEqual(detailed.rows.map(row => (Array.isArray(row) ? row : row.cells).slice(-2)), [[1, 5], [6, 0], [7, 5]]);
+  }
+});
+
 test("exports list davon items as indented sub rows without own title numbers", () => {
   const items = [item(1, null, "1200", "Kultur", 1500), item(2, 1, "", "Konzerte", 1000), item(3, 1, "1220", "Erstiwoche", 500)];
   const childrenOf = (id: number) => items.filter(i => i.parentId === id);

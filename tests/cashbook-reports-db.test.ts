@@ -46,7 +46,7 @@ test("linked meetings, physical annex/protocol copies, dated vouchers, modular r
  await db.insert(s.attachments).values(docs);
  const [receipt]=await db.insert(s.attachments).values({cardId:secondCard.id,kind:"other",uploadPurpose:"receipt",filename:"receipt.pdf",path:docs[0].path,mime:"application/pdf",size:docs[0].size}).returning();
  await db.update(s.cards).set({statusId:accepted.id}).where(eq(s.cards.id,secondCard.id));await lockApplicationCard(owner,secondCard.id,accepted.id);
- const bookId=await createCashbook(owner,"Reports book");await saveCashbookGrant(owner,bookId,"user",reader.id,"read");const book=(await db.select().from(s.cashbooks).where(eq(s.cashbooks.id,bookId)))[0];book.config={...defaultCashbookConfig,sourceBoardIds:[board.id]};
+ const bookId=await createCashbook(owner,"Reports book",2026);await saveCashbookGrant(owner,bookId,"user",reader.id,"read");const book=(await db.select().from(s.cashbooks).where(eq(s.cashbooks.id,bookId)))[0];book.config={...defaultCashbookConfig,sourceBoardIds:[board.id]};
  const payment={cardId:secondCard.id,business:false,number:"TEST-2",receiptIds:[receipt.id],amount:70000,budgetTitle:"1200",holder:"Sample",iban:"DE89370400440532013000",bank:"Sample bank",purpose:"Sample payment",place:"",date:""};
  const snapshots=await snapshotCashbookSources(owner,book,payment);assert.deepEqual(snapshots.map(f=>f.kind),["application","annex_a","annex_b","receipt"]);assert.equal((await stat(join(folder,snapshots[1].path))).ino===(await stat(join(folder,docs[1].path))).ino,false);
  await db.update(s.cashbooks).set({config:{...book.config,bookingNumbering:{prefix:"B",digits:4,year:"2026",code:"KÖT"}}}).where(eq(s.cashbooks.id,bookId));

@@ -18,6 +18,25 @@ test("PDF selection combines typed filters, stable multi-column sorting and comp
  assert.equal(selectExportTable(table,{...emptyExportSelection(),filters:[{column:"amount",operator:"equals",value:"0"}]}).rows.length,1);
  const last=selectExportTable(table,{...emptyExportSelection(),sort:[{column:"date",direction:"desc"}]}).rows.at(-1)!;assert.equal(Array.isArray(last)?last[0]:last.cells[0],"KÖT-0003");
 });
+test("export search accepts both raw values and the labels printed in the PDF", () => {
+ const sample: Table = {
+  title: "Test", columns: [{header:"Buchungstag",date:"date"},{header:"Anweisung",date:"datetime"},{header:"IBAN"}],
+  rows: [["2026-03-05","2026-03-04T23:59:54Z","DE89370400440532013000"], [null,null,null]],
+ };
+ for (const search of ["05.03.2026", "5.3.2026", "05.03.2026, 00:59", "2026-03-04T23:59", "DE89 3704", "DE893704"]) {
+  assert.equal(selectExportTable(sample, {...emptyExportSelection(),search}).rows.length, 1, search);
+ }
+});
+test("Excel serial dates match Berlin calendar days at midnight and the 1900 boundary", async () => {
+ const sample: Table = {
+  title: "Test", columns: [{header:"Tag",date:"date"}, {header:"Zeit",date:"datetime"}],
+  rows: [["1900-01-01","1900-02-28T11:00:00Z"],["1900-03-01",null],["2026-03-04T23:59:54Z","2026-03-04T23:00:00Z"]],
+ };
+ const sheet=unzip(await tablesToXlsx([sample])).get("xl/worksheets/sheet1.xml")!;
+ const serials=Array.from(sheet.matchAll(/<v>([\d.]+)<\/v>/g), m=>Number(m[1]));
+ const march5=Date.parse("2026-03-05")/86_400_000+25569;
+ assert.deepEqual(serials,[1,59.5,61,march5,march5]);
+});
 test("invalid export criteria are rejected instead of silently broadening the export",()=>{
  for(const raw of ['{',JSON.stringify({unknown:true}),JSON.stringify({columns:[]}),JSON.stringify({filters:Array.from({length:11},()=>({column:"title",operator:"equals",value:"1200"}))})])assert.throws(()=>parseExportSelection(raw));
  for(const selection of [{...emptyExportSelection(),sort:[{column:"private",direction:"asc" as const}]},{...emptyExportSelection(),columns:["amount","amount"]},{...emptyExportSelection(),filters:[{column:"date",operator:"gte" as const,value:"2026-02-30"}]},{...emptyExportSelection(),filters:[{column:"amount",operator:"gte" as const,value:"invalid"}]}])assert.throws(()=>selectExportTable(table,selection));

@@ -19,7 +19,7 @@ test("cashbook live forecast keeps overpayments and payments of expired applicat
  const [overpaid,partly,unpaid]=await db.insert(s.cards).values(["AN-1","AN-2","AN-3"].map(number=>({boardId:board.id,statusId:open.id,title:number,applicant:"Synthetic",token:randomUUID(),number}))).returning();
  await db.insert(s.cardBudgetPlans).values([
   {cardId:overpaid.id,allocations:[{amount:10000,budgetTitle:"1200",accountId:account.id}]},
-  {cardId:partly.id,allocations:[{amount:8000,budgetTitle:"1300",accountId:account.id}]},
+  {cardId:partly.id,allocations:[{amount:8000,budgetTitle:" 1300 ",accountId:account.id}]},
   {cardId:unpaid.id,allocations:[{amount:7000,budgetTitle:"1400",accountId:account.id}]},
  ]);
  const bookId=await createCashbook(owner,"Live forecast ledger");
@@ -35,6 +35,8 @@ test("cashbook live forecast keeps overpayments and payments of expired applicat
  let projection=await project();
  assert.equal(projection.live.get("1200"),15000,"payments above the plan stay visible for open applications");
  assert.equal(projection.live.get("1300"),8000,"open applications count at least their plan");
+ assert.deepEqual(projection.cardRows.find(row=>row.id===partly.id)!.breakdown!.filter(row=>row.title.trim()==="1300"),
+  [{title:"1300",approved:8000,paid:3000,outstanding:5000}],"legacy padding does not split a plan from its payment");
  assert.equal(projection.live.get("1400"),7000,"unpaid open applications count their plan");
  assert.equal(projection.live.get("1500"),2500,"payments on unplanned titles always count");
  await db.update(s.cards).set({statusId:expired.id}).where(eq(s.cards.id,partly.id));

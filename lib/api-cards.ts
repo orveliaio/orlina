@@ -36,6 +36,7 @@ import { CardMoveError, columnCards, lockColumnOrder, lockOpenBoard, writeColumn
 import { applyStatusTriggerAssignments } from "@/lib/trigger-assignments";
 import { LoanCapacityError, loanActivationError, syncLoanFromCard } from "@/lib/inventory-loans";
 import { assignCardNumberTx } from "@/lib/numbering";
+import { isCalendarDate } from "@/lib/dates";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { sanitizeMultiLine, sanitizeSingleLine } from "@/lib/text";
 import { API_FIELD_TO_KEY, getVisibleFieldKeys } from "@/lib/board-fields";
@@ -48,16 +49,9 @@ import { cardPlanYear, closedAccountYear } from "@/lib/finance-accounts";
 import { CardFrozenError } from "@/lib/card-freeze";
 import { isPortalCard, lockedSubmissionKeys, PORTAL_SUBMISSION_API_KEYS, PORTAL_SUBMISSION_LOCKED_MESSAGE } from "@/lib/application-portal/locked-fields";
 
-const dateRe = /^\d{4}-\d{2}-\d{2}$/;
-/** Echtes Kalenderdatum (nicht nur Format) — weist z. B. 2026-99-99 ab. */
-function isValidApiDate(s: string): boolean {
-  if (!dateRe.test(s)) return false;
-  const d = new Date(s + "T00:00:00Z");
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-}
 const date = z
   .string()
-  .refine(isValidApiDate, "Datum muss ein gültiges Datum (YYYY-MM-DD) sein")
+  .refine(isCalendarDate, "Datum muss ein gültiges Datum (YYYY-MM-DD) sein")
   .nullish();
 
 /**

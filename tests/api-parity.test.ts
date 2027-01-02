@@ -81,7 +81,7 @@ test("REST handlers preserve app parity: budgets, assignments, triggers, field v
       assert.equal((await postCard(request(read.value, "POST", { title: "Denied" }), params(board.id))).status, 403);
     });
 
-    const rowA = { id: randomUUID(), budgetTitle: "100", description: "First", accountId: accs[0].id, requestedAmount: 20000, approvedAmount: 15000, actualAmount: null };
+    const rowA = { id: randomUUID(), budgetTitle: "HT_100", description: "First", accountId: accs[0].id, requestedAmount: 20000, approvedAmount: 15000, actualAmount: null };
     const rowB = { id: randomUUID(), budgetTitle: "200", description: null, accountId: accs[1].id, requestedAmount: 30000, approvedAmount: 0, actualAmount: 0 };
     await t.test("POST creates positions atomically and returns matching totals/revision", async () => {
       const response = await postCard(request(editor.value, "POST", { title: suffix, budgetPositions: [rowA, rowB] }), params(board.id));
@@ -140,7 +140,14 @@ test("REST handlers preserve app parity: budgets, assignments, triggers, field v
     });
 
     await t.test("hidden fields stay hidden, stale writes are atomic, order and single-mode transitions work", async () => {
+      const byTitle = async () => {
+        const result = await listCards(request(editor.value, "GET", undefined, "?q=ht_100"), params(board.id));
+        assert.equal(result.status, 200);
+        return (await result.json()).cards.map((row: { id: number }) => row.id);
+      };
+      assert.deepEqual(await byTitle(), [cardId], "search also covers titles stored on budget positions");
       await db.update(boardCardFields).set({ visible: false }).where(eq(boardCardFields.boardId, board.id));
+      assert.deepEqual(await byTitle(), [], "an inactive title field no longer matches the search");
       for (const fieldKey of ["budget_title", "account", "requested_amount"]) await db.insert(boardCardFields).values({ boardId: board.id, fieldKey, visible: true }).onConflictDoUpdate({ target: [boardCardFields.boardId, boardCardFields.fieldKey], set: { visible: true } });
       const visible = await (await getCard(request(editor.value), params(cardId))).json();
       assert.equal("approvedAmountCents" in visible.card, false); assert.equal("approvedAmount" in visible.budgetPositions[0], false);

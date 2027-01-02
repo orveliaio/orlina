@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Orvelia
 import { z } from "zod";
-import { emptyExportSelection, exportColumns } from "@/lib/export-columns";
+import { cellLabel, emptyExportSelection, exportColumns } from "@/lib/export-columns";
 import type { Cell, Row, Table } from "@/lib/export";
+import { berlinDay, isCalendarDate } from "@/lib/dates";
 import { parseEuroToCents } from "@/lib/money";
 
 export const exportSelectionSchema=z.object({
@@ -16,12 +17,11 @@ const norm=(row:Row)=>Array.isArray(row)?{cells:row}:row;
 const text=(value:Cell|undefined)=>value==null?"":String(value);
 const canonical=(value:string)=>value.normalize("NFKC").toLocaleLowerCase("de-DE");
 const operators:Record<string,string>={contains:"enthält",equals:"ist",notEquals:"ist nicht",gte:"ab / mindestens",lte:"bis / höchstens",empty:"ist leer",notEmpty:"ist ausgefüllt"};
-function validDate(value:string){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(`${value}T12:00:00Z`).toISOString().slice(0,10)===value;}
 function dateDay(value:Cell|undefined):string{
  if(value==null||value==="")return "";
  const raw=String(value);if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return raw;
  const date=new Date(raw);if(Number.isNaN(date.getTime()))return "";
- return date.toLocaleDateString("en-CA",{timeZone:"Europe/Berlin"});
+ return berlinDay(date);
 }
 export class ExportSelectionError extends Error {}
 export function parseExportSelection(raw:string|null):ExportSelection{
@@ -43,7 +43,7 @@ export function selectExportTable(table:Table,selection:ExportSelection):Table{
    return (cells:Cell[])=>{const cell=cells[index];if(typeof cell!=="number")return false;const amount=Math.round(cell*100);return filter.operator==="gte"?amount>=cents:filter.operator==="lte"?amount<=cents:filter.operator==="notEquals"?amount!==cents:amount===cents;};
   }
   if(column.type==="date"){
-   if(!["equals","notEquals","gte","lte"].includes(filter.operator)||!validDate(filter.value))throw new ExportSelectionError("Bitte ein gültiges Datum für den Filter auswählen.");
+   if(!["equals","notEquals","gte","lte"].includes(filter.operator)||!isCalendarDate(filter.value))throw new ExportSelectionError("Bitte ein gültiges Datum für den Filter auswählen.");
    return (cells:Cell[])=>{const value=dateDay(cells[index]);return !!value&&(filter.operator==="gte"?value>=filter.value:filter.operator==="lte"?value<=filter.value:filter.operator==="notEquals"?value!==filter.value:value===filter.value);};
   }
   if(!["contains","equals","notEquals"].includes(filter.operator))throw new ExportSelectionError("Ungültiger Textfilter.");
@@ -51,7 +51,22 @@ export function selectExportTable(table:Table,selection:ExportSelection):Table{
  });
  const searched=canonical(selection.search),changedRows=!!searched||predicates.length>0||selection.sort.length>0;
  const candidates=table.rows.map(norm).filter(row=>row.style!=="section"&&row.style!=="total");
- let rows=changedRows?candidates.filter(row=>(!searched||row.cells.some((cell,index)=>{const raw=canonical(text(cell));const formatted=typeof cell==="number"&&table.columns[index]?.money?cell.toLocaleString("de-DE",{minimumFractionDigits:2,maximumFractionDigits:2}):table.columns[index]?.date&&cell?new Date(String(cell)).toLocaleDateString("de-DE",{timeZone:"Europe/Berlin"}):"";return raw.includes(searched)||canonical(formatted).includes(searched);}))&&predicates.every(predicate=>predicate(row.cells))):table.rows.map(norm);
+ const matchesSearch = (cell: Cell, index: number) => {
+  const column = table.columns[index];
+  if (canonical(text(cell)).includes(searched)) return true;
+  if (!column || cell == null) return false;
+  const label = cellLabel(cell, column);
+  if (label !== String(cell) && canonical(label).includes(searched)) return true;
+  // Continue to support unpadded dates such as "5.3.2026".
+  if (!column.date) return false;
+  const day = dateDay(cell);
+  if (!day) return false;
+  const [year, month, date] = day.split("-");
+  return `${Number(date)}.${Number(month)}.${year}`.includes(searched);
+ };
+ let rows = changedRows
+  ? candidates.filter(row => (!searched || row.cells.some(matchesSearch)) && predicates.every(predicate => predicate(row.cells)))
+  : table.rows.map(norm);
  if(selection.sort.length)rows=[...rows].sort((a,b)=>{
   for(const sort of selection.sort){const index=indexOf(sort.column),x=a.cells[index],y=b.cells[index];const emptyX=x==null||x==="",emptyY=y==null||y==="";if(emptyX||emptyY){if(emptyX!==emptyY)return emptyX?1:-1;continue;}
    const comparison=typeof x==="number"&&typeof y==="number"?x-y:table.columns[index].date?Date.parse(String(x))-Date.parse(String(y)):String(x).localeCompare(String(y),"de",{numeric:true});if(comparison)return sort.direction==="asc"?comparison:-comparison;

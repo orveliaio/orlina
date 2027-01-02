@@ -19,7 +19,8 @@ const output = mkdtempSync(join(tmpdir(), 'orlina-workflows-browser-'));
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: true });
   try { for (const width of [1400,390]) {
-    const page = await browser.newPage({ viewport: { width, height: 1000 } }); const errors=[]; page.on('pageerror',e=>{ errors.push(e.message); console.error('Browser:', e.message); });
+    const page = await browser.newPage({ viewport: { width, height: 1000 }, timezoneId: 'America/New_York' }); const errors=[]; page.on('pageerror',e=>{ errors.push(e.message); console.error('Browser:', e.message); });
+    await page.clock.setFixedTime(new Date('2026-12-31T23:30:00Z'));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     for (const id of [2,3,4]) await page.getByLabel(`Spalte ${id}`,{exact:true}).check();
     await page.getByRole('button',{name:'Setzen',exact:true}).click();
@@ -162,6 +163,23 @@ const output = mkdtempSync(join(tmpdir(), 'orlina-workflows-browser-'));
     await budget.getByRole('group',{name:'Position 1',exact:true}).getByRole('button',{name:'Position entfernen',exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Entfernen',exact:true}).click(); await budget.getByText('Gespeichert',{exact:true}).waitFor();
     assert.equal(await budget.getByLabel('Bezeichnung',{exact:true}).inputValue(),'Gegenstand B');
+    const search = page.getByRole('searchbox', { name: 'Anträge durchsuchen' }).first();
+    await search.fill('05.03.2026');
+    await page.getByRole('link', { name: 'Zwei Positionen' }).waitFor();
+    assert.equal(await page.getByRole('columnheader', { name: /Genehmigt/ }).count(), 1);
+    await search.clear();
+    const ledger = page.getByRole('region', { name: 'Kassenbuch' });
+    assert.equal(await ledger.getByRole('columnheader', { name: /Noch offen/ }).count(), 1);
+    assert.equal(await ledger.getByText('1300', { exact: true }).count(), 1);
+    for (const amount of ['42,00 €', '0,00 €']) {
+      assert.equal(await ledger.getByText(amount, { exact: true }).count(), 2, 'row and total retain amounts without a breakdown');
+    }
+    await page.getByRole('button', { name: 'Buchungstag', exact: true }).click();
+    const calendar = page.getByRole('dialog', { name: 'Buchungstag: Kalender' });
+    assert.equal(await calendar.getByRole('button', { name: 'Vorheriger Monat' }).isDisabled(), true);
+    assert.equal(await calendar.locator('[aria-current=date]').textContent(), '1');
+    await calendar.getByRole('button', { name: 'Heute' }).click();
+    assert.equal(await page.locator('input[name=bookingDate]').inputValue(), '2027-01-01', 'Today follows Berlin across the year boundary');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no viewport overflow');
     await page.screenshot({path:join(output,`workflows-${width}.png`),fullPage:true});
     assert.deepEqual(errors,[]); await page.close();

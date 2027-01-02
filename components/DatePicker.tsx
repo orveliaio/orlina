@@ -4,6 +4,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { isCalendarDate, todayInBerlin } from "@/lib/dates";
 import { clsx } from "clsx";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Icon } from "./ui/Icon";
@@ -26,34 +27,28 @@ const MONTHS = [
   "Dezember",
 ];
 
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
+// Calendar cells are days, not instants in the browser's local time zone.
+// setUTCFullYear also preserves four-digit years below 0100.
+function calendarDay(year: number, month: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  return date;
 }
 function toISO(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return d.toISOString().slice(0, 10);
 }
-function parseISO(s: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const [y, m, d] = s.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
-  return Number.isNaN(dt.getTime()) ? null : dt;
+function parseISO(value: string): Date | null {
+  return isCalendarDate(value) ? new Date(value + "T00:00:00Z") : null;
 }
-function formatDE(s: string): string {
-  const d = parseISO(s);
-  return d ? `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}` : "";
+function formatDE(value: string): string {
+  return isCalendarDate(value) ? value.split("-").reverse().join(".") : "";
 }
 function sameDay(a: Date | null, b: Date | null): boolean {
-  return (
-    !!a &&
-    !!b &&
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
+  return !!a && !!b && a.getTime() === b.getTime();
 }
 
 function sameMonth(a: Date | null, b: Date): boolean {
-  return !!a && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
+  return !!a && a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth();
 }
 
 export function DatePicker({
@@ -108,14 +103,18 @@ export function DatePicker({
   }, [isControlled, setInternal]);
 
   const allowed = (date:string) => (!minDate||date>=minDate)&&(!maxDate||date<=maxDate);
-  const bounded = (date:Date) => minDate&&toISO(date)<minDate?parseISO(minDate)!:maxDate&&toISO(date)>maxDate?parseISO(maxDate)!:date;
+  const bounded = (date: Date) => {
+    if (minDate && toISO(date) < minDate) return parseISO(minDate) ?? date;
+    if (maxDate && toISO(date) > maxDate) return parseISO(maxDate) ?? date;
+    return date;
+  };
   const selected = parseISO(current);
-  const today = new Date();
+  const today = parseISO(todayInBerlin())!;
   const [view, setView] = useState<Date>(bounded(selected ?? today));
 
   function toggle() {
     // Beim Öffnen auf den ausgewählten Monat springen.
-    if (!open) setView(bounded(parseISO(current) ?? new Date()));
+    if (!open) setView(bounded(selected ?? today));
     setOpen(!open);
   }
   // Der Kalender hängt je nach Aufruf am Ende der Seite: Der Fokus springt beim
@@ -169,13 +168,13 @@ export function DatePicker({
     ref.current?.querySelector("button")?.focus({ preventScroll: true });
   }
 
-  const year = view.getFullYear();
-  const month = view.getMonth();
-  const startOffset = (new Date(year, month, 1).getDay() + 6) % 7; // Mo=0
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const year = view.getUTCFullYear();
+  const month = view.getUTCMonth();
+  const startOffset = (calendarDay(year, month, 1).getUTCDay() + 6) % 7; // Mo=0
+  const daysInMonth = calendarDay(year, month + 1, 0).getUTCDate();
   const cells: (Date | null)[] = [];
   for (let i = 0; i < startOffset; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(year, month, d));
+  for (let d = 1; d <= daysInMonth; d++) cells.push(calendarDay(year, month, d));
   while (cells.length % 7 !== 0) cells.push(null);
 
   return (
@@ -209,10 +208,10 @@ export function DatePicker({
           <div className="mb-2 flex items-center justify-between">
             <button
               type="button"
-              onClick={() => setView(new Date(year, month - 1, 1))}
+              onClick={() => setView(calendarDay(year, month - 1, 1))}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-secondary hover:bg-neutral-100 hover:text-primary disabled:cursor-not-allowed disabled:opacity-30"
               aria-label="Vorheriger Monat"
-              disabled={!!minDate&&toISO(new Date(year,month,0))<minDate}
+              disabled={(year === 1 && month === 0) || (!!minDate && toISO(calendarDay(year, month, 0)) < minDate)}
             >
               <Icon icon={ChevronLeft} />
             </button>
@@ -221,10 +220,10 @@ export function DatePicker({
             </span>
             <button
               type="button"
-              onClick={() => setView(new Date(year, month + 1, 1))}
+              onClick={() => setView(calendarDay(year, month + 1, 1))}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-secondary hover:bg-neutral-100 hover:text-primary disabled:cursor-not-allowed disabled:opacity-30"
               aria-label="Nächster Monat"
-              disabled={!!maxDate&&toISO(new Date(year,month+1,1))>maxDate}
+              disabled={(year === 9999 && month === 11) || (!!maxDate && toISO(calendarDay(year, month + 1, 1)) > maxDate)}
             >
               <Icon icon={ChevronRight} />
             </button>
@@ -258,7 +257,7 @@ export function DatePicker({
                       "font-semibold text-brand-700 ring-1 ring-inset ring-brand-300",
                   )}
                 >
-                  {d.getDate()}
+                  {d.getUTCDate()}
                 </button>
               ) : (
                 <div key={i} />
@@ -270,7 +269,7 @@ export function DatePicker({
             <button
               type="button"
               disabled={!allowed(toISO(today))}
-              onClick={() => commit(toISO(new Date()))}
+              onClick={() => commit(todayInBerlin())}
               className="rounded-md px-2 py-1 text-small font-medium text-link hover:bg-brand-50 disabled:cursor-not-allowed disabled:text-disabled disabled:hover:bg-transparent"
             >
               Heute

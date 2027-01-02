@@ -263,11 +263,15 @@ writeFileSync(join(output, "index.html"), '<!doctype html><html lang="de"><meta 
       await settled();
       await page.keyboard.press("Control+f");
       assert.equal(await page.locator("[data-status-id] [aria-roledescription]").count(), 120);
+      // Newly mounted lists also expand briefly after browser search or print.
+      // Start each independent pagination check in a fresh document.
+      await page.goto(`${url}?long`);
       await view("Tabelle").click();
       assert.equal(await page.locator("tbody tr").count(), 50);
       assert.equal(await page.getByText(/^120 Karten/).count(), 1);
       await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
       assert.equal(await page.locator("tbody tr").count(), 120);
+      await page.goto(`${url}?long`);
       await view("Liste").click();
       await page.getByRole("button", { name: "Alle aufklappen" }).click();
       assert.equal(await page.locator("#board-status-10 li").count(), 50);
